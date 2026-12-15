@@ -119,8 +119,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-        perl: ['5.44']
+        include:
+          - os: macos-latest
+            perl: '5.44'
+          # no strawberry perl 5.44 yet
+          - os: windows-latest
+            perl: '5.42'
     steps:
       - uses: actions/checkout@v7.0.1
         with:

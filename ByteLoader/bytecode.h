@@ -937,8 +937,12 @@ static int bget_swab = 0;
    COP_FEATURE_SIZE U32s, which is 1 so far */
 #ifdef COP_FEATURE_SIZE
 #define BcCOP_features(o)  ((o)->cop_features.bits[0])
-#else
+#elif defined(SAVEFEATUREBITS)
 #define BcCOP_features(o)  ((o)->cop_features)
+#else
+/* no cop_features before 5.31.x, B::COP::features in C.xs neither */
+static U32 bc_no_cop_features;
+#define BcCOP_features(o)  bc_no_cop_features
 #endif
 /* argelem: the op_aux pointer is the pad offset */
 #define BSET_unop_aux_ptr(op, arg)                              \
