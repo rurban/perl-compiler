@@ -271,11 +271,8 @@ if ($] < 5.007) {
     is(`$X -MByteLoader pcc.plc`, "ok", "executable 5.6 plc"); #76
   }
 }
-elsif ($] > 5.021) {
- TODO: {
-    local $TODO = 'yet unsupported';
-    is(`$X -Iblib/arch -Iblib/lib -MByteLoader pcc.plc`, "ok", "executable 5.22 plc"); #76
-  }
+elsif ($] > 5.021006 and !$B::C::Config::have_byteloader) {
+  ok(1, "SKIP perl5.22 broke ByteLoader"); #76
 } else {
   is(`$X -Iblib/arch -Iblib/lib pcc.plc`, "ok", "executable plc"); #76
 }

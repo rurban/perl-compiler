@@ -3,6 +3,16 @@
 	The Perl compiler was in CORE from alpha4 until Perl 5.9.4
 	and worked quite fine with Perl 5.6 and 5.8.
 
+1.57_02 2026-12-15 rurban
+        * Bytecode 1.18, ByteLoader 0.12_01: run programs with lexicals
+          again, broken since 5.22 (cperl #438): save the op_aux items of
+          multideref, multiconcat, signature, argcheck and argelem, the pad
+          names with PL_padname_undef and PL_padname_const, the stash entries
+          which are no GVs, the COP hints and features, the split target,
+          tied hashes, cperl classes. Walk the ops without op_opt, keep the
+          syntax tree, set op_sibparent without op_moresib.
+          Re-enabled t/bytecode.t and the perlcc -B tests, new t/issue438.t.
+
 1.57_01 2019-05-08 rurban
         * C: add dynamic_copwarn to v5.29.7+, cannot initialize
           PL_WARN_ALL|NONE statically anymore. Not added to cperl.

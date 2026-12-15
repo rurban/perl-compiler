@@ -794,35 +794,134 @@ static int bget_swab = 0;
     }                                               \
   } STMT_END
 
-#if PERL_VERSION >= 17
+#if PERL_VERSION >= 22
+/* The names and pads are set by padl_name and padl_sym. Not pad_new(),
+   which would also switch PL_comppad and friends of the main program
+   being compiled. */
+#define BSET_newpadlx(padl, arg)  STMT_START {      \
+    PAD **ary;                                      \
+    PERL_UNUSED_VAR(arg);                           \
+    Newxz(padl, 1, PADLIST);                        \
+    Newxz(ary, 2, PAD *);                           \
+    PadlistMAX(padl) = 1;                           \
+    PadlistARRAY(padl) = ary;                       \
+    BSET_OBJ_STOREX(padl);                          \
+  } STMT_END
+#elif PERL_VERSION >= 17
 #define BSET_newpadlx(padl, arg)  STMT_START {      \
     padl = pad_new(arg);                            \
     BSET_OBJ_STOREX(padl);                          \
   } STMT_END
+#endif
+#if PERL_VERSION >= 17
 #if PERL_VERSION >= 22
-/* no binary names of lexvars */
+/* no binary names of lexvars. The flags are set by padn_flags.
+   "" is the name of the constants, &PL_padname_const */
 #define BSET_newpadnx(pn, pv) STMT_START {    \
-    pn = newPADNAMEpvn(pv, strlen(pv));       \
+    if (*(pv)) {                              \
+        pn = newPADNAMEpvn(pv, strlen(pv));   \
+        PadnameFLAGS(pn) = 0;                 \
+    } else                                    \
+        pn = &PL_padname_const;               \
     BSET_OBJ_STOREX(pn);                      \
   } STMT_END
-#define BSET_padn_pv(pn, pv) STMT_START {     \
-    PadnamePV(pn) = pv;                       \
-    PadnameLEN(pn) = strlen(pv);              \
-  } STMT_END
+/* The name was already set by newpadnx */
+#define BSET_padn_pv(pn, pv)    PERL_UNUSED_VAR(pv)
 #define BSET_newpadnlx(padnl, max)  STMT_START {        \
     padnl = newPADNAMELIST(max);                        \
     BSET_OBJ_STOREX(padnl);                             \
   } STMT_END
-/* Beware: PadnamelistMAX == xpadnl_fill (-1) */
+/* Beware: PadnamelistMAX == xpadnl_fill (-1).
+   A NULL name (index 0) is the name of the temporaries. */
 #define BSET_padnl_push(sv, pn)  STMT_START {           \
     PADNAMELIST* padnl = (PADNAMELIST*)sv;              \
     SSize_t ix = 1+PadnamelistMAX((PADNAMELIST*)padnl); \
-    padnamelist_store(padnl, ix, (PADNAME*)pn);         \
-    padnl->xpadnl_max = ix;                             \
+    padnamelist_store(padnl, ix,                        \
+        pn ? (PADNAME*)pn : &PL_padname_undef);         \
   } STMT_END
 #define BSET_unop_aux(op, pv)  STMT_START {           \
     cUNOP_AUXx(op)->op_aux = ((UNOP_AUX_item *)pv)+1; \
   } STMT_END
+/* cperl #438: the op_aux array item by item. arg is the number of
+   items, with bit 31 set with the hidden length slot op_aux[-1]. */
+#define BSET_unop_aux_new(op, arg)  STMT_START {                \
+    const U32 n = (arg) & 0x7fffffff;                           \
+    UNOP_AUX_item *aux;                                         \
+    if ((arg) & 0x80000000) {                                   \
+        aux = (UNOP_AUX_item*)PerlMemShared_malloc(             \
+                  sizeof(UNOP_AUX_item) * (n + 1));             \
+        aux->uv = n;                                            \
+        aux++;                                                  \
+    } else {                                                    \
+        aux = (UNOP_AUX_item*)PerlMemShared_malloc(             \
+                  sizeof(UNOP_AUX_item) * (n ? n : 1));         \
+    }                                                           \
+    cUNOP_AUXx(op)->op_aux = bstate->bs_aux = aux;              \
+  } STMT_END
+#define BSET_unop_aux_iv(op, arg)  ((bstate->bs_aux++)->iv = (arg))
+#define BSET_unop_aux_sv(op, arg)  ((bstate->bs_aux++)->sv = (arg))
+#ifdef PERL_MULTICONCAT_HEADER_SIZE
+/* the multiconcat strings, 0: the preceding newpv, else the same
+   string as op_aux[arg] */
+#define BSET_unop_aux_pv(op, arg)  STMT_START {                 \
+    if (arg)                                                    \
+        bstate->bs_aux->pv = cUNOP_AUXx(op)->op_aux[arg].pv;    \
+    else {                                                      \
+        bstate->bs_aux->pv = savesharedpvn(bstate->bs_pv.pv,    \
+                                           bstate->bs_pv.cur);  \
+        Safefree(bstate->bs_pv.pv);                             \
+        bstate->bs_pv.pv = NULL;                                \
+    }                                                           \
+    bstate->bs_aux++;                                           \
+  } STMT_END
+#else
+#define BSET_unop_aux_pv(op, arg)                               \
+    Perl_croak(aTHX_ "unop_aux_pv not supported in this perl")
+#endif
+/* argelem: the op_aux pointer is the pad offset */
+#define BSET_unop_aux_ptr(op, arg)                              \
+    (cUNOP_AUXx(op)->op_aux = INT2PTR(UNOP_AUX_item*, (arg)))
+/* cperl classes */
+#ifdef HvFIELDS_get
+#define BSET_hv_auxinit(hv)                                     \
+    if (!SvOOK(hv)) { hv_iterinit((HV*)hv); SvOOK_on(hv); }
+#define BSET_xhv_aux_flags(hv, arg)  STMT_START {               \
+    BSET_hv_auxinit(hv);                                        \
+    HvAUX((HV*)hv)->xhv_aux_flags |= (arg);                     \
+  } STMT_END
+/* the field buffer, from newpv */
+#define BSET_xhv_fields(hv)  STMT_START {                       \
+    char * const buf = (char*)PerlMemShared_malloc(bstate->bs_pv.cur); \
+    Copy(bstate->bs_pv.pv, buf, bstate->bs_pv.cur, char);       \
+    BSET_hv_auxinit(hv);                                        \
+    HvFIELDS((HV*)hv) = buf;                                    \
+    Safefree(bstate->bs_pv.pv);                                 \
+    bstate->bs_pv.pv = NULL;                                    \
+  } STMT_END
+#define BSET_xhv_fieldinfo_new(hv, arg)  STMT_START {           \
+    BSET_hv_auxinit(hv);                                        \
+    Newxz(HvAUX((HV*)hv)->xhv_aux_fieldinfo, (arg)+1, struct class_field); \
+  } STMT_END
+/* append the padname of the next field */
+#define BSET_xhv_fieldinfo_pn(hv, arg)  STMT_START {            \
+    struct class_field *f = HvAUX((HV*)hv)->xhv_aux_fieldinfo;  \
+    while (f->pn) f++;                                          \
+    f->pn = (PADNAME*)(arg);                                    \
+  } STMT_END
+/* the default value of the last field */
+#define BSET_xhv_fieldinfo_sv(hv, arg)  STMT_START {            \
+    struct class_field *f = HvAUX((HV*)hv)->xhv_aux_fieldinfo;  \
+    while (f[1].pn) f++;                                        \
+    f->sv = (arg);                                              \
+  } STMT_END
+#else
+#define BSET_xhv_aux_flags(hv, arg)                             \
+    Perl_croak(aTHX_ "No classes in this perl")
+#define BSET_xhv_fields(hv)          BSET_xhv_aux_flags(hv, 0)
+#define BSET_xhv_fieldinfo_new(hv, arg) BSET_xhv_aux_flags(hv, 0)
+#define BSET_xhv_fieldinfo_pn(hv, arg)  BSET_xhv_aux_flags(hv, 0)
+#define BSET_xhv_fieldinfo_sv(hv, arg)  BSET_xhv_aux_flags(hv, 0)
+#endif
 #else
 #define BSET_newpadnlx(padnl, flags)  STMT_START {      \
     padnl = (AV*)pad_new(flags);                        \
@@ -859,7 +958,13 @@ static int bget_swab = 0;
 #  endif
 #endif
 /* sets the sibling or the parent */
+#if PERL_VERSION >= 22
+/* The sibling with op_moresib, which is set before, else the parent with
+   PERL_OP_PARENT (op_sibparent) or NULL */
+#define BSET_op_sibling(o, v)  OpMAYBESIB_set(o, (o)->op_moresib ? (v) : NULL, (v))
+#else
 #define BSET_op_sibling(o, v)  OpMAYBESIB_set(o, v, v)
+#endif
 
 /* NOTE: The bytecode header only sanity-checks the bytecode. If a script cares about
  * what version of Perl it's being called under, it should do a 'use 5.006_001' or

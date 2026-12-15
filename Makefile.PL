@@ -95,7 +95,6 @@ sub write_b_c_config {
     print PH "\$have_independent_comalloc = $have_independent_comalloc;\n";
     print PH "\$use_declare_independent_comalloc = $use_declare_independent_comalloc;\n\n";
     print PH "# broken or patched upstream 5.22 ByteLoader. undef for yet undecided\n";
-    $have_byteloader = 0 if $Config{usecperl}; # have it, but still broken
     print PH "\$have_byteloader = $have_byteloader;\n";
     print PH "# since cperl 5.22.2:\n";
     print PH "\$have_op_rettype = $have_op_rettype;\n";
@@ -255,11 +254,10 @@ sub headerpath {
 }
 
 
-# probe for broken or patched ByteLoader since 5.22
+# ByteLoader was broken with 5.22, it runs lexicals again since cperl #438.
 # sets $B::C::Config::have_byteloader
 sub check_byteloader {
-    return 1 if $Config{usecperl} and $] >= 5.022002;
-    'undef';
+    1;
 }
 
 # Check for Doug Lea's dlmalloc version, or ptmalloc2 included in glibc
