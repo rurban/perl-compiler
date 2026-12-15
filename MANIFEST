@@ -2,9 +2,11 @@
 .gdb/perl
 .gdbinit
 .github/FUNDING.yml
+.github/workflows/actions.lock
+.github/workflows/ci.yml
+.github/workflows/verify-lockfile.yml
 .gitignore
 .perldb
-.travis.yml
 .whitesource
 Artistic
 ByteLoader/BcVersions.pod
@@ -62,7 +64,6 @@ Stash/Stash.pm
 Stash/Stash.xs
 TESTS
 Todo
-appveyor.yml
 bytecode.pl
 cc_runtime.h
 hints/darwin.pl

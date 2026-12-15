@@ -6,6 +6,8 @@
 
 Releases:    http://search.cpan.org/dist/B-C/
 Code+Issues: http://github.com/rurban/perl-compiler/
+CI:          https://github.com/rurban/perl-compiler/actions/workflows/ci.yml
+             https://github.com/rurban/perl-compiler/actions/workflows/ci.yml/badge.svg
   (was until 2016 at http://code.google.com/p/perl-compiler/)
 
 OVERVIEW

@@ -12,6 +12,23 @@
           tied hashes, cperl classes. Walk the ops without op_opt, keep the
           syntax tree, set op_sibparent without op_moresib.
           Re-enabled t/bytecode.t and the perlcc -B tests, new t/issue438.t.
+        * ByteLoader: run the loaded main program with perl5 5.22+, the
+          use ByteLoader set parsed_sub and newPROG() overwrote PL_main_root
+          [perl #77452]. Not needed with cperl.
+          5.37.6+ char* cop_warnings, 5.37+ struct cop_features.
+        * Bytecode: 5.44 signatures (multiparam, also named parameters) with
+          the new unop_aux_multiparam instruction, the PV of private POK
+          PVIVs (const hash keys), magic of readonly SVs (use v5.36),
+          a clear error for the perl5 class feature (methstart, initfield).
+          Bytecode passes on 5.42, 5.44, 5.44 threaded and DEBUGGING.
+        * C: perl5 5.36 - 5.44 port started: 5.37.6+ refcounted char*
+          cop_warnings (rcpv_new), 5.37.9 padname fieldinfo, 5.35.5 OOK hashes
+          without the old HvAUX at HvARRAY, SvLEN_set, PadnameOURSTASH_set,
+          multiconcat word by word via aux_items (byte lengths and both
+          strings). Refuses perl5 class fields. Still failing, see STATUS.
+        * CI: GitHub Actions for perl 5.22 - 5.44, threaded, DEBUGGING,
+          macOS and Windows (allowed to fail), with an actions.lock.
+          Removed Travis and AppVeyor.
 
 1.57_01 2019-05-08 rurban
         * C: add dynamic_copwarn to v5.29.7+, cannot initialize
