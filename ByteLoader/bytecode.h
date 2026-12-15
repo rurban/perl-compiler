@@ -734,10 +734,16 @@ static int bget_swab = 0;
 #if PERL_VERSION < 10
 #define BSET_cop_warnings(c, sv) c->cop_warnings = sv;
 #else
+/* v5.37.6-80-gf8552c1a7e: char *cop_warnings, a refcounted pv */
+# if PERL_VERSION > 37 || (PERL_VERSION == 37 && PERL_SUBVERSION >= 6)
+#  define WARNINGS_T char *
+# else
+#  define WARNINGS_T STRLEN *
+# endif
 #define BSET_cop_warnings(c, w) \
 	STMT_START {							\
-	    if (specialWARN((STRLEN *)w)) {				\
-		c->cop_warnings = (STRLEN *)w;				\
+	    if (specialWARN((WARNINGS_T)w)) {				\
+		c->cop_warnings = (WARNINGS_T)w;			\
 	    } else {							\
 		STRLEN len;						\
 		const char *const p = SvPV_const(w, len);		\
@@ -885,6 +891,54 @@ static int bget_swab = 0;
 #else
 #define BSET_unop_aux_pv(op, arg)                               \
     Perl_croak(aTHX_ "unop_aux_pv not supported in this perl")
+#endif
+#if PERL_VERSION >= 44
+/* 5.44 signatures: the items min_args, n_positional, n_named, slurpy,
+   slurpy_padix, n_positional param_padix and the named padix, namepv,
+   is_required to the struct op_multiparam_aux, see aux_items in C.xs */
+#define BSET_unop_aux_multiparam(op)  STMT_START {                     \
+    UNOP_AUX_item *items = cUNOP_AUXx(op)->op_aux;                      \
+    const size_t n_pos = items[1].uv;                                   \
+    const size_t n_named = items[2].uv;                                 \
+    size_t j;                                                           \
+    struct op_multiparam_aux *p = (struct op_multiparam_aux *)         \
+        PerlMemShared_malloc(sizeof(struct op_multiparam_aux)           \
+                             + n_pos * sizeof(PADOFFSET));              \
+    p->min_args = items[0].uv;                                          \
+    p->n_positional = n_pos;                                            \
+    p->n_named = n_named;                                               \
+    p->slurpy = (char)items[3].iv;                                      \
+    p->slurpy_padix = (PADOFFSET)items[4].uv;                           \
+    p->param_padix = (PADOFFSET *)((char *)p                            \
+                                   + sizeof(struct op_multiparam_aux)); \
+    for (j = 0; j < n_pos; j++)                                         \
+        p->param_padix[j] = (PADOFFSET)items[5 + j].uv;                 \
+    p->named = n_named                                                  \
+        ? (struct op_multiparam_named_aux *)PerlMemShared_malloc(       \
+              n_named * sizeof(struct op_multiparam_named_aux))         \
+        : NULL;                                                         \
+    for (j = 0; j < n_named; j++) {                                     \
+        struct op_multiparam_named_aux *named = p->named + j;          \
+        UNOP_AUX_item *it = items + 5 + n_pos + 3 * j;                  \
+        named->padix = (PADOFFSET)it[0].uv;                             \
+        named->namepv = it[1].pv;                                       \
+        named->namelen = strlen(it[1].pv);                              \
+        PERL_HASH(named->namehash, named->namepv, named->namelen);      \
+        named->is_required = cBOOL(it[2].iv);                           \
+    }                                                                   \
+    PerlMemShared_free(items);                                          \
+    cUNOP_AUXx(op)->op_aux = (UNOP_AUX_item *)p;                        \
+  } STMT_END
+#else
+#define BSET_unop_aux_multiparam(op)                                    \
+    Perl_croak(aTHX_ "unop_aux_multiparam not supported in this perl")
+#endif
+/* the features of a COP: a U32 until 5.36, then a struct cop_feature_t of
+   COP_FEATURE_SIZE U32s, which is 1 so far */
+#ifdef COP_FEATURE_SIZE
+#define BcCOP_features(o)  ((o)->cop_features.bits[0])
+#else
+#define BcCOP_features(o)  ((o)->cop_features)
 #endif
 /* argelem: the op_aux pointer is the pad offset */
 #define BSET_unop_aux_ptr(op, arg)                              \

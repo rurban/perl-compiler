@@ -542,6 +542,7 @@ my $CPERL56  = ( $Config{usecperl} and $] >= 5.025003 ); #sibparent, VALID
 my $CPERL55  = ( $Config{usecperl} and $] >= 5.025001 ); #HVMAX_T, RITER_T, ...
 my $CPERL52  = ( $Config{usecperl} and $] >= 5.022002 ); #sv_objcount, AvSTATIC, sigs
 my $CPERL51  = ( $Config{usecperl} );
+my $PERL5376 = ( $] >= 5.037006 ); # char* refcounted cop_warnings
 my $PERL5257 = ( $CPERL56 or $] >= 5.025007 ); # VALID/TAIL, sibparent, ...
 my $PERL524  = ( $] >= 5.023005 ); #xpviv sharing assertion
 my $PERL522  = ( $] >= 5.021006 ); #PADNAMELIST, IsCOW, padname_with_str, compflags
@@ -1128,7 +1129,7 @@ sub save_pv_or_rv {
 	$len = $cur+1;
         if ($shared_hek) {
           if ($savesym eq "emptystring") {
-            $free->add("    SvLEN(&$s) = 0;");
+            $free->add("    SvLEN_set(&$s, 0);");
             $len = 0 if $PERL518;
           } else {
             $len = 0;
@@ -1762,6 +1763,10 @@ sub B::UNOP_AUX::save {
   my $sym = objsym($op);
   return $sym if defined $sym;
   $level = 0 unless $level;
+  # The multiconcat word by word, B::aux_list misses the 2nd lengths of
+  # the plain and utf8 strings, and returns char lengths for utf8.
+  return $op->save_multiconcat($level)
+    if $op->name eq 'multiconcat' and $C99 and $op->can('aux_items');
   my $cvref = B::main_cv;
   my @aux_list = $op->name eq 'multideref'
     ? $op->aux_list_thr # our own version. GH#283, GH#341
@@ -1915,6 +1920,43 @@ sub B::UNOP_AUX::save {
   $sym = savesym( $op, "(OP*)&unopaux_list[$ix]" );
   push @B::C::static_free, $sym;
   # $free->add("    ($sym)->op_type = OP_NULL;");
+  do_labels ($op, $level+1, 'first');
+  $sym;
+}
+
+sub B::UNOP_AUX::save_multiconcat {
+  my ( $op, $level ) = @_;
+  my ($mode, @items) = $op->aux_items; # see C.xs
+  my $ix = $unopauxsect->index + 1;
+  $unopauxsect->comment("$opsect_common, first, aux");
+  $unopauxsect->add(
+    sprintf("%s, s\\_%x, %s+1",
+            $op->_save_common, ${ $op->first }, "unopaux_item${ix}"));
+  $unopauxsect->debug( $op->name, $op->flagspv ) if $debug{flags};
+  my $s = "Static UNOP_AUX_item unopaux_item".$ix."[] = { /* multiconcat */\n\t"
+    ."{.uv=".scalar(@items)."} \t/* length prefix */\n";
+  my @pvsym;
+  for my $i (0 .. $#items) {
+    my $item = $items[$i];
+    if (ref $item) { # the plain and utf8 strings, maybe the same
+      my $pvsym;
+      if (defined $item->[0]) {
+        $pvsym = sprintf("mconcat%d_%d", $ix, $i);
+        $decl->add(sprintf("Static const char %s[] = %s;", $pvsym, cstring($item->[0])));
+      } else {
+        $pvsym = $pvsym[$item->[1]];
+      }
+      $pvsym[$i] = $pvsym;
+      $s .= "\t,{.pv=(char*)$pvsym}\n";
+    } else { # nargs and the lengths
+      $s .= "\t,{.ssize=$item}\n";
+    }
+  }
+  $decl->add($s."};");
+  $init->add( sprintf( "unopaux_list[%d].op_ppaddr = %s;", $ix, $op->ppaddr ) )
+    unless $B::C::optimize_ppaddr;
+  my $sym = savesym( $op, "(OP*)&unopaux_list[$ix]" );
+  push @B::C::static_free, $sym;
   do_labels ($op, $level+1, 'first');
   $sym;
 }
@@ -2416,7 +2458,7 @@ sub B::COP::save {
   my ($warn_sv, $isint);
   my $warnings   = $op->warnings;
   my $is_special = ref($warnings) eq 'B::SPECIAL';
-  my $warnsvcast = $PERL510 ? "(STRLEN*)" : "(SV*)";
+  my $warnsvcast = $PERL5376 ? "(char*)" : $PERL510 ? "(STRLEN*)" : "(SV*)";
   if ( $is_special && $$warnings == 4 ) { # use warnings 'all';
     $warn_sv = 'pWARN_ALL';
   }
@@ -2593,7 +2635,7 @@ sub B::COP::save {
 
   if ($PERL510 and !$is_special and !$isint) {
     my $copw = $warn_sv;
-    $copw =~ s/^\(STRLEN\*\)&//;
+    $copw =~ s/^\((?:STRLEN|char)\*\)&//;
     # on cv_undef (scope exit, die, Attribute::Handlers, ...) CvROOT and kids are freed.
     # so lexical cop_warnings need to be dynamic.
     if ($copw) {
@@ -2602,14 +2644,19 @@ sub B::COP::save {
       # which is not the address which will be freed in S_cop_free.
       # Need to use old-style PerlMemShared_, see S_cop_free in op.c (#362)
       # lexwarn<n> might be also be STRLEN* 0
-      $init->no_split;
-      $init->add("#ifdef PERL_SUPPORT_STATIC_COP  /* so far cperl only */",
-                 "  $dest = $warn_sv;",
-                 "#else",
-                 sprintf("  %s = (STRLEN*)savesharedpvn((const char*)%s, sizeof(%s));",
-                         $dest, $copw, $copw),
-                 "#endif");
-      $init->split;
+      if ($PERL5376) { # v5.37.6-80-gf8552c1a7e: refcounted char*, see S_cop_free
+        $init->add(sprintf("%s = rcpv_new((const char*)%s, sizeof(%s)-1, 0);",
+                           $dest, $copw, $copw));
+      } else {
+        $init->no_split;
+        $init->add("#ifdef PERL_SUPPORT_STATIC_COP  /* so far cperl only */",
+                   "  $dest = $warn_sv;",
+                   "#else",
+                   sprintf("  %s = (STRLEN*)savesharedpvn((const char*)%s, sizeof(%s));",
+                           $dest, $copw, $copw),
+                   "#endif");
+        $init->split;
+      }
     }
   } else {
     $init->add( sprintf( "cop_list[%d].cop_warnings = %s;", $ix, $warn_sv ) )
@@ -3418,16 +3465,21 @@ sub B::PADNAME::save {
   my $s = "&".$name."_list[$ix]";
   # 5.22 needs the buffer to be at the end, and the pv pointing to it.
   # We allocate a static buffer of different sizes.
-  $pnsect->comment( "pv, ourstash, type, low, high, refcnt, gen, len, flags, str");
+  # v5.37.9: fields of the class feature have a padname_fieldinfo
+  die "Unsupported perl5 class field $str in $fullname\n"
+    if $] >= 5.037009 and $flags & 0x20; # PADNAMEf_FIELD
+  $pnsect->comment( "pv, ourstash, type, ".($] >= 5.037009 ? "fieldinfo, " : "")
+                    ."low, high, refcnt, gen, len, flags, str");
   my $pnstr = "((char*)$s)+STRUCT_OFFSET(struct $struct_name, xpadn_str[0])";
   if (IS_MSVC) {
     $pnstr = sprintf("((char*)$s)+%d", $Config{ptrsize} * 3 + 5);
   }
   $pnsect->add( sprintf
-      ( "%s, %s, {%s}, %u, %u, %s, %i, %u, 0x%x, %s",
+      ( "%s, %s, {%s}, %s%u, %u, %s, %i, %u, 0x%x, %s",
         ($ix or $len) ? $pnstr : 'NULL',
         is_constant($sn) ? "(HV*)$sn" : 'Nullhv',
         is_constant($tn) ? "(HV*)$tn" : 'Nullhv',
+        $] >= 5.037009 ? "NULL, " : "",
         $pn->COP_SEQ_RANGE_LOW,
         $pn->COP_SEQ_RANGE_HIGH,
         $refcnt >= 1000 ? sprintf("0x%x", $refcnt) : "$refcnt /* +1 */",
@@ -3438,7 +3490,7 @@ sub B::PADNAME::save {
   #  die "Internal Error: Overlong name of lexical variable $cstr for $fullname [#229]";
   #}
   $pnsect->debug( $fullname." ".$str, $pn->flagspv ) if $debug{flags};
-  $init->add("SvOURSTASH_set($s, $sn);") unless is_constant($sn);
+  $init->add("PadnameOURSTASH_set($s, $sn);") unless is_constant($sn);
   $init->add("PadnameTYPE($s) = (HV*)$tn;") unless is_constant($tn);
   push @B::C::static_free, $s;
   savesym( $pn, $s );
@@ -3455,6 +3507,8 @@ sub lexwarnsym {
     if ($] < 5.009) { # need a SV->PV
       $decl->add( sprintf( "Static SV* %s;", $sym ));
       $init->add( sprintf( "%s = newSVpvn(%s, %u);", $sym, $cstring, $cur));
+    } elsif ($PERL5376) { # just the bits, the specials are B::SPECIAL
+      $decl->add( sprintf( "Static const char %s[] = %s;", $sym, $cstring ));
     } else {
       # if 8 use UVSIZE, if 4 use LONGSIZE
       my $t = ($Config{sizesize} == 8) ? "J" : "L";
@@ -3526,7 +3580,7 @@ sub B::REGEXP::save {
   if ($] < 5.017006) {
     # since 5.17.6 the SvLEN stores RX_WRAPPED(rx)
     $init->add(sprintf("SvCUR(&sv_list[%d]) = %d;", $ix, $cur),
-                       "SvLEN(&sv_list[$ix]) = 0;");
+                       "SvLEN_set(&sv_list[$ix], 0);");
   }
   $svsect->debug( $fullname, $sv->flagspv ) if $debug{flags};
   $sym = savesym( $sv, sprintf( "&sv_list[%d]", $ix ) );
@@ -6082,6 +6136,9 @@ sub B::HV::save {
   if ($PERL510) {
     my $flags = $hv->FLAGS & ~SVf_READONLY;
     $flags &= ~SVf_PROTECT if $PERL522;
+    # v5.35.4-51-g94ee6ed79d: the aux struct is part of a bigger body, not
+    # at the end of HvARRAY. Only the iterator would be lost, start afresh.
+    $flags &= ~SVf_OOK if $] >= 5.035005 and !$is_stash;
     if ($PERL514) { # fill removed with 5.13.1
       $xpvhvsect->comment( "stash mgu max keys" );
       $xpvhvsect->add(sprintf( "Nullhv, {0}, %u, %d",
@@ -6094,7 +6151,7 @@ sub B::HV::save {
     $svsect->add(sprintf("&xpvhv_list[%d], $u32fmt, 0x%x, {0}",
 			 $xpvhvsect->index, $hv->REFCNT, $flags));
     # XXX failed at 16 (tied magic) for %main::
-    if (!$is_stash and ($] >= 5.010 and $hv->FLAGS & SVf_OOK)) {
+    if (!$is_stash and ($] >= 5.010 and $flags & SVf_OOK)) {
       $sym = sprintf("&sv_list[%d]", $svsect->index);
       my $hv_max = $hv->MAX + 1;
       # riter required, new _aux struct at the end of the HvARRAY. allocate ARRAY also.
@@ -6738,6 +6795,10 @@ _EOT0
 
   }
   if ($PERL522) {
+    # v5.37.9: the class field info
+    print $] >= 5.037009
+      ? "#define MY_PADNAME_FIELDINFO struct padname_fieldinfo *xpadn_fieldinfo;\n"
+      : "#define MY_PADNAME_FIELDINFO\n";
     print <<'EOF';
 /* unfortunately we have to override this perl5.22 struct.
    The Padname string buffer in xpadn_str is pointed by xpadn_pv.
@@ -6749,6 +6810,7 @@ _EOT0
 	HV *	xpadn_typestash;	\
 	CV *	xpadn_protocv;		\
     } xpadn_type_u;			\
+    MY_PADNAME_FIELDINFO		\
     U32		xpadn_low;		\
     U32		xpadn_high;		\
     U32		xpadn_refcnt;		\
@@ -7379,10 +7441,10 @@ _EOT7
       if ($s =~ /^sv_list\[\d+\]\./) { # pv directly (unused)
 	print "    $s = NULL;\n";
       } elsif ($s =~ /^sv_list/) {
-        print "    SvLEN(&$s) = 0;\n";
+        print "    SvLEN_set(&$s, 0);\n";
         print "    SvPV_set(&$s, (char*)&PL_sv_undef);\n";
       } elsif ($s =~ /^&sv_list/) {
-        print "    SvLEN($s) = 0;\n";
+        print "    SvLEN_set($s, 0);\n";
         print "    SvPV_set($s, (char*)&PL_sv_undef);\n";
       } elsif ($s =~ /^\(HV\*\)&sv_list/) {
 	print "    SvREADONLY_on((SV*)$s);\n";

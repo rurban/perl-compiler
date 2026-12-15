@@ -758,6 +758,36 @@ aux_items(o)
             mPUSHi(PTR2IV(aux));
             XSRETURN(2);
 #endif
+#if PERL_VERSION >= 44
+        /* 5.44 signatures: a struct op_multiparam_aux. mode 3: min_args,
+           n_positional, n_named, slurpy, slurpy_padix, the param_padix
+           array, and per named param its padix, [namepv] and is_required.
+           The name hash depends on the hash seed and is recomputed. */
+        case OP_MULTIPARAM:
+            {
+                struct op_multiparam_aux *p = (struct op_multiparam_aux *)aux;
+                size_t j;
+                count = 5 + p->n_positional + 3 * p->n_named;
+                EXTEND(SP, count + 1);
+                mPUSHi(3);
+                mPUSHu(p->min_args);
+                mPUSHu(p->n_positional);
+                mPUSHu(p->n_named);
+                mPUSHi(p->slurpy);
+                mPUSHu(p->slurpy_padix);
+                for (j = 0; j < p->n_positional; j++)
+                    mPUSHu(p->param_padix[j]);
+                for (j = 0; j < p->n_named; j++) {
+                    struct op_multiparam_named_aux *named = p->named + j;
+                    AV *av = newAV();
+                    mPUSHu(named->padix);
+                    av_push(av, newSVpvn(named->namepv, named->namelen));
+                    mPUSHs(newRV_noinc((SV*)av));
+                    mPUSHi(named->is_required ? 1 : 0);
+                }
+                XSRETURN(count + 1);
+            }
+#endif
         default:
             mPUSHi(-1);
             XSRETURN(1);
@@ -851,14 +881,19 @@ COP_label(o)
 
 #endif
 
-#if defined(SAVEFEATUREBITS) && PERL_VERSION < 37
+#if defined(SAVEFEATUREBITS)
 
-# a U32 until 5.36
+# a U32 until 5.36, then a struct cop_feature_t of COP_FEATURE_SIZE U32s,
+# which is 1 so far
 U32
 COP_features(o)
     B::COP  o
   CODE:
+#ifdef COP_FEATURE_SIZE
+    RETVAL = o->cop_features.bits[0];
+#else
     RETVAL = o->cop_features;
+#endif
   OUTPUT:
     RETVAL
 

@@ -1,0 +1,146 @@
+name: CI
+# The actions are locked in actions.lock, regenerate it with gh actions-lock
+# after changing a uses:
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.pod', 'Changes', 'README*', 'STATUS', 'Todo', 'NOTES']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  AUTOMATED_TESTING: 1
+  NO_AUTHOR: 1
+  PERL_MM_USE_DEFAULT: 1
+
+jobs:
+  linux:
+    name: perl ${{ matrix.perl }}${{ matrix.thread && '-thr' || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        perl: ['5.44', '5.42', '5.40', '5.38', '5.36', '5.34', '5.32',
+               '5.30', '5.28', '5.26', '5.24', '5.22']
+        thread: [false]
+        include:
+          - perl: '5.44'
+            thread: true
+          - perl: '5.42'
+            thread: true
+          - perl: '5.36'
+            thread: true
+          - perl: '5.30'
+            thread: true
+          - perl: '5.22'
+            thread: true
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shogo82148/actions-setup-perl@v1.44.6
+        with:
+          perl-version: ${{ matrix.perl }}
+          multi-thread: ${{ matrix.thread }}
+          install-modules-with: cpanm
+          install-modules-args: --notest
+          install-modules: IPC::Run
+      - run: perl -V
+      - run: perl Makefile.PL
+      - run: make
+      - name: Bytecode, ByteLoader tests
+        run: prove -b t/bytecode.t t/issue438.t t/asmdata.t t/assembler.t
+      - name: make test
+        # B::C, B::CC are not yet fully ported to 5.26+, see STATUS
+        continue-on-error: true
+        run: make test
+        env:
+          TEST_JOBS: 4
+          HARNESS_OPTIONS: j4
+          HARNESS_TIMER: 1
+
+  debugging:
+    name: perl ${{ matrix.perl }}-DDEBUGGING${{ matrix.thread && ' -Dusethreads' || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        perl: ['5.44.0']
+        thread: [false, true]
+    env:
+      PERLDIR: ${{ github.workspace }}/../perl-${{ matrix.perl }}-dbg${{ matrix.thread && '-thr' || '' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: cache perl
+        id: cache-perl
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ env.PERLDIR }}
+          key: perl-${{ matrix.perl }}-DDEBUGGING${{ matrix.thread && '-thr' || '' }}-${{ runner.os }}-${{ runner.arch }}-1
+      - name: build perl
+        if: steps.cache-perl.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL https://www.cpan.org/src/5.0/perl-${{ matrix.perl }}.tar.gz | tar xz
+          cd perl-${{ matrix.perl }}
+          sh Configure -des -Dprefix="$PERLDIR" -DDEBUGGING -Doptimize=-O2 \
+            -Dman1dir=none -Dman3dir=none ${{ matrix.thread && '-Dusethreads' || '' }}
+          make -j4
+          make install
+          cd .. && rm -rf perl-${{ matrix.perl }}
+      - run: echo "$PERLDIR/bin" >> "$GITHUB_PATH"
+      - run: perl -V
+      - run: perl Makefile.PL
+      - run: make
+      - name: Bytecode, ByteLoader tests
+        run: prove -b t/bytecode.t t/issue438.t t/asmdata.t t/assembler.t
+      - name: make test
+        # B::C, B::CC are not yet fully ported to 5.26+, see STATUS
+        continue-on-error: true
+        run: make test
+        env:
+          TEST_JOBS: 4
+          HARNESS_OPTIONS: j4
+          HARNESS_TIMER: 1
+
+  other:
+    name: ${{ matrix.os }} perl ${{ matrix.perl }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    # B::C was never fully ported to macOS and Windows
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        perl: ['5.44']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shogo82148/actions-setup-perl@v1.44.6
+        with:
+          perl-version: ${{ matrix.perl }}
+          distribution: ${{ startsWith(matrix.os, 'windows') && 'strawberry' || 'default' }}
+      - run: perl -V
+      - run: perl Makefile.PL
+      - name: make
+        shell: bash
+        run: |
+          MAKE=$(perl -MConfig -e'print $Config{make}')
+          $MAKE
+      - name: make test
+        shell: bash
+        run: |
+          MAKE=$(perl -MConfig -e'print $Config{make}')
+          $MAKE test
+        env:
+          HARNESS_OPTIONS: j4
+          HARNESS_TIMER: 1

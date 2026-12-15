@@ -1137,7 +1137,7 @@ __END__
 0   22	unop_aux_pv	PL_op						U32		x
 0   22	unop_aux_ptr	PL_op						IV		x
 0   10	cop_hints	cCOP->cop_hints					U32
-0   28-37	cop_features	cCOP->cop_features				U32
+0   28	cop_features	BcCOP_features(cCOP)				U32
 # the lexical array of split, since 5.25.6 a PMOP
 0   25.006 op_pmtargetoff (cPMOP->op_pmreplrootu).op_pmtargetoff		PADOFFSET
 # cperl classes: the role and native aux flags, the field buffer of the
@@ -1147,4 +1147,7 @@ __END__
 0   22	xhv_fieldinfo_new bstate->u.bs_sv				U32		x
 0   22	xhv_fieldinfo_pn bstate->u.bs_sv				svindex		x
 0   22	xhv_fieldinfo_sv bstate->u.bs_sv				svindex		x
+# 5.44 signatures: converts the preceding unop_aux_new items to the
+# struct op_multiparam_aux
+0   44	unop_aux_multiparam PL_op					none		x
 

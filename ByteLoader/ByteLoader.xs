@@ -134,6 +134,16 @@ byteloader_filter(pTHX_ int idx, SV *buf_sv, int maxlen)
         PL_main_root = saveroot;
         PL_main_start = savestart;
     }
+#if PERL_VERSION > 21 && !defined(USE_CPERL)
+    /* [perl #77452] v5.21.6-573-g34b5495156: the "use ByteLoader" sets
+       parsed_sub, then block_end() appends a nulled nextstate to the empty
+       main program, and newPROG() overwrites our PL_main_root and
+       PL_main_start with this new LINESEQ, which only checks for a STUB.
+       This broke ByteLoader with 5.22 [cperl #75]. cperl's newPROG()
+       checks for the LINESEQ - STUB instead. */
+    else if (PL_parser)
+        PL_parser->parsed_sub = 0;
+#endif
     /* Proof for [cperl #75] that newPROG() overwrites our main_start */
 #if PERL_VERSION > 21 && defined(DEBUGGING)
     if (DEBUG_t_TEST_ && DEBUG_v_TEST_) {

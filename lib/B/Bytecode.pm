@@ -189,7 +189,9 @@ sub sv_flags($;$) {
   if (ref $op and !$op->targ) { # targ assumes a valid curcv
     %h = B::Concise::concise_op( $op );
   }
-  B::Concise::concise_sv( $_[0], \%h, 0 );
+  # Concise dies on CVs without GV (lexical and named subs)
+  my $s = eval { B::Concise::concise_sv( $_[0], \%h, 0 ) };
+  defined $s ? $s : B::class($_[0]);
 }
 
 sub pvstring($) {
@@ -597,7 +599,9 @@ sub B::PV::bsave($$) {
       asm  "xpv";
     }
   } elsif ($PERL518 and (($sv->FLAGS & SVf_IsCOW) == SVf_IsCOW)) { # COW
-    asm "newpv", pvstring $sv->PV;
+    # B::PV::PV is empty without SVf_POK, PVBM returns SvPVX with SvCUR
+    asm "newpv", pvstring(($sv->FLAGS & (B::SVf_POK|B::SVp_POK)) == B::SVp_POK
+                          ? $sv->PVBM : $sv->PV);
     asm "xpvshared";
   } elsif ($PERL510 and (($sv->FLAGS & 0x09000000) == 0x09000000)) { # SHARED
     if ($sv->FLAGS & 0x40000000 and !($sv->FLAGS & 0x00008000)) { # pbm_VALID, !SCREAM
@@ -610,7 +614,8 @@ sub B::PV::bsave($$) {
     asm "newpv", pvstring $sv->PVBM;
     asm "xpv";
   } else {
-    asm "newpv", pvstring $sv->PV;
+    asm "newpv", pvstring(($sv->FLAGS & (B::SVf_POK|B::SVp_POK)) == B::SVp_POK
+                          ? $sv->PVBM : $sv->PV);
     asm "xpv";
   }
 }
@@ -638,7 +643,8 @@ sub B::PVIV::bsave($$) {
   if ($PERL56) {
     $sv->B::PV::bsave($ix);
   } else {
-      $sv->POK ? $sv->B::PV::bsave($ix)
+    # const hash keys as PVIV with only SVp_POK, e.g. %h=(1,2)
+      $sv->FLAGS & (B::SVf_POK|B::SVp_POK) ? $sv->B::PV::bsave($ix)
     : $sv->ROK ? $sv->B::RV::bsave($ix)
     :            $sv->B::NULL::bsave($ix);
   }
@@ -699,6 +705,10 @@ sub B::PVMG::domagic($$) {
   }
 
   nice1 '-' . B::class($sv) . '-', asm "ldsv", $varix = $ix unless $ix == $varix;
+  # sv_magic croaks on readonly SVs, e.g. the vstring of use v5.36
+  my $flags = $sv->FLAGS;
+  my $ro = $flags & SVf_READONLY;
+  asm "sv_flags", $flags & ~(SVf_READONLY|SVf_PROTECT), as_hex($flags) if $ro;
   for (@mglist) {
     asm "sv_magic", ord($_->TYPE), cstring $_->TYPE;
     asm "mg_obj",   shift @mgix;
@@ -713,6 +723,7 @@ sub B::PVMG::domagic($$) {
         : asm "mg_name";
     }
   }
+  asm "sv_flags", $flags, as_hex($flags) if $ro;
 }
 
 sub B::PVMG::bsave($$) {
@@ -1087,14 +1098,16 @@ sub B::UNOP_AUX::bsave {
   $op->B::OP::bsave($ix);
   asm "op_first", $firstix;
   if ($mode < 0) {
-    die "Unsupported UNOP_AUX op $name\n";
+    die "Unsupported UNOP_AUX op $name"
+      . ($name =~ /^(methstart|initfield)$/ ? " of the perl5 class feature" : "")
+      . "\n";
   }
   elsif ($mode == 2) { # argelem
     asm "unop_aux_ptr", $items[0];
     return;
   }
-  asm "unop_aux_new", scalar(@items) | ($mode ? 0x80000000 : 0),
-    $debug{Comment} ? sprintf("%d items%s", scalar(@items), $mode ? ' +len' : '') : '';
+  asm "unop_aux_new", scalar(@items) | ($mode == 1 ? 0x80000000 : 0),
+    $debug{Comment} ? sprintf("%d items%s", scalar(@items), $mode == 1 ? ' +len' : '') : '';
   for my $i (0 .. $#items) {
     my $item = $items[$i];
     if (defined $svix[$i]) {
@@ -1112,6 +1125,7 @@ sub B::UNOP_AUX::bsave {
       asm "unop_aux_iv", $item;
     }
   }
+  asm "unop_aux_multiparam" if $mode == 3; # 5.44 signatures
 }
 
 sub B::METHOP::bsave($$) {
