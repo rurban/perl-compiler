@@ -140,12 +140,10 @@ jobs:
           distribution: ${{ startsWith(matrix.os, 'windows') && 'strawberry' || 'default' }}
       - run: perl -V
       - run: perl Makefile.PL
-      # not $Config{make}: perl in the git bash is the msys perl, not strawberry
+      # not the git bash: its msys perl has make, and cannot execute pl2bat.bat
       - name: make
-        shell: bash
         run: ${{ startsWith(matrix.os, 'windows') && 'gmake' || 'make' }}
       - name: make test
-        shell: bash
         run: ${{ startsWith(matrix.os, 'windows') && 'gmake' || 'make' }} test
         env:
           HARNESS_OPTIONS: j4
