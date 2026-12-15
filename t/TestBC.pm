@@ -796,13 +796,6 @@ sub run_cc_test {
     #}
     use Config;
     require B::C::Config;
-    if ($] >= 5.025004 and !$Config{usecperl} and is_CI()) {
-        require Carp;
-        if ($Carp::VERSION ge '1.42') {
-            ok(1, "skip Unsupported Carp version $Carp::VERSION >= 1.42");
-            return 0;
-        }
-    }
     # note that the smokers run the c.t and c_o3.t tests in parallel, with possible
     # interleaving file writes even for the .pl.
     my $test = $fnbackend."code".$cnt.$opt.".pl";

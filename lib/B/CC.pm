@@ -579,9 +579,9 @@ sub output_runtime {
 ';
   }
 
-  # Perl_vivify_ref not exported on MSWin32
+  # Perl_vivify_ref not exported on MSWin32, and hidden in a shared libperl
   # coverage: 18
-  if ($PERL510 and $^O eq 'MSWin32') {
+  if ($PERL510 and ($^O eq 'MSWin32' or $B::C::HIDDEN_SYMS)) {
     # CC coverage: 18, 29
     print << '__EOV' if $vivify_ref_defined;
 
@@ -589,6 +589,7 @@ sub output_runtime {
 #  ifndef SVt_RV
 #    define SVt_RV   SVt_IV
 #  endif
+#  ifndef prepare_SV_for_RV
 #  define prepare_SV_for_RV(sv)						\
     STMT_START {							\
 		    if (SvTYPE(sv) < SVt_RV)				\
@@ -599,6 +600,7 @@ sub output_runtime {
                         SvCUR_set(sv, 0);				\
 		    }							\
 		 } STMT_END
+#  endif
 
 #if (PERL_VERSION > 15) || ((PERL_VERSION == 15) && (PERL_SUBVERSION >= 2))
 SV*
@@ -617,15 +619,27 @@ Perl_vivify_ref(pTHX_ SV *sv, U32 to_what)
 	    SvRV_set(sv, newSV(0));
 	    break;
 	case OPpDEREF_AV:
-	    SvRV_set(sv, newAV());
+	    SvRV_set(sv, (SV*)newAV());
 	    break;
 	case OPpDEREF_HV:
-	    SvRV_set(sv, newHV());
+	    SvRV_set(sv, (SV*)newHV());
 	    break;
 	}
 	SvROK_on(sv);
 	SvSETMAGIC(sv);
+#if (PERL_VERSION > 15) || ((PERL_VERSION == 15) && (PERL_SUBVERSION >= 2))
+	SvGETMAGIC(sv);
+#endif
     }
+#if (PERL_VERSION > 15) || ((PERL_VERSION == 15) && (PERL_SUBVERSION >= 2))
+    if (SvGMAGICAL(sv)) {
+	/* copy the sv without magic to prevent magic from being executed twice */
+	SV* msv = sv_newmortal();
+	sv_setsv_nomg(msv, sv);
+	return msv;
+    }
+    return sv;
+#endif
 }
 
 __EOV
@@ -1385,6 +1399,26 @@ sub pp_and {
   return $op->other;
 }
 
+# Since 5.27.3 pp_iter bypasses its and. It returns the op_other of the and,
+# or with &PL_sv_no on the stack the op_next. Only with a replaced op_ppaddr
+# of the and it returns the and itself, with the bool on the stack. (5.28)
+# coverage: 2,21,28,30
+sub pp_iter {
+  my $op  = shift;
+  my $and = $op->next;
+  return default_pp($op) if $] < 5.027003 or $and->name ne 'and';
+  default_pp($op);
+  my $next = $and->next;
+  my $sym  = $and->save;
+  reload_lexicals();
+  unshift( @bblock_todo, $next );
+  save_or_restore_lexical_state($$next);
+  runtime( sprintf( "if (PL_op == (%s)->op_next) goto %s;", $sym, label($next) ),
+           sprintf( "if (PL_op == %s) { if (!%s) goto %s; sp--; }",
+                    $sym, top_bool(), label($next) ) );
+  return $and->other;
+}
+
 # Nearly identical to pp_and, but leaves stack unchanged.
 sub pp_andassign {
   my $op   = shift;
@@ -1784,6 +1818,13 @@ sub pp_sort {
     $op->first->sibling->save; #null->first to leave
     $root->save;               #ex-leave
     my $sym = $start->save;    #enter
+    if ($] >= 5.019010) {
+      # pp_sort starts the block at null->op_next, skipping the nulled enter
+      my $null = $op->first->sibling;
+      $sym   = $null->save;
+      $start = $null->next;
+      $start->save;
+    }
     my $fakeop = cc_queue( "pp_sort" . sprintf("%x",abs($$op)), $root, $start );
     $init->add( sprintf( "(%s)->op_next = %s;", $sym, $fakeop ) );
   }
@@ -3134,6 +3175,10 @@ sub cc {
     # Instead, save $root (pp_leavesub) separately,
     # because it will not get compiled if located in dead code.
     $root->save;
+    # The kids of the root are not saved. Since 5.31.x cv_undef of a clone
+    # walks them with find_and_forget_pmops
+    $init->add( sprintf( "(%s)->op_flags &= ~OPf_KIDS;", $root->save ) )
+      if $] >= 5.031 and $root->name =~ /^leavesub/;
     unshift @bblock_todo, ($start) if $$start;
   }
   else {
@@ -3299,6 +3344,10 @@ sub cc_main {
       $init->add(
 	"av_store((AV*)CvPADLIST(PL_main_cv), 0, SvREFCNT_inc($curpad_nam)); /* namepad */",
 	"av_store((AV*)CvPADLIST(PL_main_cv), 1, SvREFCNT_inc($curpad_sym)); /* curpad */");
+    } elsif ($] >= 5.022) { # the PADNAMELIST is no SV
+      $init->add(
+	"PadlistNAMES(CvPADLIST(PL_main_cv)) = PL_comppad_name = $curpad_nam; /* namepad */",
+	"PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)$curpad_sym; /* curpad */");
     } else {
       $init->add(
 	"PadlistARRAY(CvPADLIST(PL_main_cv))[0] = (PAD*)SvREFCNT_inc($curpad_nam); /* namepad */",

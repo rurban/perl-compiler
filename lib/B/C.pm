@@ -546,6 +546,10 @@ my $PERL5376 = ( $] >= 5.037006 ); # char* refcounted cop_warnings
 my $PERL5257 = ( $CPERL56 or $] >= 5.025007 ); # VALID/TAIL, sibparent, ...
 my $PERL524  = ( $] >= 5.023005 ); #xpviv sharing assertion
 my $PERL522  = ( $] >= 5.021006 ); #PADNAMELIST, IsCOW, padname_with_str, compflags
+require Config; # the full one
+# A shared libperl hides its non-API functions since 5.37.1, as on MSWin32
+our $HIDDEN_SYMS = ( $] >= 5.037001 and $Config::Config{useshrplib} =~ /^(true|yes)$/
+                     and $^O !~ /^(MSWin32|cygwin)$/ );
 my $PERL518  = ( $] >= 5.017010 );
 my $PERL514  = ( $] >= 5.013002 );
 my $PERL512  = ( $] >= 5.011 );
@@ -2730,7 +2734,8 @@ sub B::PMOP::save {
 
   # under ithreads, OP_PUSHRE.op_replroot is an integer. multi not.
   $replrootfield = sprintf( "s\\_%x", $$replroot ) if ref $replroot;
-  if ( $ITHREADS && $op->name eq $pushre ) {
+  # also the pad offset of a lexical split target since 5.25.7 (OPpSPLIT_LEX)
+  if ( ($ITHREADS or !ref $replroot) && $op->name eq $pushre ) {
     warn "PMOP::save saving a pp_$pushre as int ${replroot}\n" if $debug{gv};
     $replrootfield = "INT2PTR(OP*,${replroot})";
   }
@@ -2963,16 +2968,10 @@ sub B::UV::save {
     $xpvuvsect->add( sprintf( "0, 0, 0, %".$uvuformat.$suff, $uvx ) );
   }
   if ($PERL524) {
-    $svsect->add(sprintf( "NULL, $u32fmt, 0x%x".
-                          ($PERL510?', {'.($C99?".svu_uv=":"").$uvx."$suff}":''),
-                          $sv->REFCNT, $sv->FLAGS));
-    #32bit  - sizeof(void*), 64bit: - 2*ptrsize
-    if ($Config{ptrsize} == 4 and !IS_MSVC) {
-      $init->add(sprintf( "sv_list[%d].sv_any = (void*)&sv_list[%d] - sizeof(void*);", $i, $i));
-    } else {
-      $init->add(sprintf( "sv_list[%d].sv_any = (char*)&sv_list[%d] - %d;", $i, $i,
-                          2*$Config{ptrsize}));
-    }
+    # bodyless, sv_any is an address constant. 32bit: - sizeof(void*), 64bit: - 2*ptrsize
+    $svsect->add(sprintf( "(void*)((char*)&sv_list[%d] - %s), $u32fmt, 0x%x, {%s%s}", $i,
+                          ($Config{ptrsize} == 4 and !IS_MSVC) ? "sizeof(void*)" : 2*$Config{ptrsize},
+                          $sv->REFCNT, $sv->FLAGS, $C99 ? ".svu_uv=" : "", $uvx.$suff ));
   } else {
     $svsect->add(sprintf( "&xpvuv_list[%d], $u32fmt, 0x%x".
                           ($PERL510?', {'.($C99?".svu_uv=":"").$uvx."$suff}":''),
@@ -3019,15 +3018,10 @@ sub B::IV::save {
     $xpvivsect->add( sprintf( "0, 0, 0, %s", $ivx ) );
   }
   if ($PERL524) {
-    $svsect->add(sprintf( "NULL, $u32fmt, 0x%x, {".($C99?".svu_iv=":"").$ivx.'}',
-                          $sv->REFCNT, $svflags ));
-    #32bit  - sizeof(void*), 64bit: - 2*ptrsize
-    if ($Config{ptrsize} == 4 and !IS_MSVC) {
-      $init->add(sprintf( "sv_list[%d].sv_any = (void*)&sv_list[%d] - sizeof(void*);", $i, $i));
-    } else {
-      $init->add(sprintf( "sv_list[%d].sv_any = (char*)&sv_list[%d] - %d;", $i, $i,
-                          2*$Config{ptrsize}));
-    }
+    # bodyless, sv_any is an address constant. 32bit: - sizeof(void*), 64bit: - 2*ptrsize
+    $svsect->add(sprintf( "(void*)((char*)&sv_list[%d] - %s), $u32fmt, 0x%x, {%s%s}", $i,
+                          ($Config{ptrsize} == 4 and !IS_MSVC) ? "sizeof(void*)" : 2*$Config{ptrsize},
+                          $sv->REFCNT, $svflags, $C99 ? ".svu_iv=" : "", $ivx ));
   } else {
     $svsect->add(sprintf( "&xpviv_list[%d], $u32fmt, 0x%x".($PERL510?', {'.($C99?".svu_iv=":"").$ivx.'}':''),
                           $xpvivsect->index, $sv->REFCNT, $svflags ));
@@ -3048,6 +3042,17 @@ sub B::NV::save {
   # IVX is invalid in B.xs and unused
   my $iv = $sv->FLAGS & SVf_IOK ? $sv->IVX : 0;
   $nv = '0.00' if IS_MSVC and !$nv;
+  # bodyless since 5.21.5 if it fits into the head, asserted in sv_setsv
+  if ($PERL522 and $Config::Config{nvsize} <= $Config::Config{ivsize}) {
+    my $i = $svsect->index + 1;
+    $svsect->add(
+      sprintf( "(void*)((char*)&sv_list[%d].sv_u - STRUCT_OFFSET(XPVNV, xnv_u)), $u32fmt, 0x%x, {%s}",
+               $i, $sv->REFCNT, $sv->FLAGS, $C99 ? ".svu_nv=$nv" : "0" ));
+    $init->add(sprintf( "sv_list[%d].sv_u.svu_nv = %s;", $i, $nv )) unless $C99;
+    $svsect->debug( $fullname, $sv->flagspv ) if $debug{flags};
+    warn sprintf( "Saving NV %s to sv_list[%d]\n", $nv, $i ) if $debug{sv};
+    return savesym( $sv, sprintf( "&sv_list[%d]", $i ) );
+  }
   if ($PERL514) {
     $xpvnvsect->comment('STASH, MAGIC, cur, len, IVX, NVX');
     $xpvnvsect->add( sprintf( "Nullhv, {0}, 0, 0, {%ld}, {%s}", $iv, $nv ) );
@@ -4047,13 +4052,14 @@ sub B::RV::save {
     $flags = 0x801 if $flags & 9 and $PERL522; # not a GV but a ROK IV (21)
     # 5.10 has no struct xrv anymore, just sv_u.svu_rv. static or dynamic?
     # initializer element is computable at load time
-    $svsect->add( sprintf( "ptr_undef, $u32fmt, 0x%x, {%s}", $sv->REFCNT, $flags,
+    my $s = "sv_list[".($svsect->index + 1)."]";
+    # 354 defined needs SvANY, an address constant
+    $svsect->add( sprintf( "%s, $u32fmt, 0x%x, {%s}",
+                           ($] > 5.019 or $ITHREADS)
+                             ? sprintf("(void*)((char*)&$s - %d)", $Config{ptrsize}) : "ptr_undef",
+                           $sv->REFCNT, $flags,
                            (($C99 && is_constant($rv)) ? ".svu_rv=$rv" : "0 /*-> $rv */")));
     $svsect->debug( $fullname, $sv->flagspv ) if $debug{flags};
-    my $s = "sv_list[".$svsect->index."]";
-    # 354 defined needs SvANY
-    $init->add( sprintf("$s.sv_any = (char*)&$s - %d;", $Config{ptrsize}))
-      if $] > 5.019 or $ITHREADS;
     unless ($C99 && is_constant($rv)) {
       if ( $rv =~ /get_cv/ ) {
         $init2->add( "$s.sv_u.svu_rv = (SV*)$rv;" ) ;
@@ -5692,13 +5698,20 @@ sub B::AV::save {
   $max = $fill;
   my $svpcast = $ispadlist ? "(PAD*)" : "(SV*)";
   $svpcast = "(PADNAME*)" if $ispadnamelist;
+  # The nested array of a pad list is dumped statically, at once, and
+  # replaced by a heap copy in perl_init0
+  my $listarray = 'NULL';
+  if ($fill > -1) {
+    $listarray = sprintf("padnamelist_array%d", $padnlsect->index + 1) if $ispadnamelist;
+    $listarray = sprintf("padlist_array%d", $padlistsect->index + 1) if $ispadlist;
+  }
 
   if ($PERL522 and $ispadnamelist) {
     $padnlsect->comment("xpadnl_fill, xpadnl_alloc, xpadnl_max, xpadnl_max_named, xpadnl_refcnt");
     # TODO: max_named walk all names and look for non-empty names
     my $refcnt = $av->REFCNT + 1; # XXX defer free to global destruction: 28
     my $maxnamed = $av->MAXNAMED;
-    $padnlsect->add("$fill, NULL, $fill, $maxnamed, $refcnt /* +1 */");
+    $padnlsect->add("$fill, $listarray, $fill, $maxnamed, $refcnt /* +1 */");
     $padnl_index = $padnlsect->index;
     $sym = savesym( $av, "&padnamelist_list[$padnl_index]" );
     push @B::C::static_free, $sym;
@@ -5706,13 +5719,13 @@ sub B::AV::save {
   elsif ($ispadlist and $] >= 5.021008) { # id+outid as U32 (PL_padlist_generation++)
     $padlistsect->comment("xpadl_max, xpadl_alloc, xpadl_id, xpadl_outid");
     my ($id, $outid) = ($av->id, $av->outid);
-    $padlistsect->add("$fill, NULL, $id, $outid");
+    $padlistsect->add("$fill, $listarray, $id, $outid");
     $padlist_index = $padlistsect->index;
     $sym = savesym( $av, "&padlist_list[$padlist_index]" );
   }
   elsif ($ispadlist and $] >= 5.017006 and $] < 5.021008) { # id added again with b4db586814
     $padlistsect->comment("xpadl_max, xpadl_alloc, xpadl_outid");
-    $padlistsect->add("$fill, NULL, NULL"); # Perl_pad_new(0)
+    $padlistsect->add("$fill, $listarray, NULL"); # Perl_pad_new(0)
     $padlist_index = $padlistsect->index;
     $sym = savesym( $av, "&padlist_list[$padlist_index]" );
     if ($cv and $cv->OUTSIDE and ref($cv->OUTSIDE) ne 'B::SPECIAL' and $cv->OUTSIDE->PADLIST) {
@@ -5722,7 +5735,7 @@ sub B::AV::save {
   }
   elsif ($ispadlist and $] >= 5.017004) {
     $padlistsect->comment("xpadl_max, xpadl_alloc, xpadl_id, xpadl_outid");
-    $padlistsect->add("$fill, NULL, 0, 0"); # Perl_pad_new(0)
+    $padlistsect->add("$fill, $listarray, 0, 0"); # Perl_pad_new(0)
     $padlist_index = $padlistsect->index;
     $sym = savesym( $av, "&padlist_list[$padlist_index]" );
     if ($cv and $cv->OUTSIDE and ref($cv->OUTSIDE) ne 'B::SPECIAL' and $cv->OUTSIDE->PADLIST) {
@@ -5891,7 +5904,7 @@ sub B::AV::save {
       @values = map { $_->save($fullname."[".$count++."]") || () } @array;
     }
     $count = 0;
-    for (my $i=0; $i <= $#array; $i++) {
+    for (my $i=0; $i <= ($listarray eq 'NULL' ? $#array : -1); $i++) {
       if ($fullname =~ m/^(INIT|END)$/ and $values[$i] and ref $array[$i] eq 'B::CV') {
         if ($array[$i]->XSUB) {
           $values[$i] =~ s/, 0\)/, GV_ADD\)/; # GvCV filled in later
@@ -5934,29 +5947,26 @@ sub B::AV::save {
     }
     $init->no_split;
 
-    if ($ispadnamelist) {
-      my $fill1 = $fill+1;
-      $init->add("{", "\tPADNAME **svp;");
-      $init->add("\tregister int gcount;") if $count;
-      $init->add(
-                 "\tPADNAMELIST *padnl = $sym;",
-         sprintf("\tNewxz(svp, %d, PADNAME *);", $fill+1),
-                 "\tPadnamelistARRAY(padnl) = svp;",
-                );
-      $init->add( substr( $acc, 0, -2 ) );
-      $init->add("}");
-    }
-    elsif ($ispadlist) {
-      my $fill1 = $fill+1;
-      $init->add("{", "\tPAD **svp;");
-      $init->add("\tregister int gcount;") if $count;
-      $init->add(
-                 "\tPADLIST *padl = $sym;",
-         sprintf("\tNewxz(svp, %d, PAD *);", $fill+1),
-                 "\tPadlistARRAY(padl) = svp;",
-                );
-      $init->add( substr( $acc, 0, -2 ) );
-      $init->add("}");
+    if ($ispadnamelist or $ispadlist) {
+      my $ARRAY = $ispadlist ? "PadlistARRAY" : "PadnamelistARRAY";
+      my @static;
+      for my $i (0 .. $fill) {
+        my $v = $values[$i];
+        if ($v and $v =~ /^(?:\(\w+\*\))?&\w+_list\[\d+\]$/) { # an address constant
+          push @static, $svpcast.$v;
+        } else { # filled in after the heap copy
+          push @static, "NULL";
+          $init->add(sprintf("%s(%s)[%d] = %s%s;", $ARRAY, $sym, $i, $svpcast,
+                             $v ? $v : '&PL_sv_undef'));
+        }
+      }
+      my $acc = '';
+      while (my @line = splice(@static, 0, 4)) {
+        $acc .= "\n\t" . join(", ", @line) . ",";
+      }
+      chop $acc;
+      $decl->add(sprintf("Static %s* %s[%d] = {%s\n};",
+                         substr($svpcast, 1, -2), $listarray, $fill+1, $acc));
     }
     # With -fav-init2 use independent_comalloc()
     elsif ($B::C::av_init2) {
@@ -6069,7 +6079,9 @@ sub B::HV::save {
     if ($PERL518 and $hv->FLAGS & SVf_AMAGIC and length($name)) {
       # fix overload stringify
       if ($hv->Gv_AMG) { # potentially removes the AMG flag
-        $init2->add( sprintf("mro_isa_changed_in(%s);  /* %s */", $sym, $name));
+        # both turn on HvAMAGIC
+        $init2->add( sprintf("mro_%s_changed_in(%s);  /* %s */",
+                             $HIDDEN_SYMS ? "method" : "isa", $sym, $name));
       }
     }
     # Add aliases if namecount > 1 (GH #331)
@@ -6658,6 +6670,22 @@ EOT
   }
 
   output_functions();
+  # Perl may extend or free the statically dumped arrays of the pad lists
+  for ([$padnlsect, 'PADNAMELIST', 'PADNAME', 'Padnamelist'], [$padlistsect, 'PADLIST', 'PAD', 'Padlist']) {
+    my ($sect, $type, $eltype, $pre) = @$_;
+    my $lines = $sect->index + 1;
+    next unless $lines;
+    my $name = $sect->name;
+    $init0->add( "for (i = 0; i < $lines; i++) {",
+                 "    $type *l = &${name}_list[i];",
+                 "    if (${pre}ARRAY(l)) {",
+                 "        $eltype **p;",
+                 "        Newx(p, ${pre}MAX(l) + 1, $eltype*);",
+                 "        Copy(${pre}ARRAY(l), p, ${pre}MAX(l) + 1, $eltype*);",
+                 "        ${pre}ARRAY(l) = p;",
+                 "    }",
+                 "}" );
+  }
   fixup_ppaddr();
   print "static void perl_init0(pTHX) /* fixup_ppaddr */\n{\n\t";
   print "dVAR; register int i;\n" if @{ $init0->[-1]{values} };
@@ -6908,6 +6936,7 @@ EOT0
   if ($] >= 5.021001 and !$CPERL52) {
     print "Static IV PL_sv_objcount = 0; /* deprecated with 5.21.1 but still needed and used */\n";
   }
+  print "#define BC_HIDDEN_SYMS /* in the shared libperl */\n" if $HIDDEN_SYMS;
   print "SV* sv;\n";
   print "Static GV *gv_list[$gv_index];\n" if $gv_index;
 }
@@ -7356,7 +7385,7 @@ _EOT8
 #if PERL_VERSION > 7
     PL_stashcache = (HV*)&PL_sv_undef; /* sometimes corrupted */
 #endif
-#if !defined(WIN32) || (defined(USE_CPERL) && PERL_VERSION >= 24)
+#if (!defined(WIN32) && !defined(BC_HIDDEN_SYMS)) || (defined(USE_CPERL) && PERL_VERSION >= 24)
     if (PL_sv_objcount) {
 # if PERL_VERSION > 7
         PL_stashcache = newHV(); /* Hack: sometimes corrupted, holding a GV */

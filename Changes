@@ -29,6 +29,18 @@
         * CI: GitHub Actions for perl 5.22 - 5.44, threaded, DEBUGGING,
           macOS and Windows (allowed to fail), with an actions.lock.
           Removed Travis and AppVeyor.
+        * C: dump the arrays of the PADNAMELISTs and PADLISTs and the
+          sv_any of bodyless IV, UV, RV statically, not in perl_init.
+          Bodyless NV. Save the pad offset of a lexical split target
+          (5.25.7, broke the DynaLoader with XS modules).
+          No hidden mro_isa_changed_in and sv_clean_objs with a shared
+          libperl since 5.37.1.
+        * CC: 5.42 fixes: pp_iter bypassing its and (5.27.3), the sort block
+          at null->op_next (5.19.10), PP_UNSTACK with the context stack
+          (5.24), PADNAMELIST of main is no SV (5.22), G_ARRAY, no kids of
+          a CvROOT (5.31), own vivify_ref with a shared libperl.
+          t/cc.t passes with 5.42, besides the known 21, 30, 105, 106.
+        * t: run the C and CC tests in the CI again with perl5 5.26+
 
 1.57_01 2019-05-08 rurban
         * C: add dynamic_copwarn to v5.29.7+, cannot initialize
