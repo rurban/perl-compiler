@@ -353,8 +353,16 @@ static int bget_swab = 0;
    Since 5.13d PM_SETRE(op, NULL) fails
  */
 #if (PERL_VERSION >= 11)
+/* As newPMOP(): a new PL_regex_pad slot for each PMOP. Slot 0 is the
+   list of the free offsets, which PM_SETRE with offset 0 overwrote, and
+   op_clear() failed with "Modification of a read-only value" [cperl #438] */
 #define BSET_pregcomp(o, arg)						\
     STMT_START {                                                        \
+      if (!cPMOPx(o)->op_pmoffset) {					\
+        av_push(PL_regex_padav, &PL_sv_undef);				\
+        cPMOPx(o)->op_pmoffset = AvFILLp(PL_regex_padav);		\
+        PL_regex_pad = AvARRAY(PL_regex_padav);				\
+      }									\
       if (arg) {							\
         PM_SETRE(cPMOPx(o),						\
 	         CALLREGCOMP(newSVpvn(arg, strlen(arg)), cPMOPx(o)->op_pmflags)); \

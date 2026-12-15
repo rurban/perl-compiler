@@ -1118,7 +1118,8 @@ sub B::METHOP::bsave($$) {
   my ( $op, $ix ) = @_;
   my $name    = $op->name;
   my $firstix = $name eq 'method' ? $op->first->ix : $op->meth_sv->ix;
-  my $rclass  = $op->rclass->ix;
+  # threaded the pad offset
+  my $rclass  = ITHREADS ? $op->rclass : $op->rclass->ix;
   $op->B::OP::bsave($ix);
   if ($op->name eq 'method') {
     asm "op_first", $firstix;
