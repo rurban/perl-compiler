@@ -50,6 +50,8 @@ jobs:
           install-modules-with: cpanm
           install-modules-args: --notest
           install-modules: IPC::Run
+      # the prebuilt perls up to 5.36 link with -lnsl
+      - run: sudo apt-get install -y --no-install-recommends libnsl-dev
       - run: perl -V
       - run: perl Makefile.PL
       - run: make
@@ -58,7 +60,10 @@ jobs:
       - name: make test
         # B::C, B::CC are not yet fully ported to 5.26+, see STATUS
         continue-on-error: true
-        run: make test
+        # a runaway test must not take down the runner (exit code 143, no log)
+        run: |
+          ulimit -v 6000000
+          make test
         env:
           TEST_JOBS: 4
           HARNESS_OPTIONS: j4
@@ -135,16 +140,13 @@ jobs:
           distribution: ${{ startsWith(matrix.os, 'windows') && 'strawberry' || 'default' }}
       - run: perl -V
       - run: perl Makefile.PL
+      # not $Config{make}: perl in the git bash is the msys perl, not strawberry
       - name: make
         shell: bash
-        run: |
-          MAKE=$(perl -MConfig -e'print $Config{make}')
-          $MAKE
+        run: ${{ startsWith(matrix.os, 'windows') && 'gmake' || 'make' }}
       - name: make test
         shell: bash
-        run: |
-          MAKE=$(perl -MConfig -e'print $Config{make}')
-          $MAKE test
+        run: ${{ startsWith(matrix.os, 'windows') && 'gmake' || 'make' }} test
         env:
           HARNESS_OPTIONS: j4
           HARNESS_TIMER: 1
