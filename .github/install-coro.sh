@@ -18,4 +18,7 @@ curl -sSL $PATCHES/Coro-$V-cperl.patch | patch -p1
 if perl -e 'exit($] >= 5.024 ? 0 : 1)'; then
     curl -sSL $PATCHES/Coro-$V-rv.patch | patch -p1
 fi
-PERL_CANARY_STABILITY_NOPROMPT=1 cpanm --notest "$@" .
+if ! PERL_CANARY_STABILITY_NOPROMPT=1 cpanm --notest "$@" .; then
+    tail -n 60 "$HOME/.cpanm/build.log"
+    exit 1
+fi
