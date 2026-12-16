@@ -231,6 +231,8 @@ for my $module (@modules) {
         #warn $cmd."\n" if $ENV{TEST_VERBOSE};
 	# Esp. darwin-2level has insane link times
         my $timeout = 60; # in secs.
+        # an unoptimized perl needs 45s for IO::Socket alone, without load
+        $timeout = 240 if $Config{ccflags} =~ /-DDEBUGGING/;
         if ($Config{ccflags} =~ /-flto/ or
            ($^O eq 'MSWin32' and $Config{cc} eq 'cl')) {
           $timeout = 720;

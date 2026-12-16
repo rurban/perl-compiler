@@ -1382,9 +1382,9 @@ sub pp_and {
     my $bool = $obj->as_bool;
     write_back_stack();
     save_or_restore_lexical_state($$next);
-    if ($bool =~ /POPs/) {
-      runtime("sv = $bool;",
-	      sprintf("if (!sv) { PUSHs(sv); goto %s;}", label($next)));
+    if ($bool =~ /POPs/) { # Aelem: pop only once, and no bool as SV
+      runtime(sprintf("sv = %s;", $obj->as_sv),
+	      sprintf("if (!SvTRUE(sv)) { PUSHs(sv); goto %s;}", label($next)));
     } else {
       runtime(sprintf(
 		"if (!$bool) { PUSHs((SV*)%s); goto %s;}", $obj->as_sv, label($next)
@@ -1431,9 +1431,8 @@ sub pp_andassign {
     write_back_stack();
     save_or_restore_lexical_state($$next);
     if ($bool =~ /POPs/) {
-      runtime("sv = $bool;",
-	      sprintf("PUSHs((SV*)%s); if (!$bool) { goto %s;}",
-		      $obj->as_sv, label($next)));
+      runtime(sprintf("sv = %s;", $obj->as_sv),
+	      sprintf("PUSHs(sv); if (!SvTRUE(sv)) { goto %s;}", label($next)));
     } else {
       runtime(
 	sprintf("PUSHs((SV*)%s); if (!$bool) { goto %s;}",
@@ -1459,8 +1458,8 @@ sub pp_or {
     write_back_stack();
     save_or_restore_lexical_state($$next);
     if ($bool =~ /POPs/) {
-      runtime("sv = $bool;",
-	      sprintf("if (sv) { PUSHs(sv); goto %s;}", label($next)));
+      runtime(sprintf("sv = %s;", $obj->as_sv),
+	      sprintf("if (SvTRUE(sv)) { PUSHs(sv); goto %s;}", label($next)));
     } else {
       runtime(
 	sprintf("if ($bool) { PUSHs((SV*)%s); goto %s; }", $obj->as_sv, label($next)));
@@ -3208,12 +3207,16 @@ sub cc {
     do {
       $done{$$op} = $name;
       $op = compile_bblock($op);
-      if ( $need_freetmps && $freetmps_each_bblock ) {
+      # The delayed FREETMPS only at the end of a statement. A basic block
+      # ends also within one, with its temps on the stack. bless {} with 5.38
+      if ( $need_freetmps && $freetmps_each_bblock
+           && (!defined($op) || !$$op || $op->isa('B::COP')) ) {
         runtime("FREETMPS;");
         $need_freetmps = 0;
       }
     } while defined($op) && $$op && !$done{$$op};
-    if ( $need_freetmps && $freetmps_each_loop ) {
+    if ( $need_freetmps && $freetmps_each_loop
+         && (!defined($op) || !$$op || $op->isa('B::COP')) ) {
       runtime("FREETMPS;");
       $need_freetmps = 0;
     }

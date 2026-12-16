@@ -1495,6 +1495,12 @@ $opsect_common =~ s/, sibling/, sibparent/ if $have_sibparent;
     my $op = shift;
     my $madprop = $MAD ? "0," : "";
     my $ret;
+    my $targ = $op->targ;
+    # The op_targ of the root of a sub is its refcount. One more for our
+    # static optree, so that the op_free in cv_undef (undef &sub, sub
+    # redefinition) does not clear the static ops and free its aux.
+    $targ++ if ref($op) ne 'B::FAKEOP' and $op->private & 0x40 # OPpREFCOUNTED
+      and $op->name =~ /^leavesub(?:lv)?$/;
     if ($static =~ / %d,/) {
       my $has_sib;
       if (ref($op) eq 'B::FAKEOP') {
@@ -1505,12 +1511,12 @@ $opsect_common =~ s/, sibling/, sibparent/ if $have_sibparent;
         $has_sib = $op->moresib;
       }
       $ret = sprintf( "%s, %s %u, %u, $static, 0x%x, 0x%x",
-                      $op->fake_ppaddr, $madprop, $op->targ, $op->type,
+                      $op->fake_ppaddr, $madprop, $targ, $op->type,
                       $has_sib,
                       $op->flags, $op->private );
     } else {
       $ret = sprintf( "%s, %s %u, %u, $static, 0x%x, 0x%x",
-                      $op->fake_ppaddr, $madprop, $op->targ, $op->type,
+                      $op->fake_ppaddr, $madprop, $targ, $op->type,
                       $op->flags, $op->private );
     }
     # XXX maybe add a ix=opindex string for debugging if $debug{flags}
@@ -2940,10 +2946,12 @@ sub B::PMOP::save {
                    "  PL_hints |= HINT_RE_EVAL;");
       }
       if ($] > 5.008008) { # can do utf8 qr
-        $initpm->add( # XXX Modification of a read-only value attempted. use DateTime - threaded
-          sprintf("PM_SETRE(&%s, CALLREGCOMP(newSVpvn_flags(%s, %s, SVs_TEMP|$utf8), 0x%x));",
-                  $pm, $qre, $relen, $pmflags),
-          sprintf("RX_EXTFLAGS(PM_GETRE(&%s)) = 0x%x;", $pm, $op->reflags ));
+        # XXX Modification of a read-only value attempted. use DateTime - threaded
+        # Not RX_EXTFLAGS(PM_GETRE()), threaded it may be NULL: -Wnonnull with 5.44
+        $initpm->add(
+          sprintf("{ REGEXP *rx = CALLREGCOMP(newSVpvn_flags(%s, %s, SVs_TEMP|$utf8), 0x%x); "
+                  ."PM_SETRE(&%s, rx); RX_EXTFLAGS(rx) = 0x%x; }",
+                  $qre, $relen, $pmflags, $pm, $op->reflags ));
       } else {
         $initpm->add
           ("PM_SETRE(&$pm,",

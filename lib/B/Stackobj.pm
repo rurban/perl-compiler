@@ -497,6 +497,12 @@ sub B::Stackobj::Aelem::write_back {
 
 sub B::Stackobj::Aelem::invalidate { }
 
+# The element may be any SV, its IVX is no bool
+sub B::Stackobj::Aelem::as_bool {
+  my $obj = shift;
+  return sprintf( "(SvTRUE(%s))", $obj->{sv} );
+}
+
 1;
 
 __END__

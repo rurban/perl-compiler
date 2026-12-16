@@ -70,6 +70,14 @@
           pass when the uncompiled was right, since 2016. Added
           t/signatures.t
         * t: run the C and CC tests in the CI again with perl5 5.26+
+        * C: one more refcount for the root of a static sub. undef &sub or a
+          redefinition did clear the static ops and free its aux:
+          double free with Config->import, issue201.
+        * C: no -Wnonnull warning for RX_EXTFLAGS(PM_GETRE()) with 5.44 threaded
+        * CC: -O1, -O2: the delayed FREETMPS only at the end of a statement,
+          not with temps on the stack. bless {} with 5.38, cc_o1 35.
+        * CC: -O2: the bool of an array element is no IVX, and and/or took
+          this bool as SV. cc_o2 45 failed to compile.
         * t: removed all skips on a CI, is_CI. The CI runs the author tests
           also, the -O1, -O2, -O4 tests and t/modules.t
 
