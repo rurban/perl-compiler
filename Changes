@@ -43,6 +43,10 @@
         * C: no SVf_IsCOW for a static pv with threads. sv_clear did unshare
           it as hek, every threaded binary crashed in perl_destruct (5.18+).
         * CC: Perl_warn(aTHX_ for the unknown range/flip context with threads.
+        * C: no utf8_heavy.pl since 5.31.6, any utf8 sub failed to compile.
+          vars and warnings::register are B::C deps, loaded by the
+          DynaLoader. They pulled Carp and Exporter into every binary.
+        * ByteLoader: keep the utf8 flag of a cop label #318
         * t: run the C and CC tests in the CI again with perl5 5.26+
 
 1.57_01 2019-05-08 rurban

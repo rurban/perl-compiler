@@ -1376,7 +1376,9 @@ sub force_heavy {
   my $pkg = shift;
   my $pkg_heavy = $pkg."_heavy.pl";
   no strict 'refs';
-  if (!$include_package{$pkg_heavy} and !exists $savINC{$pkg_heavy}) {
+  # utf8_heavy.pl was removed with 5.31.6
+  if (!$include_package{$pkg_heavy} and !exists $savINC{$pkg_heavy}
+      and !($pkg eq 'utf8' and $] >= 5.031006)) {
     #eval qq[sub $pkg\::AUTOLOAD {
     #    require '$pkg_heavy';
     #    goto &\$AUTOLOAD if defined &\$AUTOLOAD;

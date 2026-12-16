@@ -603,7 +603,10 @@ static int bget_swab = 0;
 #  endif
 # else /* officially added with 5.15.1 aebc0cbee */
 #  if  (PERL_VERSION > 15) || ((PERL_VERSION == 15) && (PERL_SUBVERSION > 0))
-#   define BSET_cop_label(cop, arg)	Perl_cop_store_label(aTHX_ (cop), arg, strlen(arg), 0)
+/* utf8 labels #318: a label without the utf8 pragma is ascii only */
+#   define BSET_cop_label(cop, arg)	Perl_cop_store_label(aTHX_ (cop), arg, strlen(arg), \
+        (!is_ascii_string((U8*)arg, strlen(arg)) \
+         && is_utf8_string((U8*)arg, strlen(arg))) ? SVf_UTF8 : 0)
 #  else
 /* changed (macro -> function) with 5.13.4-5 a77ac40c5b8. Windows still out of luck.
    XXX Check in Makefile.PL if patched. cygwin has -Wl=export-all-symbols */
