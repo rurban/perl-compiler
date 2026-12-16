@@ -10,11 +10,7 @@ BEGIN {
   }
   require TestBC;
 
-  if ($^O eq 'MSWin32' and $ENV{APPVEYOR}) {
-    @plan = (skip_all => 'Overlong tests, timeout on Appveyor CI');
-  } else {
-    @plan = (tests => 1);
-  }
+  @plan = (tests => 1);
 }
 use Test::More @plan;
 use B::C ();

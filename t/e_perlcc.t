@@ -18,16 +18,9 @@ BEGIN {
         if (-f File::Spec->catfile($Config{'sitearch'}, "B", "Flags.pm")) {
             @plan = (skip_all => '<sitearch>/B/Flags.pm installed. Possible XS conflict');
         }
-        if ($Config{ccflags} =~ /-flto/ and is_CI()) {
-            @plan = (skip_all => '-flto times out on CI');
-        }
         if ($^O eq 'MSWin32') { # find perl5*.dll
             $ENV{PATH} .= ';..\..';
         }
-        #if ($^O eq 'MSWin32' and $ENV{APPVEYOR}) {
-        #    # can be used with -Od though
-        #    @plan = (skip_all => 'Overlong tests, timeout on Appveyor CI');
-        #}
         #if ($^O eq 'MSWin32' and $Config{cc} eq 'cl') {
         #    # >= 3 c compiler warnings
         #    @plan = (skip_all => 'Tests not yet ready for MSWin32 MSVC');
@@ -117,7 +110,7 @@ SKIP: {
 
  TODO: {
     local $TODO = '--staticxs -S is experimental on darwin/win and <5.10'
-      if $] < 5.010 or $^O eq 'darwin' or (is_CI() and $^O eq 'MSWin32');
+      if $] < 5.010 or $^O eq 'darwin';
     is(`$perlcc --staticxs -S -o pcc -r -e $e  $devnull`, "ok",
        "-S -o -r --staticxs xs"); #17
     ok(-e $a, "keep executable"); #18

@@ -463,6 +463,7 @@ sub ccflags {
     # -ansi -pedantic -Wall -W -Wconversion -Wshadow -Wcast-qual -Wwrite-strings (-W => -WExtra)
     $ccflags .= " -ansi -pedantic -Wall -Wextra -Wconversion -Wshadow -Wcast-qual -Wwrite-strings"
       if $Config::Config{cc} =~ /\bgcc/ and $Config::Config{gccversion};
+    return $ccflags; # not the false condition without gcc
 }
 
 sub depend {

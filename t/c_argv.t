@@ -7,9 +7,6 @@ BEGIN {
 }
 use Test::More;
 
-# but works locally
-plan skip_all => "mingw on appveyor"
-  if $^O eq 'MSWin32' and $Config{cc} eq 'gcc' and $ENV{APPVEYOR};
 plan tests => 4;
 
 my $runperl = $^X =~ m/\s/ ? qq{"$^X"} : $^X;

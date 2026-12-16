@@ -70,6 +70,8 @@
           pass when the uncompiled was right, since 2016. Added
           t/signatures.t
         * t: run the C and CC tests in the CI again with perl5 5.26+
+        * t: removed all skips on a CI, is_CI. The CI runs the author tests
+          also, the -O1, -O2, -O4 tests and t/modules.t
 
 1.57_01 2019-05-08 rurban
         * C: add dynamic_copwarn to v5.29.7+, cannot initialize

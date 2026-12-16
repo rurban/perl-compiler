@@ -891,7 +891,6 @@ sub run_cc_test {
                     $linkargs .= " $win32core";
                 }
             }
-            $linkargs .= " -Od" if $ENV{APPVEYOR} and $^O eq 'MSWin32';
         }
 	if ( -e "$coredir/$libperl" and $libperl !~ /\.$so$/) {
 	    $command .= $linkargs;
@@ -994,18 +993,6 @@ sub run_cc_test {
     return 0;
 }
 
-my $is_CI;
-sub is_CI {
-    return $is_CI if defined $is_CI;
-    $is_CI = ($ENV{TRAVIS}
-              or $ENV{APPVEYOR}
-              or $ENV{CI}       # circle ci, drone (tea-ci), gitlab
-              # https://gitlab.com/help/ci/variables/README#variables
-              # TODO: Azure
-             )
-      ? 1 : 0;
-    return $is_CI;
-}
 
 sub prepare_c_tests {
     use Config;
@@ -1099,13 +1086,6 @@ CCTESTS
             $i++;
         }
     }
-    if (is_CI()
-        and ($Config{ccflags} =~ /-flto/ or $ENV{SKIP_SLOW_TESTS})
-        and $ENV{PERL_CORE}) {
-        diag "skipping slow tests, ".$#tests," => 10";
-        @tests = @tests[0..9];
-    }
-
     plan tests => scalar @tests;
     #print "1..".(scalar @tests)."\n";
 
@@ -1118,8 +1098,6 @@ CCTESTS
             $cnt++;
             next;
         }
-        # to bypass CI timeouts (no output has been received in the last 10m0s)
-        warn "# $cnt...\n" if is_CI() and ($cnt % 10 == 0);
         # only once. skip subsequent tests 29 on MSVC. 7:30min!
         if ($cnt == 29 and !$AUTHOR) {
             $todo{$cnt} = $skip{$cnt} = 1;

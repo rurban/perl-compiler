@@ -14,7 +14,6 @@ concurrency:
   cancel-in-progress: true
 env:
   AUTOMATED_TESTING: 1
-  NO_AUTHOR: 1
   PERL_MM_USE_DEFAULT: 1
 
 jobs:

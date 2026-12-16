@@ -42,14 +42,8 @@ require Carp;
 
 my $ccopts;
 BEGIN {
-  plan skip_all => "Overlong tests, timeout on Appveyor CI"
-    if $^O eq 'MSWin32' and $ENV{APPVEYOR};
-  plan skip_all => "Overlong tests, timeout on CI"
-    if is_CI() and $ENV{PERL_CORE};
-  plan skip_all => "SKIP_SLOW_TESTS, timeout on CI"
+  plan skip_all => "SKIP_SLOW_TESTS"
     if $ENV{SKIP_SLOW_TESTS};
-  plan skip_all => "Unsupported Carp version $Carp::VERSION >= 1.42"
-    if $] >= 5.025004 and !$Config{usecperl} and $Carp::VERSION ge '1.42' and is_CI();
 
   if ($^O eq 'MSWin32' and $Config{cc} eq 'cl') {
     # MSVC takes an hour to compile each binary unless -Od
@@ -241,8 +235,6 @@ for my $module (@modules) {
            ($^O eq 'MSWin32' and $Config{cc} eq 'cl')) {
           $timeout = 720;
         }
-        # to bypass CI timeouts (no output has been received in the last 10m0s)
-        warn "# $module\n" if is_CI();
         ($result, $stdout, $err) = run_cmd(\@cmd, $timeout);
         ok(-s $out,
            "$module_count: use $module  generates non-zero binary")
