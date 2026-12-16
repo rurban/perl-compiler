@@ -2758,6 +2758,19 @@ sub pp_grepwhile {
 # coverage: ny
 sub pp_mapwhile { pp_grepwhile(@_) }
 
+# More LOGOPs returning op_next or op_other:
+# The default of a signature arg, 5.26 - 5.42, and since 5.44
+sub pp_argdefelem { pp_grepwhile(@_) }
+sub pp_paramtest  { pp_grepwhile(@_) }
+# $a < $b < $c, since 5.32
+sub pp_cmpchain_and { pp_grepwhile(@_) }
+# exists $h{k} ? $h{k} : ..., since 5.38
+sub pp_helemexistsor { pp_grepwhile(@_) }
+# any {} @list, all {} @list, since 5.42
+sub pp_anystart { pp_grepstart(@_) }
+sub pp_allstart { pp_grepstart(@_) }
+sub pp_anywhile { pp_grepwhile(@_) }
+
 # coverage: 24
 sub pp_return {
   my $op = shift;

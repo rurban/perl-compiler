@@ -1042,6 +1042,12 @@ sub save_pv_or_rv {
 	$pv = ($fullname and ref($fullname)) ? "${$fullname}" : '';
 	$cur = length (pack "a*", $pv);
 	$pok = 1;
+      } elsif (($flags & SVp_POK) and IsCOW_hek($sv) and $sv->can('PVBM')) {
+        # A const key in a hash list, a IV or NV with the key as private
+        # shared hek since 5.43.9. B::PV::PV wants a public POK.
+        $pv  = pack "a*", $sv->PVBM;
+        $cur = $sv->CUR;
+        $pok = 1;
       } else {
 	($pv,$cur) = ("",0);
       }
@@ -1775,6 +1781,8 @@ sub B::UNOP_AUX::save {
   # the plain and utf8 strings, and returns char lengths for utf8.
   return $op->save_multiconcat($level)
     if $op->name eq 'multiconcat' and $C99 and $op->can('aux_items');
+  return $op->save_multiparam($level)
+    if $op->name eq 'multiparam' and $op->can('aux_items');
   my $cvref = B::main_cv;
   my @aux_list = $op->name eq 'multideref'
     ? $op->aux_list_thr # our own version. GH#283, GH#341
@@ -1783,6 +1791,36 @@ sub B::UNOP_AUX::save {
   $auxlen = $aux_list[0] + 6 if $op->name eq 'multiconcat';
   $unopauxsect->comment("$opsect_common, first, aux");
   my $ix = $unopauxsect->index + 1;
+  if ($op->name eq 'argelem') { # the aux is the index of the arg, no pointer
+    $unopauxsect->add(
+      sprintf("%s, s\\_%x, (UNOP_AUX_item*)%u",
+              $op->_save_common, ${ $op->first }, $aux_list[0]));
+    $unopauxsect->debug( $op->name, $op->flagspv ) if $debug{flags};
+    $init->add( sprintf( "unopaux_list[%d].op_ppaddr = %s;", $ix, $op->ppaddr ) )
+      unless $B::C::optimize_ppaddr;
+    $sym = savesym( $op, "(OP*)&unopaux_list[$ix]" );
+    do_labels ($op, $level+1, 'first');
+    return $sym;
+  }
+  if ($op->name eq 'argcheck') { # with the slurpy char, 5.26 - 5.42
+    my ($params, $opt_params, $slurpy) = @aux_list;
+    $slurpy = $slurpy ? ord($slurpy) : 0;
+    $decl->add($] >= 5.031011
+      ? sprintf("Static struct op_argcheck_aux argcheck%d = { %u, %u, %d };",
+                $ix, $params, $opt_params, $slurpy)
+      : sprintf("Static UNOP_AUX_item argcheck%d[] = { {.iv=%d}, {.iv=%d}, {.iv=%d} };",
+                $ix, $params, $opt_params, $slurpy));
+    $unopauxsect->add(
+      sprintf("%s, s\\_%x, (UNOP_AUX_item*)%sargcheck%d",
+              $op->_save_common, ${ $op->first }, $] >= 5.031011 ? "&" : "", $ix));
+    $unopauxsect->debug( $op->name, $op->flagspv ) if $debug{flags};
+    $init->add( sprintf( "unopaux_list[%d].op_ppaddr = %s;", $ix, $op->ppaddr ) )
+      unless $B::C::optimize_ppaddr;
+    $sym = savesym( $op, "(OP*)&unopaux_list[$ix]" );
+    push @B::C::static_free, $sym; # no PerlMemShared_free of the aux
+    do_labels ($op, $level+1, 'first');
+    return $sym;
+  }
   $unopauxsect->add(
     sprintf("%s, s\\_%x, %s+1",
             $op->_save_common, ${ $op->first }, "unopaux_item${ix}"));
@@ -1965,6 +2003,47 @@ sub B::UNOP_AUX::save_multiconcat {
     unless $B::C::optimize_ppaddr;
   my $sym = savesym( $op, "(OP*)&unopaux_list[$ix]" );
   push @B::C::static_free, $sym;
+  do_labels ($op, $level+1, 'first');
+  $sym;
+}
+
+# 5.44 signatures. The aux is no UNOP_AUX_item list, but a
+# struct op_multiparam_aux with the pad offsets of the positional params
+# behind, and the optional array of the named params.
+sub B::UNOP_AUX::save_multiparam {
+  my ( $op, $level ) = @_;
+  my ($mode, $min_args, $n_pos, $n_named, $slurpy, $slurpy_padix, @items)
+    = $op->aux_items; # see C.xs
+  my $ix = $unopauxsect->index + 1;
+  my @padix = splice @items, 0, $n_pos;
+  $decl->add(sprintf("Static PADOFFSET mparam_padix%d[] = { %s };", $ix,
+                     join(", ", @padix, 0)));
+  my $named = "NULL";
+  if ($n_named) {
+    $named = "mparam_named$ix";
+    my @named;
+    for my $i (0 .. $n_named - 1) {
+      my ($padix, $name, $is_required) = splice @items, 0, 3;
+      my $cstr = cstring($name->[0]);
+      push @named, sprintf("\t{ %u, %s, %u, 0, %d }", $padix, $cstr,
+                           length($name->[0]), $is_required);
+      $init->add(sprintf("PERL_HASH(%s[%d].namehash, %s, %u);", $named, $i,
+                         $cstr, length($name->[0])));
+    }
+    $decl->add("Static struct op_multiparam_named_aux ${named}[] = {\n"
+               . join(",\n", @named) . "\n};");
+  }
+  $decl->add(sprintf("Static struct op_multiparam_aux mparam%d = { %u, %u, %u, %d, %u, mparam_padix%d, %s };",
+                     $ix, $min_args, $n_pos, $n_named, $slurpy, $slurpy_padix, $ix, $named));
+  $unopauxsect->comment("$opsect_common, first, aux");
+  $unopauxsect->add(
+    sprintf("%s, s\\_%x, (UNOP_AUX_item*)&mparam%d",
+            $op->_save_common, ${ $op->first }, $ix));
+  $unopauxsect->debug( $op->name, $op->flagspv ) if $debug{flags};
+  $init->add( sprintf( "unopaux_list[%d].op_ppaddr = %s;", $ix, $op->ppaddr ) )
+    unless $B::C::optimize_ppaddr;
+  my $sym = savesym( $op, "(OP*)&unopaux_list[$ix]" );
+  push @B::C::static_free, $sym; # no PerlMemShared_free of the aux
   do_labels ($op, $level+1, 'first');
   $sym;
 }
@@ -2591,7 +2670,9 @@ sub B::COP::save {
     if ($$hints) {
       if (exists $cophhtable{$$hints}) {
         my $cophh = $cophhtable{$$hints};
-        $init->add(sprintf("CopHINTHASH_set(&cop_list[%d], %s);", $ix, $cophh));
+        # shared with another cop, each cop_free does a refcounted_he_free
+        $init->add(sprintf("CopHINTHASH_set(&cop_list[%d], %s);", $ix,
+                           $] >= 5.013007 ? "cophh_copy($cophh)" : $cophh));
       } else {
         my $hint_hv = $hints->HASH if ref $hints eq 'B::RHE';
         my $cophh = sprintf( "cophh%d", scalar keys %cophhtable );
@@ -3101,8 +3182,9 @@ sub savepvn {
   }
   else {
     # If READONLY and FAKE use newSVpvn_share instead. (test 75)
-    # XXX IsCOW forgotten here. rather use a helper is_shared_hek()
-    if ($PERL510 and $sv and (($sv->FLAGS & 0x09000000) == 0x09000000)) {
+    # Since 5.18 a COW pv without LEN. hv_common takes the hash from its hek
+    if ($PERL510 and $sv
+        and (($sv->FLAGS & 0x09000000) == 0x09000000 or IsCOW_hek($sv))) {
       warn sprintf( "Saving shared HEK %s to %s\n", cstring($pv), $dest ) if $debug{sv};
       my $hek = save_hek($pv,'',1);
       push @init, sprintf( "%s = HEK_KEY(%s);", $dest, $hek ) unless $hek eq 'NULL';

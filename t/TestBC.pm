@@ -962,16 +962,11 @@ sub run_cc_test {
                    stderr   => 1, # to capture the "ccode.pl syntax ok"
                    timeout  => 10,
                    progfile => $test);
-                if (! $? and $got =~ /^$expect$/) {
-                    $expect =~ s/\n//msg;
-                    $out =~ s/\n//msg;
-                    ok(1, "$todo wanted: \"$expect\", got: \"$out\"");
-                } else {
+                unless (! $? and $got =~ /^$expect$/) {
                     ok(1, "skip also fails uncompiled");
                     return 1;
                 }
-                unlink ($test, $cfile, $exe, @obj) unless $keep_c_fail;
-                return 0;
+                # only the compiled is wrong. fails below
             }
         } else {
             $out = '';

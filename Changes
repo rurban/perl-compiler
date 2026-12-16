@@ -51,6 +51,19 @@
           pp_leaveeval needs a nextstate in the lineseq, issue54.
         * Bytecode: with DEBUGGING and Opcodes do not upgrade a BASEOP of a
           dynamic opclass. A shift without args was blessed to a METHOP.
+        * C: signatures. argelem has the arg index as aux, no pointer.
+          argcheck lost its slurpy char (5.26 - 5.42), multiparam (5.44)
+          has a struct as aux. Every sub with a signature was broken.
+        * C: a const key in a hash list is since 5.43.9 an IV or NV with the
+          key as private shared hek. It was saved as COW pv without hek,
+          and stored in the hash with a garbage hash. %h=(1,2); $h{1}
+        * C: cophh_copy for a cop_hints_hash shared by more cops, it was
+          freed for each cop.
+        * CC: the new LOGOPs returning op_other: argdefelem, paramtest,
+          cmpchain_and, helemexistsor, anywhile. anystart, allstart.
+        * t: fail on wrong output of a compiled test in run_cc_test. It did
+          pass when the uncompiled was right, since 2016. Added
+          t/signatures.t
         * t: run the C and CC tests in the CI again with perl5 5.26+
 
 1.57_01 2019-05-08 rurban
