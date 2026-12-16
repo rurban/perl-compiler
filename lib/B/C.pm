@@ -1115,6 +1115,8 @@ sub save_pv_or_rv {
             $savesym = constpv($pv);
           }
         } else {
+          # a static pv (SvLEN 0) with IsCOW is a shared hek for sv_clear
+          $iscow = 0;
           $savesym = constpv($pv);
         }
         if ($savesym =~ /\)?get_cv/) { # Moose::Util::TypeConstraints::Builtins::_RegexpRef
@@ -3043,7 +3045,8 @@ sub B::NV::save {
   my $iv = $sv->FLAGS & SVf_IOK ? $sv->IVX : 0;
   $nv = '0.00' if IS_MSVC and !$nv;
   # bodyless since 5.21.5 if it fits into the head, asserted in sv_setsv
-  if ($PERL522 and $Config::Config{nvsize} <= $Config::Config{ivsize}) {
+  # not $Config{nvsize}, which loads Config_heavy.pl and undefs Config::AUTOLOAD
+  if ($PERL522 and length(pack("F", 0)) <= length(pack("j", 0))) {
     my $i = $svsect->index + 1;
     $svsect->add(
       sprintf( "(void*)((char*)&sv_list[%d].sv_u - STRUCT_OFFSET(XPVNV, xnv_u)), $u32fmt, 0x%x, {%s}",

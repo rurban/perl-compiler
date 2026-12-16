@@ -2784,7 +2784,7 @@ sub pp_range {
       error("context of range unknown at compile-time\n");
     } else {
       warn("Warning: context of range unknown at compile-time\n");
-      runtime('warn("context of range unknown at compile-time");');
+      runtime('Perl_warn(aTHX_ "context of range unknown at compile-time");');
     }
     return default_pp($op);
   }
@@ -2811,7 +2811,7 @@ sub pp_flip {
       error("context of flip unknown at compile-time\n");
     } else {
       warn("Warning: context of flip unknown at compile-time\n");
-      runtime('warn("context of flip unknown at compile-time");');
+      runtime('Perl_warn(aTHX_ "context of flip unknown at compile-time");');
     }
     return default_pp($op);
   }

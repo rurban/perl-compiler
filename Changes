@@ -40,6 +40,9 @@
           (5.24), PADNAMELIST of main is no SV (5.22), G_ARRAY, no kids of
           a CvROOT (5.31), own vivify_ref with a shared libperl.
           t/cc.t passes with 5.42, besides the known 21, 30, 105, 106.
+        * C: no SVf_IsCOW for a static pv with threads. sv_clear did unshare
+          it as hek, every threaded binary crashed in perl_destruct (5.18+).
+        * CC: Perl_warn(aTHX_ for the unknown range/flip context with threads.
         * t: run the C and CC tests in the CI again with perl5 5.26+
 
 1.57_01 2019-05-08 rurban
