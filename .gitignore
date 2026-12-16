@@ -28,6 +28,7 @@ t/CORE/*/*.c
 t/test-*.sh
 t/*.c
 script/perlcc
+script/buildcc
 ramblings/How-perl-compiles-subs-and-methods.md
 ramblings/cp_light.pod
 ramblings/cp_meet1.pod

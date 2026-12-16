@@ -1339,8 +1339,6 @@ sub todo_tests_default {
     push @todo, 28 if $] > 5.023 and
       ($Config{cc} =~ / -m32/ or $Config{ccflags} =~ / -m32/);
     push @todo, (21, 38) if $^O eq 'cygwin'; #hangs
-    push @todo, (15,27,41..45) if $] >= 5.025 and !$CPERL;
-
     if ($what =~ /^c(|_o[1-4])$/) {
         # a regression
 	push @todo, (41)  if $] < 5.007; #regressions
@@ -1351,7 +1349,7 @@ sub todo_tests_default {
         push @todo, (8,18,19,25,26,28)  if $what eq 'c_o4' and !$ITHREADS;
         #push @todo, (10) if $what eq 'c_o4' and $] > 5.023;
         push @todo, (29) if $] >= 5.021006 and $ITHREADS;
-        push @todo, (10,15,27,41,42,43,44,45,49,50)
+        push @todo, (15,27,41,42,43,44,45)
           if $] >= 5.021006 and $what eq 'c_o4';
         push @todo, (13,18,29,34)
           if $] >= 5.021006 and $what eq 'c_o4' and $ITHREADS;
