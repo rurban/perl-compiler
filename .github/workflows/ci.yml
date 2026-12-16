@@ -57,6 +57,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # the prebuilt perls up to 5.36 link with -lnsl
+      - run: sudo apt-get install -y --no-install-recommends libnsl-dev
       - uses: shogo82148/actions-setup-perl@v1.44.6
         with:
           perl-version: ${{ matrix.perl }}
@@ -64,10 +66,8 @@ jobs:
           install-modules-with: cpanm
           install-modules-args: --notest
           install-modules: ${{ env.TEST_MODULES }}
-      # Coro does not build with every perl
-      - run: cpanm --notest -L local Coro || echo "::warning::no Coro with perl ${{ matrix.perl }}"
-      # the prebuilt perls up to 5.36 link with -lnsl
-      - run: sudo apt-get install -y --no-install-recommends libnsl-dev
+      - name: Coro with the distroprefs patches
+        run: .github/install-coro.sh -L "$GITHUB_WORKSPACE/local" || echo "::warning::no Coro with perl ${{ matrix.perl }}"
       - run: perl -V
       - run: perl Makefile.PL
       - run: make
@@ -103,7 +103,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ${{ env.PERLDIR }}
-          key: perl-${{ matrix.perl }}-DDEBUGGING${{ matrix.thread && '-thr' || '' }}-${{ runner.os }}-${{ runner.arch }}-2
+          key: perl-${{ matrix.perl }}-DDEBUGGING${{ matrix.thread && '-thr' || '' }}-${{ runner.os }}-${{ runner.arch }}-3
       - name: build perl
         if: steps.cache-perl.outputs.cache-hit != 'true'
         run: |
@@ -115,10 +115,12 @@ jobs:
           make install
           cd .. && rm -rf perl-${{ matrix.perl }}
           # the modules are cached with the perl. bump the key with a new list
-          curl -sSL https://cpanmin.us | "$PERLDIR/bin/perl" - --notest App::cpanminus
-          for m in $TEST_MODULES Coro; do
-            "$PERLDIR/bin/cpanm" --notest $m || echo "::warning::no $m"
+          export PATH="$PERLDIR/bin:$PATH"
+          curl -sSL https://cpanmin.us | perl - --notest App::cpanminus
+          for m in $TEST_MODULES; do
+            cpanm --notest $m || echo "::warning::no $m"
           done
+          "$GITHUB_WORKSPACE/.github/install-coro.sh" || echo "::warning::no Coro"
       - run: echo "$PERLDIR/bin" >> "$GITHUB_PATH"
       - run: perl -V
       - run: perl Makefile.PL

@@ -2,6 +2,7 @@
 .gdb/perl
 .gdbinit
 .github/FUNDING.yml
+.github/install-coro.sh
 .github/workflows/actions.lock
 .github/workflows/ci.yml
 .github/workflows/verify-lockfile.yml
