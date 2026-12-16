@@ -3210,13 +3210,13 @@ sub cc {
       # The delayed FREETMPS only at the end of a statement. A basic block
       # ends also within one, with its temps on the stack. bless {} with 5.38
       if ( $need_freetmps && $freetmps_each_bblock
-           && (!defined($op) || !$$op || $op->isa('B::COP')) ) {
+           && defined($op) && $$op && $op->isa('B::COP') ) {
         runtime("FREETMPS;");
         $need_freetmps = 0;
       }
     } while defined($op) && $$op && !$done{$$op};
     if ( $need_freetmps && $freetmps_each_loop
-         && (!defined($op) || !$$op || $op->isa('B::COP')) ) {
+         && defined($op) && $$op && $op->isa('B::COP') ) {
       runtime("FREETMPS;");
       $need_freetmps = 0;
     }

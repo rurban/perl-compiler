@@ -78,6 +78,9 @@
           not with temps on the stack. bless {} with 5.38, cc_o1 35.
         * CC: -O2: the bool of an array element is no IVX, and and/or took
           this bool as SV. cc_o2 45 failed to compile.
+        * C: do not optimize the huge init functions without the new
+          -fopt-init, enabled with -O3. gcc -O2 needs 3 min instead of 25s
+          for use Pod::Simple with a threaded 5.44.
         * t: removed all skips on a CI, is_CI. The CI runs the author tests
           also, the -O1, -O2, -O4 tests and t/modules.t
 

@@ -236,8 +236,9 @@ sub output {
   my $name = "aaaa";
   foreach my $i ( @{ $section->[-1]{chunks} } ) {
     # dTARG and dSP unused -nt
+    my $noopt = $B::C::opt_init ? "" : "BC_INIT_NOOPT ";
     print $fh <<"EOT";
-static void ${init_name}_${name}(pTHX)
+${noopt}static void ${init_name}_${name}(pTHX)
 {
 	dVAR;
 EOT
@@ -474,7 +475,7 @@ our ($use_av_undef_speedup, $use_svpop_speedup) = (1, 1);
 our ($optimize_ppaddr, $optimize_warn_sv, $use_perl_script_name,
     $save_data_fh, $save_sig, $optimize_cop, $av_init, $av_init2, $ro_inc, $destruct,
     $fold, $warnings, $const_strings, $stash, $can_delete_pkg, $pv_copy_on_grow, $dyn_padlist,
-    $walkall, $cow);
+    $walkall, $cow, $opt_init);
 our $verbose = 0;
 our %option_map = (
     #ignored until IsCOW has a seperate COWREFCNT field (5.22 maybe)
@@ -498,6 +499,7 @@ our %option_map = (
     'save-sig-hash'   => \$B::C::save_sig,
     'dyn-padlist'     => \$B::C::dyn_padlist, # with -O4, needed for cv cleanup with
 	                                      # non-local exits since 5.18
+    'opt-init'        => \$B::C::opt_init, # let cc optimize the init functions, with -O3
     'cop'             => \$optimize_cop, # XXX very unsafe!
 					 # Better do it in CC, but get rid of
 					 # NULL cops also there.
@@ -506,7 +508,7 @@ our %optimization_map = (
     0 => [qw()],                    # special case
     1 => [qw(-fppaddr -fav-init2)], # falls back to -fav-init
     2 => [qw(-fro-inc -fsave-data)],
-    3 => [qw(-fno-destruct -fconst-strings -fno-fold -fno-warnings)],
+    3 => [qw(-fno-destruct -fconst-strings -fno-fold -fno-warnings -fopt-init)],
     4 => [qw(-fcop -fno-dyn-padlist)],
 );
 push @{$optimization_map{2}}, '-fcow' if $] >= 5.020;
@@ -7128,6 +7130,16 @@ _EOT2
 #define XS_DynaLoader_boot_DynaLoader boot_DynaLoader
 EXTERN_C void boot_DynaLoader (pTHX_ CV* cv);
 
+/* The init functions are huge and run only once. Do not optimize them
+   without -fopt-init (-O3). gcc -O2 needs minutes for them with threads. */
+#if defined(__clang__)
+#  define BC_INIT_NOOPT __attribute__((optnone, noinline))
+#elif defined(__GNUC__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 4))
+#  define BC_INIT_NOOPT __attribute__((optimize("O0")))
+#else
+#  define BC_INIT_NOOPT
+#endif
+
 static void xs_init (pTHX);
 static void dl_init (pTHX);
 _EOT4
@@ -9906,6 +9918,15 @@ You can strip this table from memory with C<-fno-warnings>.
 
 Enabled with C<-O3>.
 
+=item B<-fopt-init>
+
+Let the C compiler optimize the generated init functions. They are huge
+and run only once at startup, so by default they are marked as not to be
+optimized, with gcc and clang. With threaded perls gcc -O2 needs several
+times longer to compile them, up to minutes.
+
+Enabled with C<-O3>.
+
 =item B<-fstash>
 
 Add dynamic creation of stashes, which are nested hashes of symbol tables,
@@ -9982,7 +10003,8 @@ Enable B<-O1> plus B<-fro-inc>, B<-fsave-data> and B<fcow>.
 
 =item B<-O3>
 
-Enable B<-O2> plus B<-fno-destruct> and B<-fconst-strings>.
+Enable B<-O2> plus B<-fno-destruct>, B<-fconst-strings>, B<-fno-fold>,
+B<-fno-warnings> and B<-fopt-init>.
 
 =item B<-O4>
 

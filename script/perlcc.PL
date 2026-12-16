@@ -899,7 +899,8 @@ print OUT <<'!NO!SUBS!';
 	    $ldopts =~ s|-lperl |$coredir/$Config{libperl} |;
         }
     }
-    unless ( $command =~ m{( -lc?perl|/CORE\/libperl)} ) {
+    # the ldopts have it already. ld: warning: ignoring duplicate libraries
+    unless ( "$command $ldopts" =~ m{( -lc?perl|/CORE\/libperl)} ) {
         if ($Config{usecperl} and $libperl =~ /libcperl/) {
             $ldopts .= " -lcperl";
         } else {
