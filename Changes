@@ -47,6 +47,10 @@
           vars and warnings::register are B::C deps, loaded by the
           DynaLoader. They pulled Carp and Exporter into every binary.
         * ByteLoader: keep the utf8 flag of a cop label #318
+        * ByteLoader: fix the require of a .pmc with 5.38+ (module_true).
+          pp_leaveeval needs a nextstate in the lineseq, issue54.
+        * Bytecode: with DEBUGGING and Opcodes do not upgrade a BASEOP of a
+          dynamic opclass. A shift without args was blessed to a METHOP.
         * t: run the C and CC tests in the CI again with perl5 5.26+
 
 1.57_01 2019-05-08 rurban

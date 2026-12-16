@@ -126,7 +126,14 @@ byteloader_filter(pTHX_ int idx, SV *buf_sv, int maxlen)
         PL_eval_start = PL_main_start;
 
         o = newSVOP(OP_CONST, 0, newSViv(1));
+#if PERL_VERSION >= 37
+        /* module_true: pp_leaveeval of a require needs a nextstate kid in
+           the lineseq, for its cop_features. Not executed. */
+        PL_eval_root = op_append_list(OP_LINESEQ, PL_main_root,
+                                      newSTATEOP(0, NULL, o));
+#else
         PL_eval_root = newLISTOP(OP_LINESEQ, 0, PL_main_root, o);
+#endif
         PL_main_root->op_next = o;
         PL_eval_root = newUNOP(OP_LEAVEEVAL, 0, PL_eval_root);
         o->op_next = PL_eval_root;
