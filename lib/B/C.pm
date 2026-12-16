@@ -3783,6 +3783,8 @@ sub patch_dlsym {
     $name = "idn_to_ascii"; # ??
   }
 
+  # mark_package above may have saved this very object already, remapped
+  return undef if defined objsym($sv);
   # new API (only Encode so far)
   if ($pkg and $name and $name =~ /^[a-zA-Z_0-9-]+$/) { # valid symbol name
     warn "Remap IOK|POK $pkg with $name\n" if $verbose;
@@ -3832,6 +3834,7 @@ sub B::PVMG::save {
         and ref($sv->SvSTASH) ne 'B::SPECIAL')
     {
       $ivx = patch_dlsym($sv, $fullname, $ivx);
+      return objsym($sv) unless defined $ivx; # saved recursively
     }
   }
 
@@ -4552,7 +4555,9 @@ sub B::CV::save {
       # warn "$sv CONSTSUB $name";
       if ((ref($sv) eq 'B::IV' or ref($sv) eq 'B::PVMG') and $sv->FLAGS & SVf_ROK) {
         my $rv = $sv->RV;
-        if ($rv->FLAGS & (SVp_POK|SVf_IOK) and $rv->IVX > LOWEST_IMAGEBASE) {
+        # The remap is for the next xpvmg. Threaded PVMG::save does it by itself
+        if ($rv->FLAGS & (SVp_POK|SVf_IOK) and $rv->IVX > LOWEST_IMAGEBASE
+            and !$ITHREADS and !defined objsym($rv)) {
           patch_dlsym($rv, $fullname, $rv->IVX);
         }
       }

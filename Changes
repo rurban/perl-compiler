@@ -61,6 +61,11 @@
           freed for each cop.
         * CC: the new LOGOPs returning op_other: argdefelem, paramtest,
           cmpchain_and, helemexistsor, anywhile. anystart, allstart.
+        * C: a Encode::XS object was saved twice with threads, recursively
+          via its mark_package. One without stash, crashing in sv_clean_objs,
+          and with a remap into the wrong xpvmg. issue305
+        * Makefile.PL: fix make test with 5.24.4, EUMM 7.1002.
+          No rule to make target 'subdirs-test_dynamic'.
         * t: fail on wrong output of a compiled test in run_cc_test. It did
           pass when the uncompiled was right, since 2016. Added
           t/signatures.t
