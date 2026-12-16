@@ -103,7 +103,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ${{ env.PERLDIR }}
-          key: perl-${{ matrix.perl }}-DDEBUGGING${{ matrix.thread && '-thr' || '' }}-${{ runner.os }}-${{ runner.arch }}-3
+          key: perl-${{ matrix.perl }}-DDEBUGGING${{ matrix.thread && '-thr' || '' }}-${{ runner.os }}-${{ runner.arch }}-4
       - name: build perl
         if: steps.cache-perl.outputs.cache-hit != 'true'
         run: |
@@ -161,6 +161,9 @@ jobs:
           install-modules-args: --notest
           # Windows runs only the Bytecode tests
           install-modules: ${{ !startsWith(matrix.os, 'windows') && env.TEST_MODULES || '' }}
+      - name: Coro with the distroprefs patches
+        if: ${{ !startsWith(matrix.os, 'windows') }}
+        run: .github/install-coro.sh -L "$GITHUB_WORKSPACE/local" || echo "::warning::no Coro"
       - run: perl -V
       - run: perl Makefile.PL
       # not the git bash: its msys perl has make, and cannot execute pl2bat.bat
