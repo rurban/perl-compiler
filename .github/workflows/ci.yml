@@ -58,8 +58,6 @@ jobs:
       - name: Bytecode, ByteLoader tests
         run: prove -b t/bytecode.t t/issue438.t t/asmdata.t t/assembler.t
       - name: make test
-        # B::C, B::CC are not yet fully ported to 5.26+, see STATUS
-        continue-on-error: true
         # a runaway test must not take down the runner (exit code 143, no log)
         run: |
           ulimit -v 6000000
@@ -107,8 +105,6 @@ jobs:
       - name: Bytecode, ByteLoader tests
         run: prove -b t/bytecode.t t/issue438.t t/asmdata.t t/assembler.t
       - name: make test
-        # B::C, B::CC are not yet fully ported to 5.26+, see STATUS
-        continue-on-error: true
         run: make test
         env:
           TEST_JOBS: 4
@@ -143,8 +139,12 @@ jobs:
       # not the git bash: its msys perl has make, and cannot execute pl2bat.bat
       - name: make
         run: ${{ startsWith(matrix.os, 'windows') && 'gmake' || 'make' }}
+      - name: Bytecode, ByteLoader tests
+        run: prove -b t/bytecode.t t/issue438.t t/asmdata.t t/assembler.t
+      # B::C and B::CC are not ported to Windows, the tests run into the timeout
       - name: make test
-        run: ${{ startsWith(matrix.os, 'windows') && 'gmake' || 'make' }} test
+        if: ${{ !startsWith(matrix.os, 'windows') }}
+        run: make test
         env:
           HARNESS_OPTIONS: j4
           HARNESS_TIMER: 1

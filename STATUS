@@ -10,18 +10,18 @@ Still missing in general are:
 B::C is stable and used in production for -O0 and -O3 until 5.24.x
 5.26.0 broke Carp, you should use cperl then.
 
-perl5 5.36 - 5.44 (2026-12, CI on GitHub Actions for 5.22 - 5.44):
-B::Bytecode and ByteLoader pass t/bytecode.t and t/issue438.t with 5.42,
-5.44, 5.44 threaded and -DDEBUGGING and cperl, also 5.44 signatures with
-named parameters. The perl5 class feature (field, method) is not supported,
-neither by B::C nor by B::Bytecode.
-B::C, B::CC with 5.44: t/c.t, t/cc.t, t/c_o3.t pass with the known TODOs.
-Failing: Carp (Carp::downgrade is aliased to utf8::downgrade only in
+perl5 5.22 - 5.44 (2026-12, CI on GitHub Actions):
+make test passes with 5.22 - 5.44, threaded and unthreaded, 5.44 with
+-DDEBUGGING and on macOS, with the known TODOs. t/modules.t is not run there.
+B::C, B::CC and B::Bytecode support signatures, with 5.44 also with named
+parameters. The perl5 class feature (field, method) is not supported.
+Windows: only B::Bytecode and the ByteLoader are tested.
+Known TODOs: Carp (Carp::downgrade is aliased to utf8::downgrade only in
 init2, after dl_init, which already runs Carp via XS bootstrap of Encode
 and PerlIO::encoding: use open, -O3), overload stringify and empty
 overloaded packages (#172, #219), DESTROY at destruct (#197, #208),
-next::method (#301), predeclarations (#251), inf/nan (#287), stashes,
-utf8 labels BC (#318), issue54, 232, 2741, perldoc.
+next::method (#301), predeclarations (#251), inf/nan (#287), issue 232,
+2741, perldoc. CC: 21, 30, 46, 105, 106.
 For bigger programs not all methods in certain packages or eval strings
 might be detected, you'd need to add them manually via
 -u<packagename>. 
@@ -148,9 +148,7 @@ Also all merges from core which are not rejected.
 
 5.26-5.30 non-cperl status
 -----------
-The new p5p signatures are not yet supported (the 3 ARG ops). It makes not much
-sense to add it while Carp is still broken, though this might be locally
-patched away. Patches accepted.
+The p5p signatures (the 3 ARG ops) are supported since 1.57_02.
 
 5.24 status
 -----------
