@@ -14,6 +14,21 @@ concurrency:
   cancel-in-progress: true
 env:
   AUTOMATED_TESTING: 1
+  # optional modules for the issue tests: 27, 95, 259, 293, 308, 340, 350,
+  # 368, 369, z_pod
+  # (one per line, for install-modules)
+  TEST_MODULES: |-
+    IPC::Run
+    JSON::XS
+    LWP::UserAgent
+    Net::DNS
+    IO::Socket::INET6
+    Moose
+    EV
+    BSD::Resource
+    IO::Socket::SSL
+    Net::SSLeay
+    Test::Pod
   PERL_MM_USE_DEFAULT: 1
 
 jobs:
@@ -48,7 +63,9 @@ jobs:
           multi-thread: ${{ matrix.thread }}
           install-modules-with: cpanm
           install-modules-args: --notest
-          install-modules: IPC::Run
+          install-modules: ${{ env.TEST_MODULES }}
+      # Coro does not build with every perl
+      - run: cpanm --notest -L local Coro || echo "::warning::no Coro with perl ${{ matrix.perl }}"
       # the prebuilt perls up to 5.36 link with -lnsl
       - run: sudo apt-get install -y --no-install-recommends libnsl-dev
       - run: perl -V
@@ -86,7 +103,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ${{ env.PERLDIR }}
-          key: perl-${{ matrix.perl }}-DDEBUGGING${{ matrix.thread && '-thr' || '' }}-${{ runner.os }}-${{ runner.arch }}-1
+          key: perl-${{ matrix.perl }}-DDEBUGGING${{ matrix.thread && '-thr' || '' }}-${{ runner.os }}-${{ runner.arch }}-2
       - name: build perl
         if: steps.cache-perl.outputs.cache-hit != 'true'
         run: |
@@ -97,6 +114,11 @@ jobs:
           make -j4
           make install
           cd .. && rm -rf perl-${{ matrix.perl }}
+          # the modules are cached with the perl. bump the key with a new list
+          curl -sSL https://cpanmin.us | "$PERLDIR/bin/perl" - --notest App::cpanminus
+          for m in $TEST_MODULES Coro; do
+            "$PERLDIR/bin/cpanm" --notest $m || echo "::warning::no $m"
+          done
       - run: echo "$PERLDIR/bin" >> "$GITHUB_PATH"
       - run: perl -V
       - run: perl Makefile.PL
@@ -133,6 +155,10 @@ jobs:
         with:
           perl-version: ${{ matrix.perl }}
           distribution: ${{ startsWith(matrix.os, 'windows') && 'strawberry' || 'default' }}
+          install-modules-with: cpanm
+          install-modules-args: --notest
+          # Windows runs only the Bytecode tests
+          install-modules: ${{ !startsWith(matrix.os, 'windows') && env.TEST_MODULES || '' }}
       - run: perl -V
       - run: perl Makefile.PL
       # not the git bash: its msys perl has make, and cannot execute pl2bat.bat
