@@ -700,13 +700,44 @@ sub run_cmd {
 	if (ref($cmd) eq 'ARRAY') {
             $cmd = join " ", @$cmd;
         }
-        # watchdog(10*$timeout) if $timeout and $ENV{PERL_CORE};
 	# No real way to trap STDERR?
         $cmd .= " 2>&1" if $^O !~ /^MSWin32|VMS/;
         warn $cmd."\n" if $ENV{TEST_VERBOSE};
-	$out = `$cmd`;
+        if ($timeout and $^O !~ /^MSWin32|VMS/) {
+            # Kill the whole process group of a hanging command, e.g. cc and its
+            # lto children, or an endless loop of a compiled test.
+            # Slow machines may scale it, as with core t/test.pl
+            $timeout *= $ENV{PERL_TEST_TIME_OUT_FACTOR}
+              if $ENV{PERL_TEST_TIME_OUT_FACTOR};
+            my ($timedout, $started) = (0, time);
+            my $pid = open(my $fh, "-|");
+            die "fork: $!" unless defined $pid;
+            unless ($pid) {
+                setpgrp(0, 0);
+                exec("/bin/sh", "-c", $cmd);
+                require POSIX;
+                POSIX::_exit(127);
+            }
+            my $watchdog = alarm 0; # keep a pending watchdog alarm
+            local $SIG{ALRM} = sub { $timedout = 1; kill 'KILL', -$pid; };
+            alarm $timeout;
+            { local $/; $out = <$fh>; }
+            close $fh;
+            $result = $?;
+            alarm 0;
+            alarm(($watchdog - (time - $started)) > 0 ? $watchdog - (time - $started) : 1)
+              if $watchdog;
+            if ($timedout) {
+                $err = "Timed out after ${timeout}s: $cmd";
+                diag $err;
+                $result ||= 9;
+            }
+        } else {
+            $out = `$cmd`;
+            $result = $?;
+        }
+        $out = '' unless defined $out;
         warn "# $out\n" if $ENV{TEST_VERBOSE};
-	$result = $?;
     }
     else {
 	my $in;
@@ -826,7 +857,7 @@ sub run_cc_test {
                     verbose  => $ENV{TEST_VERBOSE}, # for debugging
                     nolib    => $ENV{PERL_CORE} ? 0 : 1, # include ../lib only in CORE
                     stderr   => 1, # to capture the "ccode.pl syntax ok"
-		    timeout  => 120,
+		    timeout  => 300,
                     progfile => $test);
     if (! $? and -s $cfile) {
 	use ExtUtils::Embed ();
@@ -918,7 +949,7 @@ sub run_cc_test {
             $cmdline = "$Config{ld} $Config{optimize} $linkargs -out:$exe $obj[0] $command";
         }
 	diag ($cmdline) if $ENV{TEST_VERBOSE} and $ENV{TEST_VERBOSE} == 2;
-        run_cmd($cmdline, 30);
+        run_cmd($cmdline, 300);
         unless (-e $exe) {
             if ($ENV{PERL_CORE}) {
                 if ($^O =~ /^(MSWin32|hpux)/) {
@@ -943,7 +974,7 @@ sub run_cc_test {
         }
         $exe = "./".$exe unless $is_mswin;
 	# system("/bin/bash -c ulimit -d 1000000") if -e "/bin/bash";
-        ($result,$out,$stderr) = run_cmd($exe, 5);
+        ($result,$out,$stderr) = run_cmd($exe, 30);
         if (defined($out) and !$result) {
             if ($out =~ /^$expect$/) {
                 if ($todo eq '#') {
@@ -1215,7 +1246,8 @@ sub ctest {
     $b .= q(,-fno-fold,-fno-warnings) if $] >= 5.013005 and $b !~ /-(O3|ffold|fwarnings)/;
     diag("$runperl $Mblib -MO=$b,-o$name.c $post $name.pl")
       if $ENV{TEST_VERBOSE} and $ENV{TEST_VERBOSE} > 1;
-    system "$runperl $Mblib -MO=$b,-o$name.c $post $name.pl";
+    my ($cresult, $cout) = run_cmd("$runperl $Mblib -MO=$b,-o$name.c $post $name.pl", 300);
+    print STDERR $cout if $cout;
     unless (-e "$name.c") {
         ok (undef, "$todo B::$backend failed to compile");
         return 1;
@@ -1226,7 +1258,8 @@ sub ctest {
         $cmd =~ s/ -q / /;
         diag("$cmd");
     }
-    system "$cmd";
+    ($cresult, $cout) = run_cmd($cmd, 300);
+    print STDERR $cout if $cout;
     my $exe = $name.$Config{exe_ext};
     unless (-e $exe) {
         if ($ENV{PERL_CORE} and $is_msvc) {
@@ -1244,7 +1277,7 @@ sub ctest {
         return;
     }
     $exe = "./".$exe unless $is_mswin;
-    ($result,$out,$stderr) = run_cmd($exe, 5);
+    ($result,$out,$stderr) = run_cmd($exe, 30);
     my $ok;
     if (defined($out) and !$result) {
         chomp $out;

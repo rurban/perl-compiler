@@ -23,7 +23,7 @@ sub compile_check {
   close F;
   my $X = $^X =~ m/\s/ ? qq{"$^X"} : $^X;
   my ($result,$out,$stderr) =
-    run_cmd("$X -Iblib/arch -Iblib/lib -MO=$b,-o$name.c $name.pl", 20);
+    run_cmd("$X -Iblib/arch -Iblib/lib -MO=$b,-o$name.c $name.pl", 300);
   unless (-e "$name.c") {
     print "not ok $num # $name B::$b failed\n";
     exit;
