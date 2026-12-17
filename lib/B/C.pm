@@ -1311,16 +1311,12 @@ sub class_field_names {
 }
 
 # Since cperl 5.32 the class field accessor XSUBs are exported, but only
-# declared for op.c.
+# declared for op.c. They were exported together with B::HV::FIELDS, which
+# also works with an uninstalled perl, without a CORE/proto.h.
 my $have_mu_xsub;
 sub have_mu_xsub {
   return $have_mu_xsub if defined $have_mu_xsub;
-  $have_mu_xsub = 0;
-  (my $proto = $INC{'Config.pm'}) =~ s{Config\.pm$}{CORE/proto.h};
-  if (open my $fh, "<", $proto) {
-    local $/;
-    $have_mu_xsub = <$fh> =~ /PERL_CALLCONV void\s+Perl_Mu_sv_xsub\b/ ? 1 : 0;
-  }
+  $have_mu_xsub = B::HV->can('FIELDS') ? 1 : 0;
   $decl->add("PERL_CALLCONV void Perl_Mu_sv_xsub(pTHX_ CV* cv);",
              "PERL_CALLCONV void Perl_Mu_av_xsub(pTHX_ CV* cv);") if $have_mu_xsub;
   return $have_mu_xsub;

@@ -86,11 +86,30 @@ print "ok\n" if $n->a + $n->b == 7;
 EOF12
 );
 
-plan tests => @scripts * @backends;
+# CC: the cperl iter ops
+my @cc_scripts = (
+  ['foreach loops', <<'EOF13'],
+no unroll; my @a = (1,2); my $y = 3; my $s = "";
+for my $x (1,2,$y) { $s .= $x } for (@a) { $s .= "a$_" }
+for my $i (0..$#a) { $s .= "i$i" } for my $c ("a".."c") { $s .= $c }
+my int @n = (5,6); for (@n) { $s .= "n$_" } $s .= $_ for 7..8;
+print "ok\n" if $s eq "123a1a2i0i1abcn5n678";
+EOF13
+  ['unrolled foreach loops', <<'EOF14'],
+my $s = ""; for my $i (1,2,3) { $s .= $i } for my $c ('a','b') { $s .= uc $c }
+print "ok\n" if $s eq "123AB";
+EOF14
+);
+
+plan tests => @scripts * @backends + @cc_scripts;
 my $num = 0;
 for my $s (@scripts) {
   my ($name, $code) = @$s;
   for my $b (@backends) {
     ctestok(++$num, $b, 'ccode_cperl', $code, "$b $name");
   }
+}
+for my $s (@cc_scripts) {
+  my ($name, $code) = @$s;
+  ctestok(++$num, 'CC', 'ccode_cperl', $code, "CC $name");
 }

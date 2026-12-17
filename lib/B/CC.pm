@@ -1405,6 +1405,25 @@ sub pp_and {
 # coverage: 2,21,28,30
 sub pp_iter {
   my $op  = shift;
+  if ($op->isa('B::LOGOP')) {
+    # cperl: the iter ops are LOGOPs without an and. They return the op_other,
+    # the loop body, or at the end the op_next with &PL_sv_no on the stack.
+    # pp_enteriter sets the type and op_ppaddr of the iter at run-time, so
+    # call its op_ppaddr. As pp_grepwhile, the op_next is set to the op
+    # itself to distinguish the two.
+    my $next = $op->next;
+    unshift( @bblock_todo, $next );
+    write_back_lexicals();
+    write_back_stack();
+    my $sym = $op->save;
+    $op_count++;
+    runtime("PL_op = $sym;", "DOOP(PL_op->op_ppaddr);");
+    $init->add("((LOGOP*)$sym)->op_next = $sym;");
+    save_or_restore_lexical_state($$next);
+    runtime( sprintf( "if (PL_op == ($sym)->op_next) goto %s;", label($next) ) );
+    $know_op = 0;
+    return $op->other;
+  }
   my $and = $op->next;
   return default_pp($op) if $] < 5.027003 or $and->name ne 'and';
   default_pp($op);
@@ -1418,6 +1437,10 @@ sub pp_iter {
                     $sym, top_bool(), label($next) ) );
   return $and->other;
 }
+
+# cperl: for (@ary) and for (0..9)
+sub pp_iter_ary    { pp_iter(@_) }
+sub pp_iter_lazyiv { pp_iter(@_) }
 
 # Nearly identical to pp_and, but leaves stack unchanged.
 sub pp_andassign {
@@ -1703,11 +1726,13 @@ sub bad_pp_anoncode {
 # XXX TODO get prev op. For now saved in pp_const.
 sub pp_method_named {
   my ( $op ) = @_;
-  my $name = svop_or_padop_pv($op);
+  my $meth = svop_or_padop_pv($op);
   # The pkg PV is at [PL_stack_base+TOPMARK+1], the previous op->sv->PV.
   my $stash = $package_pv ? $package_pv."::" : "main::";
-  $name = $stash . $name;
-  if (exists &$name) {
+  my $name = $stash . $meth;
+  no strict 'refs';
+  # cperl classes are closed, a readonly stash cannot autovivify the GV
+  if (exists ${$stash}{$meth} and exists &$name) {
     debug "save method_name \"$name\"\n" if $debug{op};
     svref_2object( \&{$name} )->save;
   } else {

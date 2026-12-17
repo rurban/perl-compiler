@@ -83,6 +83,15 @@
           for use Pod::Simple with a threaded 5.44.
         * t: removed all skips on a CI, is_CI. The CI runs the author tests
           also, the -O1, -O2, -O4 tests and t/modules.t
+        * C: the cperl class field accessors were not saved with an
+          uninstalled perl (the cperl core tests), without CORE/proto.h.
+          Mu_sv_xsub was exported together with B::HV::FIELDS.
+        * CC: cperl foreach loops. The cperl iter, iter_ary and iter_lazyiv
+          are LOGOPs returning the body or the leaveloop, and pp_enteriter
+          sets their type at run-time. The loop bodies were never compiled.
+          New CC tests in t/cperl.t.
+        * CC: no GV autovivification for a method call on a closed cperl
+          class stash, which died at compile-time.
 
 1.57_01 2019-05-08 rurban
         * C: add dynamic_copwarn to v5.29.7+, cannot initialize
