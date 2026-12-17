@@ -3344,8 +3344,8 @@ sub B::PVLV::save {
   if ($PERL514) {
     $xpvlvsect->comment('STASH, MAGIC, CUR, LEN, GvNAME, xnv_u, TARGOFF, TARGLEN, TARG, TYPE');
     $xpvlvsect->add(
-       sprintf("Nullhv, {0}, %u, {%d}, 0/*GvNAME later*/, %s, %u, %u, Nullsv, %s",
-	       $cur, $len, nvx($sv->NVX),
+       sprintf("Nullhv, {0}, %u, %s, 0/*GvNAME later*/, %s, %u, %u, Nullsv, %s",
+	       $cur, $] >= 5.017006 ? "{$len}" : $len, nvx($sv->NVX),
 	       $sv->TARGOFF, $sv->TARGLEN, cchar( $sv->TYPE ) ));
     $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
     $svsect->add(sprintf("&xpvlv_list[%d], $u32fmt, 0x%x, {(char*)%s}",
@@ -3460,7 +3460,8 @@ sub B::PVNV::save {
     if ($PERL514) {
       $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
       $xpvnvsect->comment('STASH, MAGIC, cur, len, IVX, NVX');
-      $xpvnvsect->add(sprintf( "Nullhv, {0}, %u, {%u}, {%s}, {%s}", $cur, $len, $ivx, $nvx) );
+      $xpvnvsect->add(sprintf( "Nullhv, {0}, %u, %s, {%s}, {%s}",
+			       $cur, $] >= 5.017006 ? "{$len}" : $len, $ivx, $nvx) );
     } else {
       $xpvnvsect->comment('NVX, cur, len, IVX');
       $xpvnvsect->add(sprintf( "{%s}, %u, %u, {%s}", $nvx, $cur, $len, $ivx ) );
@@ -3595,9 +3596,10 @@ sub B::PV::save {
     }
     $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
     $xpvsect->comment( $PERL514 ? "stash, magic, cur, len" :  "xnv_u, cur, len");
-    # 5.14+ xpv_len is the union xpv_len_u
+    # since 5.17.6 xpv_len is the union xpv_len_u
     $xpvsect->add( sprintf( "%s{0}, %u, %s",
-                            $PERL514 ? "Nullhv, " : "", $cur, $PERL514 ? "{$len}" : $len ) );
+                            $PERL514 ? "Nullhv, " : "", $cur,
+                            $] >= 5.017006 ? "{$len}" : $len ) );
     $svsect->comment( "any, refcnt, flags, sv_u" );
     $svsect->add( sprintf( "&xpv_list[%d], $u32fmt, 0x%x, {%s}",
                            $xpvsect->index, $refcnt, $flags,
@@ -3966,8 +3968,8 @@ sub B::PVMG::save {
     if ($PERL514) {
       $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
       $xpvmgsect->comment("STASH, MAGIC, cur, len, xiv_u, xnv_u");
-      $xpvmgsect->add(sprintf("Nullhv, {0}, %u, {%u}, {%s}, {%s}",
-			      $cur, $len, $ivx, $nvx));
+      $xpvmgsect->add(sprintf("Nullhv, {0}, %u, %s, {%s}, {%s}",
+			      $cur, $] >= 5.017006 ? "{$len}" : $len, $ivx, $nvx));
     } else {
       $xpvmgsect->comment("xnv_u, cur, len, xiv_u, xmg_u, xmg_stash");
       $xpvmgsect->add(sprintf("{%s}, %u, %u, {%s}, {0}, Nullhv",
@@ -6565,7 +6567,8 @@ sub B::IO::save {
   if ($PERL514) {
     # IFP in sv.sv_u.svu_fp
     $xpviosect->comment("STASH, xmg_u, cur, len, xiv_u, xio_ofp, xio_dirpu, page, page_len, ..., type, flags");
-    my $tmpl = "Nullhv, /*STASH later*/\n\t{0}, /*MAGIC later*/\n\t%u, /*cur*/\n\t{%u}, /*len*/\n\t{%d}, /*LINES*/\n\t0, /*OFP later*/\n\t{0}, /*dirp_u later*/\n\t%d, /*PAGE*/\n\t%d, /*PAGE_LEN*/\n\t%d, /*LINES_LEFT*/\n\t%s, /*TOP_NAME*/\n\tNullgv, /*top_gv later*/\n\t%s, /*fmt_name*/\n\tNullgv, /*fmt_gv later*/\n\t%s, /*bottom_name*/\n\tNullgv, /*bottom_gv later*/\n\t%s, /*type*/\n\t0x%x /*flags*/";
+    my $len_init = $] >= 5.017006 ? '{%u}' : '%u';
+    my $tmpl = "Nullhv, /*STASH later*/\n\t{0}, /*MAGIC later*/\n\t%u, /*cur*/\n\t$len_init, /*len*/\n\t{%d}, /*LINES*/\n\t0, /*OFP later*/\n\t{0}, /*dirp_u later*/\n\t%d, /*PAGE*/\n\t%d, /*PAGE_LEN*/\n\t%d, /*LINES_LEFT*/\n\t%s, /*TOP_NAME*/\n\tNullgv, /*top_gv later*/\n\t%s, /*fmt_name*/\n\tNullgv, /*fmt_gv later*/\n\t%s, /*bottom_name*/\n\tNullgv, /*bottom_gv later*/\n\t%s, /*type*/\n\t0x%x /*flags*/";
     $tmpl =~ s{ /\*.+?\*/\n\t}{}g unless $verbose;
     $tmpl =~ s{ /\*flags\*/$}{} unless $verbose;
     $xpviosect->add(
