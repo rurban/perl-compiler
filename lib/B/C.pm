@@ -4524,8 +4524,11 @@ sub B::CV::save {
       no strict 'refs';
       warn sprintf( "XSUB $fullname CV 0x%x\n", $$cv )
     	if $debug{cv};
+      # cperl classes are closed: their stash is readonly and cannot
+      # autovivify a bootstrap GV.
       svref_2object( \*{"$stashname\::bootstrap"} )->save
-        if $stashname;# and defined ${"$stashname\::bootstrap"};
+        if $stashname and (!Internals::SvREADONLY(%{"$stashname\::"})
+                           or exists ${"$stashname\::"}{bootstrap});
       # delsym($cv);
       return get_cv($fullname, 0);
     } else {  # Those cvs are already booted. Reuse their GP.

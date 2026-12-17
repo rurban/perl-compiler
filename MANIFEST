@@ -291,6 +291,7 @@ t/regex-dna.pl
 t/release-testing.sh
 t/signatures.t
 t/sigs.t
+t/cperl.t
 t/stash.t
 t/stashes.t
 t/test10
