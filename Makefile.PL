@@ -196,7 +196,7 @@ WriteMakefile(
 	            $buildcc.'.PL'      => $buildcc },
     EXE_FILES  => [$perlcc, qw(script/buildcc script/cc_harness
 	                       script/assemble script/disassemble)],
-    PREREQ_PM  => {'Opcodes'  => '0',    # optional
+    PREREQ_PM  => {'Opcodes'  => '0.18', # optional
 		   'IPC::Run' => '0',    # optional
 		   'B::Flags' => '0.15', # optional
 		   'Time::HiRes' => '0', # optional
