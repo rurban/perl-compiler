@@ -79,7 +79,8 @@ is (`$exe a b c`, "a b c\n",
    "issue 30: perlcc -o $exe; $exe args"); #4
 
 END {
-  unlink($exe, $pl, $plc);
+  # perlcc -B writes the .plc to the current dir
+  unlink($exe, $pl, $plc, "c_argv.plc");
 }
 
 __DATA__
