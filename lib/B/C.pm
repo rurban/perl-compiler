@@ -6806,9 +6806,7 @@ sub output_all {
   # avoid stack allocation of the cur_env chain, esp. for CC. use only one global PL_top_env
   print "dJMPENV;\n";
   # hack for when Perl accesses PVX of GVs
-  print 'Static const char emptystring[] = "\0";',"\n";
-  # newXS for core XS needs a filename
-  print 'Static const char xsfile[] = "universal.c";',"\n";
+  print 'Static const char emptystring[] BC_UNUSED = "\0";',"\n";
   if ($MULTI) {
     print "#define ptr_undef 0\n";
   } else {
@@ -7173,7 +7171,7 @@ EOT0
     print "#endif\n";
   }
   if ($] >= 5.021001 and !$CPERL52) {
-    print "Static IV PL_sv_objcount = 0; /* deprecated with 5.21.1 but still needed and used */\n";
+    print "Static IV PL_sv_objcount BC_UNUSED = 0; /* deprecated with 5.21.1 but still needed and used */\n";
   }
   print "#define BC_HIDDEN_SYMS /* in the shared libperl */\n" if $HIDDEN_SYMS;
   print "SV* sv;\n";
@@ -7203,6 +7201,11 @@ _EOT1
 #include "EXTERN.h"
 #include "perl.h"
 #include "XSUB.h"
+#if defined(__GNUC__) || defined(__clang__)
+# define BC_UNUSED __attribute__((unused))
+#else
+# define BC_UNUSED
+#endif
 
 /* Workaround for mapstart: the only op which needs a different ppaddr */
 #undef Perl_pp_mapstart
@@ -7702,8 +7705,6 @@ sub save_destruct {
 EXTERN_C void destruct_${name} ( PerlInterpreter *my_perl ) {
 ";
     print <<'_EOT7';
-    volatile signed char destruct_level = PL_perl_destruct_level;
-    const char * const s = PerlEnv_getenv("PERL_DESTRUCT_LEVEL");
     dVAR;
 
     /* set all our static pv and hek to &PL_sv_undef for perl_destruct() */
@@ -7910,7 +7911,6 @@ _EOT8
 static void
 dl_init(pTHX)
 {
-	char *file = __FILE__;
 _EOT9
 
   if ($dl) {
@@ -8105,7 +8105,7 @@ main(int argc, char **argv, char **env)
     int i;
     char **fakeargv;
     int options_count;
-    PerlInterpreter *my_perl;
+    PerlInterpreter *my_perl = NULL;
 
 #ifdef PERL_GLOBAL_STRUCT
     struct perl_vars *my_vars = Perl_init_global_struct(aTHX);
