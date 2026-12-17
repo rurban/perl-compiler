@@ -26,12 +26,12 @@ push @a, 4; $a[0] = 10; my int @e; $e[2] = 3;
 print "ok\n" if "@a" eq "10 2 3 4" and scalar(@a) == 4
   and $b[1] == 2.5 and scalar(@e) == 3 and $e[2] == 3;
 EOF2
-  ['sized arrays', <<'EOF3', { 'C,-O3' => 'TODO B::C -O3 crashes in leave_scope on sized arrays, ' }],
+  ['sized arrays', <<'EOF3'],
 my int @a[5]; $a[4] = 9;
 my num @b[3] = (1.5,2.5,3.5);
 print "ok\n" if scalar(@a) == 5 and $a[4] == 9 and "@b" eq "1.5 2.5 3.5";
 EOF3
-  ['sized array bounds', <<'EOF4', 'TODO B::C loses the fixed array size, '],
+  ['sized array bounds', <<'EOF4'],
 my int @a[5]; my $i = 5;
 eval { $a[$i] = 1 };
 print "ok\n" if $@ =~ /out of bounds/;
@@ -92,7 +92,6 @@ my $num = 0;
 for my $s (@scripts) {
   my ($name, $code, $todo) = @$s;
   for my $b (@backends) {
-    my $t = ref $todo ? $todo->{$b} : $todo;
-    ctestok(++$num, $b, 'ccode_cperl', $code, ($t // '') . "$b $name");
+    ctestok(++$num, $b, 'ccode_cperl', $code, ($todo // '') . "$b $name");
   }
 }

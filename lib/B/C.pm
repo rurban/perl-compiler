@@ -5801,6 +5801,10 @@ sub B::AV::save {
     $fill = -1 if $@;    # catch error in tie magic
   }
   $max = $fill;
+  # cperl native arrays (my int @a) hold the raw IV, UV or NV values,
+  # not SVs. They are never stored static.
+  my $native = (!$ispadlist and !$ispadnamelist and $av->can('NATIVE'))
+    ? $av->NATIVE : '';
   my $svpcast = $ispadlist ? "(PAD*)" : "(SV*)";
   $svpcast = "(PADNAME*)" if $ispadnamelist;
   # The nested array of a pad list is dumped statically, at once, and
@@ -5850,7 +5854,7 @@ sub B::AV::save {
   }
   # we set it static, not perl. (c)perl only observes it.
   # decide if to store the array static (with run-time cow overhead) or dynamic
-  elsif ($CPERL52 and $B::C::av_init and $fill > -1
+  elsif ($CPERL52 and $B::C::av_init and $fill > -1 and !$native
          and (isAvSTATIC($av) or canAvSTATIC($av, $fullname)))
   {
     $xpvavsect->comment( "stash, magic, fill, max, static alloc" );
@@ -5967,8 +5971,27 @@ sub B::AV::save {
     warn "$line\n";
   }
 
+  if ($native and $fill > -1) {
+    # the raw values in a heap buffer, as av_native_fill and
+    # av_native_extend expect it.
+    my $ctype = $native eq 'num' ? 'NV' : $native eq 'uint' ? 'UV' : 'IV';
+    my $init_add = "{\n\tAV *av = $sym;\t/* $fullname */\n\t$ctype *ary;\n"
+      . sprintf("\tNewxz(ary, %d, %s);\n", $fill+1, $ctype);
+    my $i = 0;
+    for my $el ($av->ARRAY) {
+      my $v = $native eq 'num' ? $el->NV : $native eq 'uint' ? $el->UVX : $el->IVX;
+      if ($v) {
+        $init_add .= sprintf("\tary[%d] = %s;\n", $i,
+                             $native eq 'num' ? nvx($v) : $native eq 'uint' ? "${v}U" : ivx($v));
+      }
+      $i++;
+    }
+    $init_add .= "\tAvALLOC(av) = (SV**)ary;\n\tAvNATIVE_ARRAY(av) = (SV**)ary;\n"
+      . "\tAvFILLp(av) = $fill;\n\tAvMAX(av) = $fill;\n}";
+    $init->add($init_add);
+  }
   # XXX AVf_REAL is wrong test: need to save comppadlist but not stack
-  if ($fill > -1 and $magic !~ /D/ and !$static_av) {
+  elsif ($fill > -1 and $magic !~ /D/ and !$static_av) {
     my @array = $av->ARRAY; # crashes with D magic (Getopt::Long)
     if ( $debug{av} ) {
       my $i = 0;
