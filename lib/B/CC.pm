@@ -342,7 +342,11 @@ my @cc_todo;       # list of tuples defining what PP code needs to be
                     # saved (e.g. CV, main or PMOP repl code). Each tuple
                     # is [$name, $root, $start, @padlist]. PMOP repl code
                     # tuples inherit padlist.
+my $OPpPAD_STATE = $] >= 5.009004 ? eval { B::OPpPAD_STATE() } || 0 : 0;
 my %cc_pp_sub;     # hashed names of pp_sub functions already saved
+my $cc_root;       # root op of the function being compiled
+my %loop_roots;    # root ops of functions with loops
+my $dyn_loopex;    # a next/last/redo leaves its function
 my @stack;         # shadows perl's stack when contents are known.
                     # Values are objects derived from class B::Stackobj
 my @pad;           # Lexicals in current pad as Stackobj-derived objects
@@ -743,6 +747,16 @@ sub cc_queue {
   if ( $name eq "*ignore*" or $name =~ /^pp_sub_.*(FETCH|MODIFY)_SCALAR_ATTRIBUTES$/) {
     $name = '';
   } else {
+    # Several subs may share a name, e.g. multiple END blocks or redefined subs.
+    # Rename here, before the name is stored as ppaddr of the fakeop.
+    while (exists $cc_pp_sub{$name}) {
+      if ($name =~ /^(pp_(?:lex)?sub_.*_)(\d+)$/) {
+        $name = $1 . ($2 + 1);
+      } else {
+        $name .= '_0';
+      }
+    }
+    $cc_pp_sub{$name}++;
     push( @cc_todo, [ $name, $root, $start, ( @pl ? @pl : @padlist ) ] );
   }
   my $fakeop_next = 0;
@@ -1399,6 +1413,24 @@ sub pp_and {
   return $op->other;
 }
 
+# A LOGOP decided at run-time, which returns either its op_next or op_other.
+sub logop_runtime {
+  my $op   = shift;
+  my $sym  = $op->save;
+  my $next = $op->next;
+  default_pp($op);
+  reload_lexicals();
+  unshift( @bblock_todo, $next );
+  save_or_restore_lexical_state($$next);
+  runtime( sprintf( "if (PL_op == (%s)->op_next) goto %s;", $sym, label($next) ) );
+  return $op->other;
+}
+
+# state $x = ...: op_other initializes, op_next skips it
+sub pp_once { logop_runtime(@_) }
+# $a // $b: op_next if defined, else op_other
+sub pp_dor  { logop_runtime(@_) }
+
 # Since 5.27.3 pp_iter bypasses its and. It returns the op_other of the and,
 # or with &PL_sv_no on the stack the op_next. Only with a replaced op_ppaddr
 # of the and it returns the and itself, with the bool on the stack. (5.28)
@@ -1406,6 +1438,9 @@ sub pp_and {
 sub pp_iter {
   my $op  = shift;
   my $and = $op->next;
+  # cperl: iter is a LOGOP, returning op_other for the next item and op_next
+  # at the end of the loop.
+  return logop_runtime($op) if ref($op) eq 'B::LOGOP';
   return default_pp($op) if $] < 5.027003 or $and->name ne 'and';
   default_pp($op);
   my $next = $and->next;
@@ -1418,6 +1453,10 @@ sub pp_iter {
                     $sym, top_bool(), label($next) ) );
   return $and->other;
 }
+
+# cperl: specialized iter LOGOPs over arrays and integer ranges
+sub pp_iter_ary    { pp_iter(@_) }
+sub pp_iter_lazyiv { pp_iter(@_) }
 
 # Nearly identical to pp_and, but leaves stack unchanged.
 sub pp_andassign {
@@ -1535,7 +1574,8 @@ sub pp_padsv {
     my $private = $op->private;
     if ( $private & OPpLVAL_INTRO ) {
       # coverage: 9,10,12,17,18,19,20,22,27,28,31,32
-      runtime("SAVECLEARSV(PL_curpad[$ix]);");
+      # state vars keep their value
+      runtime("SAVECLEARSV(PL_curpad[$ix]);") unless $private & $OPpPAD_STATE;
     }
     elsif ( $private & OPpDEREF ) {
       # coverage: 18
@@ -2494,6 +2534,9 @@ sub pp_entersub {
   $curcop->write_back if $curcop;
   write_back_lexicals( REGISTER | TEMPORARY );
   write_back_stack();
+  # A next/last LABEL in the sub may continue at an outer loop, which may run
+  # until the end of the program, leaving our context.
+  runtime("{ const I32 cxix_entersub = cxstack_ix;") if ${$op->next};
   my $sym = doop($op);
   $op->next->save if ${$op->next};
   $op->first->save if ${$op->first} and $op->first->type;
@@ -2502,6 +2545,8 @@ sub pp_entersub {
   runtime("while ($ck_next PL_op != (OP*)0 ){",
           "\tPL_op = (*PL_op->op_ppaddr)(aTHX);",
           "\tSPAGAIN;}");
+  runtime("if (!PL_op && cxstack_ix < cxix_entersub) { PUTBACK; return NULL; }}")
+    if $ck_next;
   $know_op = 0;
   invalidate_lexicals( REGISTER | TEMPORARY );
   # B::C::check_entersub($op);
@@ -2593,8 +2638,14 @@ sub pp_leavesub {
           "\tPUTBACK;return 0;",
           "}");
   doop($op);
+  # Return the retop of the caller, which may be run by the run-loop, not by
+  # the compiled entersub of a caller.
+  runtime( "PUTBACK;", "return PL_op;" );
+  $know_op = 0;
   return $op->next;
 }
+
+sub pp_leavesublv { pp_leavesub(@_) }
 
 # coverage: ny
 sub pp_leavewrite {
@@ -2788,26 +2839,25 @@ sub nyi {
 }
 
 # coverage: 17
+# The context of a range as last statement of a sub is only known at run-time,
+# it is the context of the sub call.
+sub runtime_gimme_list {
+  return sprintf("block_gimme() == %d", G_ARRAY);
+}
+
 sub pp_range {
   my $op    = shift;
   my $flags = $op->flags;
-  if ( !( $flags & OPf_WANT ) ) {
-    if ($strict) {
-      error("context of range unknown at compile-time\n");
-    } else {
-      warn("Warning: context of range unknown at compile-time\n");
-      runtime('Perl_warn(aTHX_ "context of range unknown at compile-time");');
-    }
-    return default_pp($op);
-  }
+  my $want  = $flags & OPf_WANT;
   write_back_lexicals();
   write_back_stack();
-  unless ( ( $flags & OPf_WANT ) == OPf_WANT_LIST ) {
+  unless ( $want == OPf_WANT_LIST ) {
     # We need to save our UNOP structure since pp_flop uses
     # it to find and adjust out targ. We don't need it ourselves.
     $op->save;
     save_or_restore_lexical_state( ${ $op->other } );
-    runtime sprintf( "if (SvTRUE(PL_curpad[%d])) goto %s;",
+    runtime sprintf( "if (%sSvTRUE(PL_curpad[%d])) goto %s;",
+      $want ? "" : "!(" . runtime_gimme_list() . ") && ",
       $op->targ, label( $op->other ) );
     unshift( @bblock_todo, $op->other );
   }
@@ -2818,20 +2868,17 @@ sub pp_range {
 sub pp_flip {
   my $op    = shift;
   my $flags = $op->flags;
-  if ( !( $flags & OPf_WANT ) ) {
-    if ($strict) {
-      error("context of flip unknown at compile-time\n");
-    } else {
-      warn("Warning: context of flip unknown at compile-time\n");
-      runtime('Perl_warn(aTHX_ "context of flip unknown at compile-time");');
-    }
-    return default_pp($op);
-  }
   if ( ( $flags & OPf_WANT ) == OPf_WANT_LIST ) {
     return $op->first->other;
   }
   write_back_lexicals();
   write_back_stack();
+  unless ( $flags & OPf_WANT ) {
+    my $listop = $op->first->other;
+    save_or_restore_lexical_state( $$listop );
+    runtime sprintf( "if (%s) goto %s;", runtime_gimme_list(), label($listop) );
+    unshift( @bblock_todo, $listop );
+  }
   # We need to save our UNOP structure since pp_flop uses
   # it to find and adjust out targ. We don't need it ourselves.
   $op->save;
@@ -2869,6 +2916,7 @@ sub enterloop {
   my $nextop = $op->nextop;
   my $lastop = $op->lastop;
   my $redoop = $op->redoop;
+  $loop_roots{$$cc_root} = $cc_root if $cc_root;
   $curcop->write_back if $curcop;
   debug "enterloop: pushing on cxstack\n" if $debug{cxstack};
   push(
@@ -2930,27 +2978,34 @@ sub pp_leaveloop {
   return default_pp($op);
 }
 
+# The label of next/last/redo is not in a loop of this function, e.g. in a loop
+# of the caller. The run-time op unwinds the cxstack to the loop and returns its
+# next/last/redo op, which we return to the run-loop of the caller.
+# coverage: t/testcc 21
+sub loopex_dynamic {
+  my $op = shift;
+  warn sprintf("Warning: loop not found at compile time for \"%s%s\"\n",
+               $op->name, $op->can('pv') ? " ".$op->pv : "") if $verbose;
+  $dyn_loopex = 1;
+  default_pp($op);
+  runtime( "PUTBACK;", "return PL_op;" );
+  $know_op = 0;
+  return $op->next;
+}
+
 # coverage: ?
 sub pp_next {
   my $op = shift;
   my $cxix;
   if ( $op->flags & OPf_SPECIAL ) {
     $cxix = dopoptoloop();
-    if ( $cxix < 0 ) {
-      warn "Warning: \"next\" used outside loop\n";
-      return default_pp($op); # no optimization
-    }
+    return loopex_dynamic($op) if $cxix < 0;
   }
   else {
     my $label = $op->pv;
     if ($label) {
       $cxix = dopoptolabel( $label );
-      if ( $cxix < 0 ) {
-	# coverage: t/testcc 21
-	warn(sprintf("Warning: Label not found at compile time for \"next %s\"\n", $label ));
-	$labels->{nlabel}->{$label} = $$op;
-	return $op->next;
-      }
+      return loopex_dynamic($op) if $cxix < 0;
     }
     # Add support to leave non-loop blocks.
     if ( CxTYPE_no_LOOP( $cxstack[$cxix] ) ) {
@@ -2975,20 +3030,13 @@ sub pp_redo {
   my $cxix;
   if ( $op->flags & OPf_SPECIAL ) {
     $cxix = dopoptoloop();
-    if ( $cxix < 0 ) {
-      #warn("Warning: \"redo\" used outside loop\n");
-      return default_pp($op); # no optimization
-    }
+    return loopex_dynamic($op) if $cxix < 0;
   }
   else {
     my $label = $op->pv;
     if ($label) {
       $cxix = dopoptolabel( $label );
-      if ( $cxix < 0 ) {
-	warn(sprintf("Warning: Label not found at compile time for \"redo %s\"\n", $label ));
-	$labels->{nlabel}->{$label} = $$op;
-	return $op->next;
-      }
+      return loopex_dynamic($op) if $cxix < 0;
     }
     # Add support to leave non-loop blocks.
     if ( CxTYPE_no_LOOP( $cxstack[$cxix] ) ) {
@@ -3013,23 +3061,13 @@ sub pp_last {
   my $cxix;
   if ( $op->flags & OPf_SPECIAL ) {
     $cxix = dopoptoloop();
-    if ( $cxix < 0 ) {
-      #warn("Warning: \"last\" used outside loop\n");
-      return default_pp($op); # no optimization
-    }
+    return loopex_dynamic($op) if $cxix < 0;
   }
   elsif (ref($op) eq 'B::PVOP') { # !OPf_STACKED
     my $label = $op->pv;
     if ($label) {
       $cxix = dopoptolabel( $label );
-      if ( $cxix < 0 ) {
-	# coverage: cc_last.t 2 (ok) 4 (ok)
-	warn( sprintf("Warning: Label not found at compile time for \"last %s\"\n", $label ));
-	# last does not jump into the future, by name without $$op
-	# instead it should jump to the block afterwards
-	$labels->{nlabel}->{$label} = $$op;
-	return $op->next;
-      }
+      return loopex_dynamic($op) if $cxix < 0;
     }
     # Add support to leave non-loop blocks. label fixed with 1.11
     if ( CxTYPE_no_LOOP( $cxstack[$cxix] ) ) {
@@ -3170,6 +3208,7 @@ sub cc {
   }
   return if ref($padlist[0]) !~ /^B::(AV|PADNAMELIST)$/ or ref($padlist[1]) ne 'B::AV';
   warn "cc $name\n" if $verbose;
+  $cc_root = $root;
   init_pp($name);
   load_pad(@padlist);
   %lexstate = ();
@@ -3253,25 +3292,9 @@ sub cc_recurse {
       warn "cc $ccinfo->[0] skipped (debugging)\n" if $verbose;
       debug "cc(ccinfo): @$ccinfo skipped (debugging)\n" if $debug{queue};
     }
-    elsif (exists $cc_pp_sub{$ccinfo->[0]}) { # skip duplicates
-      warn "cc $ccinfo->[0] already defined\n" if $verbose;
-      debug "cc(ccinfo): @$ccinfo already defined\n" if $debug{queue};
-      while (exists $cc_pp_sub{$ccinfo->[0]}) {
-        if ($ccinfo->[0] =~ /^(pp_(?:lex)?sub_.*_)(\d*)$/) {
-          my $s = $2;
-          $s++;
-          $ccinfo->[0] = $1 . $s;
-        } else {
-          $ccinfo->[0] .= '_0';
-        }
-      }
-      warn "cc renamed to $ccinfo->[0]\n" if $verbose;
-      cc(@$ccinfo);
-      $cc_pp_sub{$ccinfo->[0]}++;
-    } else {
+    else {
       debug "cc(ccinfo): @$ccinfo\n" if $debug{queue};
       cc(@$ccinfo);
-      $cc_pp_sub{$ccinfo->[0]}++;
     }
   }
   return $start;
@@ -3347,6 +3370,14 @@ sub cc_main {
     $end_av  = end_av->save('END');
   }
   cc_recurse();
+  # A dynamic next/last/redo continues in the run-loop at a loop of another
+  # function, so its ops need to be saved with all their op_next links.
+  while ($dyn_loopex and %loop_roots) {
+    my @roots = values %loop_roots;
+    %loop_roots = ();
+    B::walkoptree( $_, "save" ) for @roots;
+    cc_recurse();
+  }
   return if $errors or $check;
 
   if ( !defined($module) ) {
@@ -3497,8 +3528,9 @@ OPTION:
         $$ref = $value;
       }
       else {
-        # Pass down to B::C
-        my $ref = $B::C::option_map{$arg};
+        # Pass down to B::C, which uses dashes in its option names
+        (my $carg = $arg) =~ s/_/-/g;
+        my $ref = $B::C::option_map{$carg};
         if ( defined($ref) ) {
           $$ref = $value;
 	  $c_optimise{$ref}++;
@@ -3611,20 +3643,21 @@ OPTION:
   $B::C::all_bc_deps{$_}++ for qw(Opcodes Opcode B::Concise attributes double int num str string subs);
   mark_skip(qw(DB Term::ReadLine)) if defined &DB::DB;
 
-  # Set some B::C optimizations.
+  # Set some B::C optimizations, unless explicitly given with -f.
+  # %c_optimise is keyed by the B::C option variable ref.
   # optimize_ppaddr is not needed with B::CC as CC does it even better.
   for (qw(optimize_warn_sv save_data_fh av_init save_sig destruct const_strings)) {
     no strict 'refs';
-    ${"B::C::$_"} = 1 unless $c_optimise{$_};
+    ${"B::C::$_"} = 1 unless $c_optimise{\${"B::C::$_"}};
   }
-  $B::C::destruct = 0 unless $c_optimise{destruct} and $] > 5.008;
-  $B::C::stash = 0 unless $c_optimise{stash};
+  $B::C::destruct = 0 unless $c_optimise{\$B::C::destruct} and $] > 5.008;
+  $B::C::stash = 0 unless $c_optimise{\$B::C::stash};
   if (!$B::C::Config::have_independent_comalloc) {
-    $B::C::av_init = 1 unless $c_optimise{av_init};
-    $B::C::av_init2 = 0 unless $c_optimise{av_init2};
+    $B::C::av_init = 1 unless $c_optimise{\$B::C::av_init};
+    $B::C::av_init2 = 0 unless $c_optimise{\$B::C::av_init2};
   } else {
-    $B::C::av_init = 0 unless $c_optimise{av_init};
-    $B::C::av_init2 = 1 unless $c_optimise{av_init2};
+    $B::C::av_init = 0 unless $c_optimise{\$B::C::av_init};
+    $B::C::av_init2 = 1 unless $c_optimise{\$B::C::av_init2};
   }
   init_type_attrs() if $opt_type_attr; # but too late for -MB::CC=-O2 on import. attrs are checked before
   @options;

@@ -1356,7 +1356,6 @@ sub todo_tests_default {
         push @todo, (12,14,38)
           if $] >= 5.021006 and $what eq 'c_o4' and !$ITHREADS;
     } elsif ($what =~ /^cc/) {
-	push @todo, (21,30,105,106);
 	push @todo, (22,41,45,103) if $] < 5.007; #regressions
 	push @todo, (104,105) if $] < 5.007; # leaveloop, no cxstack
         push @todo, (42,43)   if $] > 5.008 and $] <= 5.008005 and !$ITHREADS;
@@ -1365,20 +1364,17 @@ sub todo_tests_default {
 	push @todo, (10,16,50) if $what eq 'cc_o2';
 	push @todo, (29)    if $] < 5.008008;
 	push @todo, (22)    if $] < 5.010 and !$ITHREADS;
-	push @todo, (46); # HvKEYS(%Exporter::) is 0 unless Heavy is included also
 	# solaris also. I suspected nvx<=>cop_seq_*
 	push @todo, (12)    if $is_mswin and $Config{cc} =~ /^cl/i;
 	push @todo, (26)    if $what =~ /^cc_o[12]/;
         push @todo, (27)    if $] > 5.008008 and $] < 5.009;
 	#push @todo, (27)    if $] > 5.008008 and $] < 5.009 and $what eq 'cc_o2';
         push @todo, (103)   if ($] >= 5.012 and $] < 5.014 and !$ITHREADS);
-        push @todo, (12,19) if $] >= 5.019; # XXX had 25 also
-        push @todo, (25)    if $] >= 5.021006 and !$CPERL;
 	push @todo, (29)    if $] >= 5.021006 and $what eq 'cc_o1';
 	push @todo, (24,29) if $] >= 5.021006 and $what eq 'cc_o2';
         push @todo, (103)   if $CPERL and $ITHREADS;
         push @todo, (103)   if $^O eq 'cygwin';
-        push @todo, (9,10,15,24,26,27,41..45,103) if $] > 5.023007 and !$CPERL;
+        push @todo, (41..43,103) if $] > 5.023007 and !$CPERL;
     }
     push @todo, (48)   if $] > 5.007 and $] < 5.009 and $^O =~ /MSWin32|cygwin/i;
     return @todo;
