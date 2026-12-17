@@ -744,7 +744,8 @@ sub cc_queue {
   my ( $name, $root, $start, @pl ) = @_;
   debug "cc_queue: name $name, root $root, start $start, padlist (@pl)\n"
     if $debug{queue};
-  if ( $name eq "*ignore*" or $name =~ /^pp_sub_.*(FETCH|MODIFY)_SCALAR_ATTRIBUTES$/) {
+  # The B::CC type attribute subs are replaced by save_type_attrs
+  if ( $name eq "*ignore*" or $name =~ /^pp_sub_B__CC__(FETCH|MODIFY)_SCALAR_ATTRIBUTES$/) {
     $name = '';
   } else {
     # Several subs may share a name, e.g. multiple END blocks or redefined subs.
@@ -1094,6 +1095,44 @@ sub init_type_attrs {
   *string::FETCH_SCALAR_ATTRIBUTES  = \&B::CC::FETCH_SCALAR_ATTRIBUTES;
   ];
 
+}
+
+# The type attributes, like my $i :int, are checked at run-time by
+# attributes->import, which calls MODIFY_SCALAR_ATTRIBUTES of the package.
+# The perl version from init_type_attrs is not compiled, so add a C version,
+# unless the program has its own.
+sub save_type_attrs {
+  no strict 'refs';
+  my $ours = defined &B::CC::MODIFY_SCALAR_ATTRIBUTES
+    ? \&B::CC::MODIFY_SCALAR_ATTRIBUTES : 0;
+  my @pkgs = grep {
+    my $name = "$_\::MODIFY_SCALAR_ATTRIBUTES";
+    !defined &$name or \&$name == $ours
+  } qw(main int num str double string);
+  return unless @pkgs;
+  $decl->add(<<'EOT');
+/* B::CC type attributes, like my $i :int. Returns the invalid ones. */
+static const char * const cc_type_attrs[] = {
+  "int", "num", "str", "double", "string", "unsigned", "register",
+  "temporary", "ro", "readonly", "const", NULL };
+XS(cc_modify_scalar_attributes) {
+  dXSARGS;
+  int i, j, n = 0;
+  const char *pkg = items ? SvPV_nolen(ST(0)) : "";
+  for (i = 2; i < items; i++) {
+    const char *attr = SvPV_nolen(ST(i));
+    for (j = 0; cc_type_attrs[j]; j++)
+      if (strEQ(attr, cc_type_attrs[j]) && strNE(attr, pkg))
+        break;
+    if (!cc_type_attrs[j])
+      ST(n++) = ST(i);
+  }
+  XSRETURN(n);
+}
+EOT
+  $init->add( map {
+    sprintf( 'newXS("%s::MODIFY_SCALAR_ATTRIBUTES", cc_modify_scalar_attributes, __FILE__);', $_ )
+  } @pkgs );
 }
 
 =head2 load_pad
@@ -3378,6 +3417,7 @@ sub cc_main {
     B::walkoptree( $_, "save" ) for @roots;
     cc_recurse();
   }
+  save_type_attrs() if $INC{'attributes.pm'};
   return if $errors or $check;
 
   if ( !defined($module) ) {

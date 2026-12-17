@@ -7457,6 +7457,8 @@ my_curse( pTHX_ SV* const sv ) {
 		   returns immediately. */
 		&& (CvISXSUB(destructor)
 		|| (CvSTART(destructor)
+		    /* -O4 empty sub: the start is the leavesub */
+		    && CvSTART(destructor)->op_next
 		    && (CvSTART(destructor)->op_next->op_type != OP_LEAVESUB)
 		    && (CvSTART(destructor)->op_next->op_type != OP_PUSHMARK
 			|| CvSTART(destructor)->op_next->op_next->op_type != OP_RETURN

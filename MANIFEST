@@ -178,6 +178,7 @@ t/config.sh-arm-linux
 t/core-init.sh
 t/coreall.sh
 t/coverage.sh
+t/cperl.t
 t/critical.sh
 t/download-reports
 t/e_perlcc.t
@@ -291,7 +292,6 @@ t/regex-dna.pl
 t/release-testing.sh
 t/signatures.t
 t/sigs.t
-t/cperl.t
 t/stash.t
 t/stashes.t
 t/test10
