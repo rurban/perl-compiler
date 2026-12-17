@@ -743,6 +743,10 @@ static int bget_swab = 0;
 # else
 #  define WARNINGS_T STRLEN *
 # endif
+# if PERL_VERSION > 43 || (PERL_VERSION == 43 && PERL_SUBVERSION >= 2)
+/* proto.h declares Perl_new_warnings_bitfield only for PERL_CORE || PERL_EXT */
+PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * const bits, STRLEN size);
+# endif
 #define BSET_cop_warnings(c, w) \
 	STMT_START {							\
 	    if (specialWARN((WARNINGS_T)w)) {				\

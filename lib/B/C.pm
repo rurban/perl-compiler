@@ -7515,16 +7515,14 @@ my_curse( pTHX_ SV* const sv ) {
 
 static int fast_perl_destruct( PerlInterpreter *my_perl ) {
     dVAR;
-    volatile signed char destruct_level;  /* see possible values in intrpvar.h */
-    HV *hv;
 #ifdef DEBUG_LEAKING_SCALARS_FORK_DUMP
     pid_t child;
 #endif
 
+#ifndef PERL_UNUSED_ARG
+#  define PERL_UNUSED_ARG(x) ((void)(x))
+#endif
 #ifndef MULTIPLICITY
-#   ifndef PERL_UNUSED_ARG
-#     define PERL_UNUSED_ARG(x) ((void)x)
-#   endif
     PERL_UNUSED_ARG(my_perl);
 #endif
 
@@ -7535,15 +7533,13 @@ static int fast_perl_destruct( PerlInterpreter *my_perl ) {
     PERL_WAIT_FOR_CHILDREN;
 #endif
 
-    destruct_level = PL_perl_destruct_level;
 #ifdef DEBUGGING
     {
+	volatile signed char destruct_level = PL_perl_destruct_level;
 	const char * const s = PerlEnv_getenv("PERL_DESTRUCT_LEVEL");
 	if (s) {
             const int i = atoi(s);
-#ifdef DEBUGGING
 	    if (destruct_level < i) destruct_level = i;
-#endif
 #ifdef PERL_TRACK_MEMPOOL
             /* RT #114496, for perl_free */
             PL_perl_destruct_level = i;
@@ -7556,6 +7552,7 @@ static int fast_perl_destruct( PerlInterpreter *my_perl ) {
         int x = 0;
 
         JMPENV_PUSH(x);
+        PERL_UNUSED_ARG(x);
         if (PL_endav && !PL_minus_c) {
 #if PERL_VERSION > 13
 	    PL_phase = PERL_PHASE_END;
