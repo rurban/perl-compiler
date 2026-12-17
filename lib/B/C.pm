@@ -910,6 +910,11 @@ sub savestash_flags {
   $stashtable{$name} = $sym;
   $init->add( sprintf( "%s = gv_stashpvn(%s, %u, %s); /* $name */",
                        $sym, $pvsym, $len, $flags));
+  if ($CPERL51 and $name) {
+    no strict 'refs';
+    my $hv = svref_2object( \%{$name.'::'} );
+    save_class_fields($hv, $sym) if $hv->can('CLASS') and $hv->CLASS;
+  }
   return $sym;
 }
 
@@ -1249,6 +1254,106 @@ sub gv_fetchpvn {
   } else {
     return "gv_fetchpv($cname, $flags, $type)";
   }
+}
+
+# cperl class: the class flags, the field buffer and the field padnames
+# and defaults, used by Mu::new and the field accessors.
+sub save_class_fields {
+  my ($hv, $sym) = @_;
+  my $fields = $hv->FIELDS;
+  $init->no_split;
+  $init->add("HvCLASS_on($sym);");
+  $init->add("HvROLE_on($sym);") if $hv->ROLE;
+  if (defined $fields and length $fields) {
+    my @info = $hv->can('FIELDINFO') ? $hv->FIELDINFO : ();
+    my @names = class_field_names($fields);
+    my $name = $hv->NAME;
+    my @init = ("{", "\tstruct xpvhv_aux *aux;", "\tchar *f;",
+                "\tif (!SvOOK($sym)) { hv_iterinit($sym); SvOOK_on($sym); }",
+                "\taux = HvAUX($sym);",
+                sprintf("\tf = (char*)PerlMemShared_malloc(%d);", length $fields),
+                sprintf("\tCopy(\"%s\", f, %d, char);",
+                        join('', map { sprintf "\\%03o", ord } split //, $fields),
+                        length $fields),
+                "\taux->xhv_aux_fields = f;");
+    if (@info) {
+      push @init, sprintf("\tNewxz(aux->xhv_aux_fieldinfo, %d, struct class_field);",
+                          @info/2 + 1);
+      for my $i (0 .. @info/2 - 1) {
+        my ($pn, $sv) = @info[2*$i, 2*$i+1];
+        my $field = $name.'::'.($names[$i] // $i);
+        my $pnsym = $pn->save($field);
+        my $svsym = $sv->save($field);
+        push @init,
+          sprintf("\taux->xhv_aux_fieldinfo[%d].pn = (PADNAME*)%s;", $i, $pnsym),
+          sprintf("\tPadnameREFCNT((PADNAME*)%s)++;", $pnsym),
+          sprintf("\taux->xhv_aux_fieldinfo[%d].sv = SvREFCNT_inc_simple_NN((SV*)%s);",
+                  $i, $svsym);
+      }
+    }
+    $init->add(@init, "}");
+  }
+  $init->split;
+}
+
+# The names of the class fields, in field order, from the B::HV::FIELDS
+# buffer: the pad size byte, then "name\0" with the pad offset bytes.
+sub class_field_names {
+  my $fields = shift;
+  my $padsize = ord substr($fields, 0, 1);
+  my ($p, @names) = (1);
+  while ($p < length($fields) and substr($fields, $p, 1) ne "\0") {
+    my $end = index($fields, "\0", $p);
+    push @names, substr($fields, $p, $end - $p);
+    $p = $end + 1 + $padsize;
+  }
+  return @names;
+}
+
+# Since cperl 5.32 the class field accessor XSUBs are exported, but only
+# declared for op.c.
+my $have_mu_xsub;
+sub have_mu_xsub {
+  return $have_mu_xsub if defined $have_mu_xsub;
+  $have_mu_xsub = 0;
+  (my $proto = $INC{'Config.pm'}) =~ s{Config\.pm$}{CORE/proto.h};
+  if (open my $fh, "<", $proto) {
+    local $/;
+    $have_mu_xsub = <$fh> =~ /PERL_CALLCONV void\s+Perl_Mu_sv_xsub\b/ ? 1 : 0;
+  }
+  $decl->add("PERL_CALLCONV void Perl_Mu_sv_xsub(pTHX_ CV* cv);",
+             "PERL_CALLCONV void Perl_Mu_av_xsub(pTHX_ CV* cv);") if $have_mu_xsub;
+  return $have_mu_xsub;
+}
+
+# A cperl class field accessor is an XSUB Mu_sv_xsub or Mu_av_xsub with
+# the field index in XSUBANY. Re-create it with newXS.
+sub class_accessor {
+  my ($stash, $cvname, $cv) = @_;
+  return unless $stash->can('FIELDS') and $stash->CLASS;
+  my $fields = $stash->FIELDS;
+  return unless defined $fields and length $fields;
+  my $ix = $cv->XSUBANY;
+  my @names = class_field_names($fields);
+  return unless defined $names[$ix] and $names[$ix] eq $cvname;
+  return unless have_mu_xsub();
+  my @info = $stash->FIELDINFO;
+  my $sigil = $info[2*$ix] ? substr($info[2*$ix]->PV, 0, 1) : '$';
+  my $fullname = $stash->NAME.'::'.$cvname;
+  my ($cname, $cur, $utf8) = strlen_flags($fullname);
+  my $flags = $cv->CvFLAGS;
+  $init->no_split;
+  $init->add("{",
+             sprintf("\tCV *cv = newXS_flags(%s, %s, __FILE__, NULL, %s);", $cname,
+                     $sigil eq '$' ? 'Perl_Mu_sv_xsub' : 'Perl_Mu_av_xsub',
+                     $utf8 ? 'SVf_UTF8' : '0'),
+             sprintf("\tCvXSUBANY(cv).any_u32 = %d;", $ix),
+             "\tCvMETHOD_on(cv);", "\tCvPURE_on(cv);");
+  $init->add("\tCvLVALUE_on(cv);") if $flags & B::CVf_LVALUE();
+  $init->add("}");
+  $init->split;
+  warn "class accessor $fullname [$ix]\n" if $debug{cv};
+  return get_cv($fullname, 0);
 }
 
 # get_cv() returns a CV*
@@ -4520,6 +4625,9 @@ sub B::CV::save {
       }
     }
     warn $fullname."\n" if $debug{sub};
+    if (my $acc = class_accessor($egv->STASH, $cvname, $cv)) {
+      return $acc;
+    }
     unless ( in_static_core($stashname, $cvname) ) {
       no strict 'refs';
       warn sprintf( "XSUB $fullname CV 0x%x\n", $$cv )

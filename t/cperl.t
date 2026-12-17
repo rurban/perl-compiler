@@ -13,7 +13,6 @@ if (!$Config{usecperl}) {
   exit;
 }
 my @backends = ('C', 'C,-O3');
-my $field_todo = 'TODO B::C does not save the class field accessors (Mu_sv_xsub), ';
 my @scripts = (
   ['native scalar types', <<'EOF1'],
 my int $i = 40; my num $n = 1.5; my str $s = "ab";
@@ -59,14 +58,14 @@ my %s = map { ("k$_" => $_) } 1..50;
 print "ok\n" if scalar(keys %h) == 500 and $h{900} == 1800 and !exists $h{3}
   and join(",", map {$s{"k$_"}} 1..5) eq "1,2,3,4,5" and scalar(keys %s) == 50;
 EOF8
-  ['class, inheritance, fields', <<'EOF9', $field_todo],
+  ['class, inheritance, fields', <<'EOF9'],
 class Point { has $x = 1; has $y = 2; method sum { $self->x + $self->y } }
 class Point3 is Point { method all { $self->sum } }
 my Point $p = Point->new;
 my $q = Point3->new;
 print "ok\n" if $p->sum == 3 and $q->all == 3 and $q->isa('Point');
 EOF9
-  ['inherited and overridden methods', <<'EOF10', $field_todo],
+  ['inherited and overridden methods', <<'EOF10'],
 class Base { has $v = 1; method get { $self->v } method who { ref $self } }
 class Mid is Base { }
 class Leaf is Mid { method get { "L".$self->SUPER::get } }
@@ -74,13 +73,13 @@ my ($a, $b, $c) = (Base->new, Mid->new, Leaf->new);
 print "ok\n" if $a->get == 1 and $b->get == 1 and $c->get eq "L1"
   and $b->who eq "Mid" and $c->who eq "Leaf";
 EOF10
-  ['role', <<'EOF11', $field_todo],
+  ['role', <<'EOF11'],
 role Greet { method hi { "hi" } }
 class Person does Greet { has $v = 1; method get { $self->v } }
 my $o = Person->new;
 print "ok\n" if $o->hi eq "hi" and $o->get == 1;
 EOF11
-  ['native class', <<'EOF12', 'TODO B::C native classes NYI, '],
+  ['native class', <<'EOF12'],
 class Nat :native { has int $a = 3; has int $b = 4; }
 my $n = Nat->new;
 print "ok\n" if $n->a + $n->b == 7;
@@ -90,8 +89,8 @@ EOF12
 plan tests => @scripts * @backends;
 my $num = 0;
 for my $s (@scripts) {
-  my ($name, $code, $todo) = @$s;
+  my ($name, $code) = @$s;
   for my $b (@backends) {
-    ctestok(++$num, $b, 'ccode_cperl', $code, ($todo // '') . "$b $name");
+    ctestok(++$num, $b, 'ccode_cperl', $code, "$b $name");
   }
 }
