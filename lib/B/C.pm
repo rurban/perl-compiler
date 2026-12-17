@@ -931,7 +931,8 @@ sub savere {
   my ($cstring, $cur, $utf8) = strlen_flags($pv);
   my $len = 0; # static buffer
   if ($PERL514) {
-    $xpvsect->add( sprintf( "Nullhv, {0}, %u, %u", $cur, $len ) );
+    $xpvsect->add( sprintf( "Nullhv, {0}, %u, %s", $cur,
+                            $] >= 5.017006 ? "{$len}" : $len ) );
     $svsect->add( sprintf( "&xpv_list[%d], 1, %x, {%s}", $xpvsect->index,
                            0x4405, ($C99?".svu_pv=":"").'(char*)'.savepv($pv) ) );
     $sym = sprintf( "&sv_list[%d]", $svsect->index );
@@ -3159,7 +3160,8 @@ sub B::UV::save {
   } elsif ($PERL514) {
     # issue 145 warn $sv->UVX, " ", sprintf($u32fmt, $sv->UVX);
     $xpvuvsect->comment( "stash, magic, cur, len, xuv_u" );
-    $xpvuvsect->add( sprintf( "Nullhv, {0}, 0, 0, {%".$uvuformat."$suff}", $uvx ) );
+    $xpvuvsect->add( sprintf( "Nullhv, {0}, 0, %s, {%".$uvuformat."$suff}",
+                              $] >= 5.017006 ? '{0}' : '0', $uvx ) );
   } elsif ($PERL510) {
     $xpvuvsect->comment( "stash, magic, cur, len, xuv_u" );
     $xpvuvsect->add( sprintf( "{0}, 0, 0, {%".$uvuformat."$suff}", $uvx ) );
@@ -3209,7 +3211,8 @@ sub B::IV::save {
     # since 5.24 we need to point the xpviv to the head
   } elsif ($PERL514) {
     $xpvivsect->comment( "stash, magic, cur, len, xiv_u" );
-    $xpvivsect->add( sprintf( "Nullhv, {0}, 0, 0, {%s}", $ivx ) );
+    $xpvivsect->add( sprintf( "Nullhv, {0}, 0, %s, {%s}",
+                              $] >= 5.017006 ? '{0}' : '0', $ivx ) );
   } elsif ($PERL510) {
     $xpvivsect->comment( "stash, magic, cur, len, xiv_u" );
     $xpvivsect->add( sprintf( "{0}, 0, 0, {%s}", $ivx ) );
@@ -3398,7 +3401,8 @@ sub B::PVIV::save {
   my $tmp_pvsym = $pvsym;
   if ($PERL514) {
     $xpvivsect->comment('STASH, MAGIC, cur, len, IVX');
-    $xpvivsect->add( sprintf( "Nullhv, {0}, %u, %u, {%s}", $cur, $len, ivx($sv->IVX) ) ); # IVTYPE long
+    $xpvivsect->add( sprintf( "Nullhv, {0}, %u, %s, {%s}",
+                              $cur, $] >= 5.017006 ? "{$len}" : $len, ivx($sv->IVX) ) ); # IVTYPE long
     $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
   } elsif ($PERL510) {
     $xpvivsect->comment('xnv_u, cur, len, IVX');
@@ -3760,7 +3764,8 @@ sub B::REGEXP::save {
   # The SvPV field: since df6b4bd56551f2d39f7c again the PV, before the RX
   my $rx_or_pv = (!$CPERL51 and $] < 5.027003) or ($CPERL51 and $] < 5.027002) ? 1 : 0;
   # Unfortunately this XPV is needed temp. Later replaced by struct regexp.
-  $xpvsect->add(sprintf("%s{0}, %u, %u", $PERL514 ? "Nullhv, " : "", $cur, 0 ) );
+  $xpvsect->add(sprintf("%s{0}, %u, %s", $PERL514 ? "Nullhv, " : "", $cur,
+                        $] >= 5.017006 ? '{0}' : '0' ) );
   $svsect->add(sprintf("&xpv_list[%d], $u32fmt, 0x%x, {%s}",
                        $xpvsect->index, $sv->REFCNT, $sv->FLAGS, $] > 5.017006 ? "NULL" : $cstr));
   my $ix = $svsect->index;
@@ -5046,8 +5051,8 @@ sub B::CV::save {
       $CvFLAGS &= ~0x1000; # CVf_DYNFILE off
       my $xpvc = sprintf
 	# stash magic cur len cvstash start root cvgv cvfile cvpadlist     outside outside_seq cvflags cvdepth
-	("Nullhv, {0}, %u, %u, %s, {%s}, {s\\_%x}, %s, %s, %s, (CV*)%s, %s, 0x%x, %d",
-	 $cur, $len, "Nullhv",#CvSTASH later
+	("Nullhv, {0}, %u, %s, %s, {%s}, {s\\_%x}, {%s}, %s, %s, (CV*)%s, %s, 0x%x, %d",
+	 $cur, $] >= 5.017006 ? "{$len}" : $len, "Nullhv",#CvSTASH later
 	 $startfield, $$root,
 	 "0",    #GV later
 	 "NULL", #cvfile later (now a HEK)
@@ -5940,8 +5945,8 @@ sub B::AV::save {
   elsif ($ispadlist and $] >= 5.021008) { # id+outid as U32 (PL_padlist_generation++)
     $padlistsect->comment("xpadl_max, xpadl_alloc, xpadl_id, xpadl_outid");
     my ($id, $outid) = ($av->id, $av->outid);
-    # xpadl_alloc is a union
-    $padlistsect->add("$fill, {$listarray}, $id, $outid");
+    # since 5.23.1 xpadl_alloc is a union
+    $padlistsect->add("$fill, " . ($] >= 5.023001 ? "{$listarray}" : $listarray) . ", $id, $outid");
     $padlist_index = $padlistsect->index;
     $sym = savesym( $av, "&padlist_list[$padlist_index]" );
   }
