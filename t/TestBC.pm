@@ -999,7 +999,9 @@ sub run_cc_test {
                 # only the compiled is wrong. fails below
             }
         } else {
-            $out = '';
+            # report the error message of the failing compiled program
+            $out = '' unless defined $out;
+            $out .= $stderr if $stderr;
         }
     }
     if ($todo and $todo =~ /TODO/) {
