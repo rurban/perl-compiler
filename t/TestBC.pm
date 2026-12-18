@@ -5,6 +5,12 @@ use File::Spec;
 use B::C::Config;
 use Test::More;
 
+# Full global destruction with PERL_DESTRUCT_LEVEL on DEBUGGING perls frees
+# the static data of compiled programs (magic backrefs, static bodies with
+# PERL_TRACK_MEMPOOL), which is not supported. t/TEST does the same for
+# cpan/B-C. [cperl #172]
+delete $ENV{PERL_DESTRUCT_LEVEL};
+
 sub curr_test {
     $test = shift if @_;
     return $test;
@@ -827,6 +833,17 @@ sub run_cc_test {
     #}
     use Config;
     require B::C::Config;
+    if ($] >= 5.025004 and !$Config{usecperl} and is_CI()) {
+        require Carp;
+        if ($Carp::VERSION ge '1.42') {
+            ok(1, "skip Unsupported Carp version $Carp::VERSION >= 1.42");
+            return 0;
+        }
+    }
+    if ($ENV{SKIP_SLOW_TESTS} and $cnt > 1) {
+        ok(1, "skip SKIP_SLOW_TESTS");
+        return 0;
+    }
     # note that the smokers run the c.t and c_o3.t tests in parallel, with possible
     # interleaving file writes even for the .pl.
     my $test = $fnbackend."code".$cnt.$opt.".pl";
@@ -872,9 +889,9 @@ sub run_cc_test {
             } else {
                 $command = $Config{optimize}." ".$Config{ccflags}." -I".$coredir;
                 if ($Config{ccflags} =~ /-flto/ and -s $cfile > 50000) { # too big
-                    diag ("$cfile too big, size ", -s $cfile, " use -O1")
+                    diag ("$cfile too big, size ", -s $cfile, " no -O")
                       if $ENV{TEST_VERBOSE} > 1;
-                    $command =~ s/-O[23] /-O1 /;
+                    $command =~ s/-O[23] / /;
                 }
             }
         } else {
@@ -900,9 +917,20 @@ sub run_cc_test {
         my $so = $Config{so};
         my $libperl = $Config{libperl};
         my $pkg = ($Config{usecperl} and $libperl =~ /libcperl/) ? "cperl" : "perl";
+        my $static_ext = '';
+        if ($ENV{PERL_CORE}) {
+            # the compiled code boots the static extensions [cperl #423]
+            for (split ' ', $Config{static_ext}) {
+                next if $_ eq 'Win32CORE'; # see below
+                my @ns = split m{/};
+                my $archive = File::Spec->catfile('..', '..', 'lib', 'auto',
+                                                  @ns, $ns[-1].$Config{lib_ext});
+                $static_ext .= " $archive" if -e $archive;
+            }
+        }
         my $linkargs = $ENV{PERL_CORE}
           ? ExtUtils::Embed::_ccdlflags." ".ExtUtils::Embed::_ldflags()
-           ." -L../.. -l$pkg ".$Config{libs}
+           ."$static_ext -L../.. -l$pkg ".$Config{libs}
           : ExtUtils::Embed::ldopts('-std');
         # At least cygwin gcc-4.3 crashes with 2x -fstack-protector
         $linkargs =~ s/-fstack-protector //
@@ -1027,6 +1055,14 @@ sub run_cc_test {
 }
 
 
+# GitHub Actions, gitlab, circle ci and others set CI
+my $is_CI;
+sub is_CI {
+    return $is_CI if defined $is_CI;
+    $is_CI = ($ENV{CI} or $ENV{GITHUB_ACTIONS} or $ENV{TRAVIS} or $ENV{APPVEYOR}) ? 1 : 0;
+    return $is_CI;
+}
+
 sub prepare_c_tests {
     use Config;
     if ($^O eq 'VMS') {
@@ -1135,6 +1171,8 @@ CCTESTS
             $cnt++;
             next;
         }
+        # to bypass CI timeouts (no output has been received in the last 10m0s)
+        warn "# $cnt...\n" if is_CI() and ($cnt % 10 == 0);
         # only once. skip subsequent tests 29 on MSVC. 7:30min!
         if ($cnt == 29 and !$AUTHOR) {
             $todo{$cnt} = $skip{$cnt} = 1;

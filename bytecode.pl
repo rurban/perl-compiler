@@ -1151,3 +1151,5 @@ __END__
 # struct op_multiparam_aux
 0   44	unop_aux_multiparam PL_op					none		x
 
+# cperl #14: my int @a, the SVpav_NATIVE_* type
+0   32	av_native	bstate->u.bs_sv				U32		x

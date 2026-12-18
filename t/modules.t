@@ -238,6 +238,8 @@ for my $module (@modules) {
            ($^O eq 'MSWin32' and $Config{cc} eq 'cl')) {
           $timeout = 720;
         }
+        # to bypass CI timeouts (no output has been received in the last 10m0s)
+        warn "# $module\n" if is_CI();
         ($result, $stdout, $err) = run_cmd(\@cmd, $timeout);
         ok(-s $out,
            "$module_count: use $module  generates non-zero binary")
