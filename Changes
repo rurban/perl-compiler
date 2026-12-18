@@ -83,6 +83,20 @@
           for use Pod::Simple with a threaded 5.44.
         * t: removed all skips on a CI, is_CI. The CI runs the author tests
           also, the -O1, -O2, -O4 tests and t/modules.t
+        * CC: -O1, -O2 did also set -fno-taint, -fno-magic and
+          -fno-autovivify, which are to be set explicitly. Non-threaded -O2
+          read array elements unchecked then, their NVX or beyond the array.
+          -finline-ops and -fname-magic are enabled by default as
+          documented, they were off since B-C 1.37.
+          -O1 and -O2 pass all tests, removed their skips and TODOs.
+        * CC: -finline-ops with a shared libperl since 5.37.1, where the pp
+          functions are hidden. Makefile.PL stores their offsets to pp_null
+          in @B::C::Config::pp_offsets. Re-install B::C whenever such a
+          libperl is rebuilt. -fno-inline-ops is independent of that.
+        * CC: a tied lexical did not call STORE, with $t = $u, $t = 1,
+          $t = $x + 1 or $t += 1. cc test 108.
+        * CC: padsv_store (5.38) as sassign. A typed lexical was always
+          assigned at run-time.
 
 1.57_01 2019-05-08 rurban
         * C: add dynamic_copwarn to v5.29.7+, cannot initialize
