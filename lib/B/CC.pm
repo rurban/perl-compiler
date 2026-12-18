@@ -2087,13 +2087,15 @@ sub pp_aelemfast {
 
 sub _aelem {
   my ($op, $av, $ix, $lval, $rmg, $vivify) = @_;
-  if ($opt_aelem and !$rmg and !$vivify and $ix >= 0) {
+  # a C variable as index may be negative at run-time
+  if ($opt_aelem and !$rmg and !$vivify and $ix =~ /^\d+$/) {
     push @stack, B::Stackobj::Aelem->new($av, $ix, $lval);
   } else {
     write_back_stack();
     runtime(
-      "{ AV* av = (AV*)$av;",
-      "  SV** const svp = av_fetch(av, $ix, $lval);",
+      # the index was pushed last, so POPi must be evaluated before POPs
+      "{ const IV aix = $ix; AV* av = (AV*)$av;",
+      "  SV** const svp = av_fetch(av, aix, $lval);",
       "  SV *sv = (svp ? *svp : &PL_sv_undef);",
       (!$lval and $rmg) ? "  if (SvRMAGICAL(av) && SvGMAGICAL(sv)) mg_get(sv);" : "",
       "  PUSHs(sv);",
