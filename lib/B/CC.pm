@@ -319,7 +319,7 @@ Add Flags info to the code.
 
 package B::CC;
 
-our $VERSION = '1.17';
+our $VERSION = '1.17_01';
 
 # Start registering the L<types> namespaces.
 use strict;
@@ -1135,9 +1135,10 @@ sub save_type_attrs {
   no strict 'refs';
   my $ours = defined &B::CC::MODIFY_SCALAR_ATTRIBUTES
     ? \&B::CC::MODIFY_SCALAR_ATTRIBUTES : 0;
+  # The cperl core type stashes %int::, %num::, %str:: are restricted.
   my @pkgs = grep {
     my $name = "$_\::MODIFY_SCALAR_ATTRIBUTES";
-    !defined &$name or \&$name == $ours
+    eval { !defined &$name or \&$name == $ours }
   } qw(main int num str double string);
   return unless @pkgs;
   $decl->add(<<'EOT');

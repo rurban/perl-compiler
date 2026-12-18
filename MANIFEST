@@ -253,6 +253,7 @@ t/issue38.t
 t/issue39.t
 t/issue390.t
 t/issue391.t
+t/issue394.t
 t/issue403.t
 t/issue42.t
 t/issue438.t
@@ -283,6 +284,7 @@ t/modules.pm
 t/modules.t
 t/moose-test.pl
 t/mymodules
+t/native.t
 t/nowarn.pl
 t/o.t
 t/perlall-modules.sh
