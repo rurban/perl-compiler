@@ -1107,6 +1107,10 @@ hi(); sub hi{ print q{ok}; }
 >>>>
 ok
 ######### 107 CC sub 491 ###############################
+package T;sub TIESCALAR{bless[0]}sub FETCH{$_[0][0]}sub STORE{print "S$_[1] ";$_[0][0]=$_[1]}package main;tie my $t,"T";$t=1;$t=2;my $n=4;$t=$n;$t=$n*2;$t+=1;print "t=$t"
+>>>>
+S1 S2 S4 S8 S9 t=9
+######### 108 CC tied lexical stores ##################
 CCTESTS
 
         my $i = 100;
@@ -1391,20 +1395,17 @@ sub todo_tests_default {
         push @todo, (42,43)   if $] > 5.008 and $] <= 5.008005 and !$ITHREADS;
 
 	#push @todo, (33,45) if $] >= 5.010 and $] < 5.012;
-	push @todo, (10,16,50) if $what eq 'cc_o2';
+	push @todo, (10,16,50) if $what eq 'cc_o2' and $] < 5.014;
 	push @todo, (29)    if $] < 5.008008;
 	push @todo, (22)    if $] < 5.010 and !$ITHREADS;
 	# solaris also. I suspected nvx<=>cop_seq_*
 	push @todo, (12)    if $is_mswin and $Config{cc} =~ /^cl/i;
-	push @todo, (26)    if $what =~ /^cc_o[12]/;
+	push @todo, (26)    if $what =~ /^cc_o[12]/ and $] < 5.014;
         push @todo, (27)    if $] > 5.008008 and $] < 5.009;
 	#push @todo, (27)    if $] > 5.008008 and $] < 5.009 and $what eq 'cc_o2';
         push @todo, (103)   if ($] >= 5.012 and $] < 5.014 and !$ITHREADS);
-	push @todo, (29)    if $] >= 5.021006 and $what eq 'cc_o1';
-	push @todo, (24,29) if $] >= 5.021006 and $what eq 'cc_o2';
         push @todo, (103)   if $CPERL and $ITHREADS;
         push @todo, (103)   if $^O eq 'cygwin';
-        push @todo, (41..43,103) if $] > 5.023007 and !$CPERL;
     }
     push @todo, (48)   if $] > 5.007 and $] < 5.009 and $^O =~ /MSWin32|cygwin/i;
     return @todo;

@@ -90,9 +90,8 @@ Provide a different init name for additional objects added via cmdline.
 
 =item B<-strict>
 
-With a DEBUGGING perl compile-time errors for range and flip without
-compile-time context are only warnings.
-With C<-strict> these warnings are fatal, otherwise only run-time errors occur.
+Accepted for backwards compatibility, without any effect. The context
+of a range or flip-flop without compile-time context is decided at run-time.
 
 =item B<-On>
 
@@ -103,11 +102,15 @@ The following L<B::C> optimisations are applied automatically:
 optimize_warn_sv save_data_fh av-init2|av_init save_sig destruct
 pv_copy_on_grow
 
-B<-O1> sets B<-ffreetmps-each-bblock>.
+B<-O1> sets B<-ffreetmps-each-bblock> and B<-ftype-attr>.
 
-B<-O2> adds B<-ffreetmps-each-loop>, C<-faelem> and B<-fno-destruct> from L<B::C>.
+B<-O2> sets B<-ffreetmps-each-loop> instead, and adds C<-faelem> on
+non-threaded perls.
 
-The following options must be set explicitly:
+B<-finline-ops> and B<-fname-magic> are enabled by default, on all levels.
+
+The following options must be set explicitly, they are not changed
+by any B<-On>:
 
   B<-fno-taint> or B<-fomit-taint>,
 
@@ -146,10 +149,30 @@ Enabled with B<-O2> and not-threaded perls only.
 
 =item B<-fno-inline-ops>
 
-Do not inline calls to certain small pp ops.
+Do not inline calls to certain small pp ops, and do not call the pp
+functions directly. With B<-fno-inline-ops> every op is called via
+the C<PL_ppaddr> table, as the run-loop does it.
 
 Most of the inlinable ops were already inlined.
 Turns off inlining for some new ops.
+
+B<-finline-ops> is the default, but not on Windows, where the pp
+functions are not exported.
+
+Since perl 5.37.1 the pp functions are hidden, a shared F<libperl.so>
+does not export them anymore. With such a perl the F<Makefile.PL> of
+B::C stores the offsets of all pp functions in F<libperl.so> to
+C<@B::C::Config::pp_offsets>. The compiled code calls a pp function
+then by its offset to the address of C<pp_null>, which is the only
+value needed at run-time.
+
+These offsets are only valid for the F<libperl.so> B::C was installed
+with. B<You need to re-install B::C whenever libperl is rebuilt or
+updated>, e.g. with a perl security update of your distro, and
+recompile your programs. A program compiled for another libperl dies
+at startup with "B::CC pp offset table mismatch. libperl changed,
+reinstall B::C". Use B<-fno-inline-ops> to be independent of that.
+A perl with a static F<libperl.a> is not affected.
 
 AUTOMATICALLY inlined:
 
@@ -214,7 +237,7 @@ For most ops new C vars are used then, not the fat perl vars.
 Very awkward to use until the basic type classes are supported from
 within core or use types.
 
-Enabled with B<-O2>. See L<TYPES> and </load_pad>.
+Enabled with B<-O1>. See L<TYPES> and </load_pad>.
 
 =item B<-fno-autovivify>
 
@@ -383,8 +406,11 @@ my ( $init_name, %debug, $strict );
 my ( $freetmps_each_bblock, $freetmps_each_loop, $inline_ops, $opt_taint, $opt_omit_taint,
      $opt_slow_signals, $opt_name_magic, $opt_type_attr, $opt_autovivify, $opt_magic,
      $opt_aelem, %c_optimise );
-$inline_ops = 1 unless $^O eq 'MSWin32'; # Win32 cannot link to unexported pp_op() XXX
-$opt_name_magic = 1;
+# Since 5.37.1 the pp functions are hidden in a shared libperl. They are then
+# called via the pp offset table written at install-time to B::C::Config.
+my $pp_hidden = ( $] >= 5.037001 and exists $Config{useshrplib}
+                  and ( $Config{useshrplib} || '' ) eq 'true' ) ? 1 : 0;
+my %pp_offset_used; # names of the ops called via the pp offset table
 my %optimise = (
   freetmps_each_bblock => \$freetmps_each_bblock, # -O1
   freetmps_each_loop   => \$freetmps_each_loop,	  # -O2
@@ -1361,6 +1387,35 @@ sub loadop {
   return $opsym;
 }
 
+# Win32 cannot link to the unexported pp functions, a shared libperl since
+# 5.37.1 only with the pp offset table.
+sub can_inline_ops {
+  return 0 if $^O eq 'MSWin32';
+  return 1 unless $pp_hidden;
+  return scalar @B::C::Config::pp_offsets;
+}
+
+# The address of a hidden pp function is the address of pp_null plus its
+# offset in libperl at install-time. Checked at startup for a changed libperl.
+sub pp_offset_sym {
+  my $op   = shift;
+  my $name = $op->name;
+  my $sym  = "cc_pp_$name";
+  unless ( $pp_offset_used{$name} ) {
+    unless (%pp_offset_used) {
+      $decl->add( "static char *cc_ppbase;",
+        "#define CC_PP_CHECK(op,pp) if ((pp) != PL_ppaddr[op]) "
+        . "Perl_croak(aTHX_ \"B::CC pp offset table mismatch. libperl changed, reinstall B::C\\n\")" );
+      $init->add("cc_ppbase = (char*)PL_ppaddr[OP_NULL];");
+    }
+    $decl->add( sprintf( "#define %s ((Perl_ppaddr_t)(cc_ppbase + %dL))",
+                         $sym, $B::C::Config::pp_offsets[ $op->type ] ) );
+    $init->add( sprintf( "CC_PP_CHECK(OP_%s, %s);", uc $name, $sym ) );
+    $pp_offset_used{$name} = 1;
+  }
+  return $sym;
+}
+
 sub doop {
   my $op     = shift;
   my $ppaddr = $op->ppaddr;
@@ -1368,7 +1423,7 @@ sub doop {
   my $ppname = "pp_" . $op->name;
   if ($inline_ops) {
     # inlining direct calls is safe, just CALLRUNOPS for macros not
-    $ppaddr = "Perl_".$ppname;
+    $ppaddr = $pp_hidden ? pp_offset_sym($op) : "Perl_".$ppname;
     $no_stack{$ppname}
       ? runtime("PL_op = $ppaddr(aTHX);")
       : runtime("PUTBACK; PL_op = $ppaddr(aTHX); SPAGAIN;");
@@ -1730,7 +1785,7 @@ sub pp_regcreset {
     my $op = shift;
     warn "inlining regcreset\n" if $debug{op};
     $curcop->write_back if $curcop;
-    runtime 'PL_reginterp_cnt = 0;	/* pp_regcreset */';
+    runtime 'PL_reginterp_cnt = 0;	/* pp_regcreset */' if $] < 5.017001;
     runtime 'TAINT_NOT;' if $opt_taint;
     return $op->next;
   } else {
@@ -1747,7 +1802,13 @@ sub pp_stringify {
     my $ix = $op->targ;
     my $targ = $pad[$ix];
     runtime "sv_copypv(PL_curpad[$ix], $sv);\t/* pp_stringify */";
-    $stack[-1] = $targ if @stack;
+    runtime "SvSETMAGIC(PL_curpad[$ix]);" if $opt_magic;
+    $targ->invalidate;
+    if (@stack) {
+      $stack[-1] = $targ;
+    } else {
+      runtime "SETs(PL_curpad[$ix]);";
+    }
     return $op->next;
   } else {
     default_pp(@_);
@@ -2441,8 +2502,24 @@ BEGIN {
 
 # coverage: 3,4,9,10,11,12,17,18,20,21,23
 sub pp_sassign {
-  my $op        = shift;
-  my $backwards = $op->private & OPpASSIGN_BACKWARDS;
+  my $op = shift;
+  return sassign( $op, $op->private & OPpASSIGN_BACKWARDS );
+}
+
+# Since 5.38 a padsv with a sassign. Without it the assignment to a typed
+# lexical would always be done at run-time.
+sub pp_padsv_store {
+  my $op = shift;
+  my $ix = $op->targ;
+  return default_pp($op) unless $pad[$ix];
+  runtime("SAVECLEARSV(PL_curpad[$ix]);")
+    if ( $op->private & ( OPpLVAL_INTRO | $OPpPAD_STATE ) ) == OPpLVAL_INTRO;
+  push @stack, $pad[$ix];
+  return sassign( $op, 0 );
+}
+
+sub sassign {
+  my ( $op, $backwards ) = @_;
   debug( sprintf( "sassign->private=0x%x\n", $op->private ) ) if $debug{op};
   my ( $dst, $src );
   runtime("/* pp_sassign */") if $verbose;
@@ -2458,7 +2535,7 @@ sub pp_sassign {
       $dst->set_numeric( $src->as_numeric );
     }
     else {
-      $dst->set_sv( $src->as_sv );
+      $dst->set_sv( $src->as_sv, $opt_magic );
     }
     push( @stack, $dst );
   }
@@ -3510,6 +3587,8 @@ sub import {
   foreach my $ref ( values %optimise ) {
     $$ref = 0;
   }
+  $inline_ops = 1 if can_inline_ops();
+  $opt_name_magic = 1;
   $B::C::fold     = 0 if $] >= 5.013009; # utf8::Cased tables
   $B::C::warnings = 0 if $] >= 5.013005; # Carp warnings categories and B
   $B::C::destruct = 0 unless $] < 5.008; # fast_destruct
@@ -3582,9 +3661,8 @@ OPTION:
     }
     elsif ( $opt eq "O" ) {
       $arg = 1 if $arg eq "";
-      foreach my $ref ( values %optimise ) {
-        $$ref = 0;
-      }
+      # only the optimisations of the levels, not the ones to be set explicitly
+      $freetmps_each_bblock = $freetmps_each_loop = $opt_aelem = $opt_type_attr = 0;
       if ($arg >= 2) {
         $freetmps_each_loop = 1;
         if (!$ITHREADS) {
@@ -3649,6 +3727,10 @@ OPTION:
 	}
       }
     }
+  }
+  if ( $inline_ops and !can_inline_ops() ) {
+    warn "Warning: ignoring -finline-ops, the pp functions are not exported\n";
+    $inline_ops = 0;
   }
   $strict++ if !$strict and $Config{ccflags} !~ m/-DDEBUGGING/;
   if ($opt_omit_taint) {
@@ -3830,7 +3912,7 @@ Perl attributes need to be fixed for types hints by adding C<CHECK_SCALAR_ATTRIB
 
 FUTURE
 
-We should be able to support types on ARRAY and HASH.
+We should be able to support types on ARRAY and HASH., as in cperl.
 For arrays also sizes to omit bounds-checking.
 
   my int @array; # array of ints, faster magic-less access esp. in inlined arithmetic and cmp.
@@ -3856,51 +3938,21 @@ These aren't really bugs but they are constructs which are heavily
 tied to perl's compile-and-go implementation and with which this
 compiler backend cannot cope.
 
-=head2 Loops
+=head2 Typed lexicals
 
-Standard perl calculates the target of "next", "last", and "redo"
-at run-time. The compiler calculates the targets at compile-time.
-For example, the program
-
-    sub skip_on_odd { next NUMBER if $_[0] % 2 }
-    NUMBER: for ($i = 0; $i < 5; $i++) {
-        skip_on_odd($i);
-        print $i;
-    }
-
-produces the output
-
-    024
-
-with standard perl but calculates with the compiler the
-goto label_NUMBER wrong, producing 01234.
-
-=head2 Context of ".."
-
-The context (scalar or array) of the ".." operator determines whether
-it behaves as a range or a flip/flop. Standard perl delays until
-runtime the decision of which context it is in but the compiler needs
-to know the context at compile-time. For example,
-
-    @a = (4,6,1,0,0,1);
-    sub range { (shift @a)..(shift @a) }
-    print range();
-    while (@a) { print scalar(range()) }
-
-generates the output
-
-    456123E0
-
-with standard Perl but gives a run-time warning with compiled Perl.
-
-If the option B<-strict> is used it gives a compile-time error.
+Lexicals with a type, by name with the default B<-fname-magic>, as
+C<my $i_i>, or by a type attribute with B<-ftype-attr>, are held in C
+variables. Their scalar magic is bypassed, they may not be tied.
 
 =head2 Arithmetic
 
 Compiled Perl programs use native C arithmetic much more frequently
 than standard perl. Operations on large numbers or on boundary
 cases may produce different behaviour.
-In doubt B::CC code behaves more like with C<use integer>.
+
+Arithmetic with untyped scalars is done with C doubles. Integer results
+above 2**53 lose precision, where standard perl keeps the integer.
+Only typed integer lexicals behave like with C<use integer>.
 
 =head2 Deprecated features
 

@@ -43,6 +43,7 @@ if (grep { $_ eq 'INSTALL_PTMALLOC3' } @ARGV) {
 }
 my $have_op_rettype = check_op_rettype();
 my $have_HEK_STATIC = check_hek_static();
+my @pp_offsets = check_pp_offsets();
 {
     my ($e_c) = grep { /-extra-cflags[= ](.+)/ } @ARGV;
     my ($e_l) = grep { /-extra-libs[= ](.+)/ } @ARGV;
@@ -101,6 +102,9 @@ sub write_b_c_config {
     print PH "# since cperl 5.22.2:\n";
     print PH "\$have_op_rettype = $have_op_rettype;\n";
     print PH "\$have_HEK_STATIC = $have_HEK_STATIC;\n";
+    print PH "# B::CC -finline-ops: offsets of the hidden pp functions to pp_null in the\n";
+    print PH "# shared libperl. Re-install B::C when libperl changed.\n";
+    print PH "\@pp_offsets = qw(@pp_offsets);\n";
     print PH "# use extra compiler flags, after ccopts, resp. ldopts\n";
     print PH "\$extra_cflags = \"$extra_cflags\";\n";
     print PH "\$extra_libs = \"$extra_libs\";\n";
@@ -121,7 +125,7 @@ sub write_b_c_config {
                   i_dlfcn ivdformat ivsize ld ldflags libs longsize mad nvgformat
                   osname osvers perlpath privlib ptrsize sizesize static_ext
                   usecperl usedl useithreads uselongdouble usemultiplicity
-	          usemymalloc uvuformat version))
+	          usemymalloc useshrplib uvuformat version))
       # maybe: use64bitall use64bitint
     {
         if ($CORE) {
@@ -292,6 +296,50 @@ sub try_compile {
     }
     unlink "test.c", "test$Config{exe_ext}";
     return $rc;
+}
+
+# Since 5.37.1 the pp functions are hidden, a shared libperl does not export
+# them anymore. B::CC -finline-ops calls them then via their offsets to
+# pp_null in libperl, which are constant until libperl is rebuilt.
+# Returns the offsets by opnumber, or an empty list if not needed or failed.
+sub check_pp_offsets {
+    return () if $] < 5.037001 or $CORE or $^O eq 'MSWin32';
+    return () unless $Config{useshrplib} and $Config{useshrplib} eq 'true';
+    return () unless eval { require ExtUtils::Embed; 1 };
+    my $exe = "ppoffs$Config{exe_ext}";
+    unless (open PROG, ">", "ppoffs.c") {
+        print ("Can't write ppoffs.c\n");
+        return ();
+    }
+    print PROG '
+#include "EXTERN.h"
+#include "perl.h"
+int main() {
+    int i;
+    for (i = 0; i < MAXO; i++)
+        printf("%ld\n", (long)((char*)PL_ppaddr[i] - (char*)PL_ppaddr[OP_NULL]));
+    return 0;
+}
+';
+    close PROG;
+    my $devnull = File::Spec->devnull;
+    my $ccopts = ExtUtils::Embed::ccopts();
+    my $ldopts = ExtUtils::Embed::ldopts('-std');
+    $ccopts =~ s/\n/ /g;
+    $ldopts =~ s/\n/ /g;
+    my @offsets;
+    if (system("$Config{cc} $ccopts ppoffs.c -o $exe $ldopts 2>$devnull") == 0) {
+        my $run = File::Spec->catfile(File::Spec->curdir, $exe);
+        @offsets = grep { /^-?\d+$/ } split /\n/, `$run`;
+        @offsets = () if $? != 0;
+    }
+    unlink "ppoffs.c", $exe;
+    if (@offsets) {
+        warn "-finline-ops via the pp offset table activated for the shared libperl\n";
+    } else {
+        warn "-finline-ops disabled: no pp offset table for the shared libperl\n";
+    }
+    return @offsets;
 }
 
 sub check_op_rettype {

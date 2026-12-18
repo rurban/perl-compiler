@@ -248,38 +248,6 @@ Perl program using the perl executable from the perl distribution.
 I'll use "compiled Perl program" to mean running an executable produced
 by this compiler kit ("the compiler") with the CC backend.
 
-Loops
-
-    Standard perl calculates the target of "next", "last", and "redo"
-    at run-time. The compiler calculates the targets at compile-time.
-    For example, the program
-
-        sub skip_on_odd { next NUMBER if $_[0] % 2 }
-        NUMBER: for ($i = 0; $i < 5; $i++) {
-            skip_on_odd($i);
-            print $i;
-        }
-
-    produces the output
-        024
-    with standard perl but gives a compile-time error with the compiler.
-    See test 21.
-
-Context of ".."
-
-    The context (scalar or array) of the ".." operator determines whether
-    it behaves as a range or a flip/flop. Standard perl delays until
-    runtime the decision of which context it is in but the compiler needs
-    to know the context at compile-time. For example,
-	@a = (4,6,1,0,0,1);
-	sub range { (shift @a)..(shift @a) }
-	print range();
-	while (@a) { print scalar(range()) }
-    generates the output
-        456123E0
-    with standard Perl but gives a compile-time error with compiled Perl.
-    See test 30.
-
 Arithmetic
 
     Optimized compiled Perl programs use native C arithmetic
