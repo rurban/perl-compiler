@@ -1396,6 +1396,8 @@ sub todo_tests_default {
 
 	#push @todo, (33,45) if $] >= 5.010 and $] < 5.012;
 	push @todo, (10,16,50) if $what eq 'cc_o2' and $] < 5.014;
+	# -O3 implies -fno-magic: no set-magic on lexical stores, so tied lexicals are not updated
+	push @todo, (108)   if $what eq 'cc_o3';
 	push @todo, (29)    if $] < 5.008008;
 	push @todo, (22)    if $] < 5.010 and !$ITHREADS;
 	# solaris also. I suspected nvx<=>cop_seq_*

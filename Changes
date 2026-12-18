@@ -89,6 +89,10 @@
           -finline-ops and -fname-magic are enabled by default as
           documented, they were off since B-C 1.37.
           -O1 and -O2 pass all tests, removed their skips and TODOs.
+        * CC: new -O3, which is -O2 with -fno-taint and -fno-magic, new
+          t/cc_o3.t (tied lexicals are not updated, test 108 is TODO).
+          Fixed the lexicals visible to a string eval with 5.20, the pad
+          names lacked the max named index.
         * CC: -finline-ops with a shared libperl since 5.37.1, where the pp
           functions are hidden. Makefile.PL stores their offsets to pp_null
           in @B::C::Config::pp_offsets. Re-install B::C whenever such a

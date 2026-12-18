@@ -174,6 +174,7 @@ t/cc.t
 t/cc_last.t
 t/cc_o1.t
 t/cc_o2.t
+t/cc_o3.t
 t/config.sh-arm-linux
 t/core-init.sh
 t/coreall.sh

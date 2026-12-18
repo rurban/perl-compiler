@@ -95,7 +95,7 @@ of a range or flip-flop without compile-time context is decided at run-time.
 
 =item B<-On>
 
-Optimisation level (n = 0, 1, 2). B<-O> means B<-O1>.
+Optimisation level (n = 0, 1, 2, 3). B<-O> means B<-O1>.
 
 The following L<B::C> optimisations are applied automatically:
 
@@ -107,18 +107,22 @@ B<-O1> sets B<-ffreetmps-each-bblock> and B<-ftype-attr>.
 B<-O2> sets B<-ffreetmps-each-loop> instead, and adds C<-faelem> on
 non-threaded perls.
 
+B<-O3> adds B<-fno-taint> and B<-fno-magic> to B<-O2>. The compiled code
+then ignores taint checks, and does not call set-magic on stores into
+lexicals, so tied or otherwise magical lexicals and elements are not
+updated. Use B<-ftaint> and B<-fmagic> after B<-O3> to re-enable them.
+
 B<-finline-ops> and B<-fname-magic> are enabled by default, on all levels.
 
 The following options must be set explicitly, they are not changed
 by any B<-On>:
 
-  B<-fno-taint> or B<-fomit-taint>,
-
   B<-fslow-signals>,
 
-  B<-no-autovivify>,
+  B<-fno-autovivify>.
 
-  B<-fno-magic>.
+B<-fno-taint> or B<-fomit-taint> and B<-fno-magic> can also be set
+explicitly on lower levels.
 
 =item B<-f>C<OPTIM>
 
@@ -3512,9 +3516,14 @@ sub cc_main {
       $init->add(
 	"PadlistNAMES(CvPADLIST(PL_main_cv)) = PL_comppad_name = $curpad_nam; /* namepad */",
 	"PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)$curpad_sym; /* curpad */");
-    } else {
+    } elsif ($] < 5.019003) {
       $init->add(
 	"PadlistARRAY(CvPADLIST(PL_main_cv))[0] = (PAD*)SvREFCNT_inc($curpad_nam); /* namepad */",
+	"PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)SvREFCNT_inc($curpad_sym); /* curpad */");
+    } else { # 5.19.3 - 5.21: the names are still an AV, with a separate max named index
+      $init->add(
+	"PadlistARRAY(CvPADLIST(PL_main_cv))[0] = PL_comppad_name = (PAD*)SvREFCNT_inc($curpad_nam); /* namepad */",
+	"PadnamelistMAXNAMED(PL_comppad_name) = AvFILL($curpad_nam);",
 	"PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)SvREFCNT_inc($curpad_sym); /* curpad */");
     }
     $init->add(
@@ -3673,6 +3682,11 @@ OPTION:
       if ( $arg >= 1 ) {
         $opt_type_attr = 1;
         $freetmps_each_bblock = 1 unless $freetmps_each_loop;
+      }
+      if ( $arg >= 3 ) {
+        # unsafe for tainting and tied/magical lexicals. Re-enable with -ftaint -fmagic
+        $opt_taint = 0;
+        $opt_magic = 0;
       }
     }
     elsif ( $opt eq "n" ) {
