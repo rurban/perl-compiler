@@ -35,6 +35,15 @@ my int @a[5]; my $i = 5;
 eval { $a[$i] = 1 };
 print "ok\n" if $@ =~ /out of bounds/;
 EOF4
+  ['shaped arrays', <<'EOF13'],
+my int @a[5]; $a[1] = 2;
+my uint @u[3] = (1,2,3);
+my num @n[4]; $n[0] = 1.5;
+my $s = join(",", scalar(@a), $#a, $a[1], $a[4], scalar(@n), $n[0], $n[3], "@u");
+my $i = 3; eval { $u[$i] = 1 }; $s .= $@ =~ /out of bounds/ ? ",B" : ",b";
+eval { my @x = splice(@a, 0, 1) }; $s .= $@ =~ /shaped/ ? ",S" : ",s";
+print "ok\n" if $s eq "5,4,2,0,4,1.5,0,1 2 3,B,S";
+EOF13
   ['typed signatures', <<'EOF5'],
 sub add(int $x, int $y) :int { $x + $y }
 sub rep(str $x, Int $y = 2) { $x x $y }

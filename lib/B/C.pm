@@ -1318,6 +1318,8 @@ sub have_mu_xsub {
   return $have_mu_xsub if defined $have_mu_xsub;
   $have_mu_xsub = 0;
   (my $proto = $INC{'Config.pm'}) =~ s{Config\.pm$}{CORE/proto.h};
+  # uninstalled, in the core build Config.pm is in lib/
+  $proto =~ s{lib/CORE/proto\.h$}{proto.h} if !-e $proto and $ENV{PERL_CORE};
   if (open my $fh, "<", $proto) {
     local $/;
     $have_mu_xsub = <$fh> =~ /PERL_CALLCONV void\s+Perl_Mu_sv_xsub\b/ ? 1 : 0;
@@ -4134,6 +4136,8 @@ sub B::PVMG::save_magic {
       #};
     }
 
+    # cperl #14: the native array magic is added by av_make_native
+    next if $type eq 'Z' and ref($sv) eq 'B::AV';
     unless ( $type =~ /^[rDn]$/ ) { # r - test 23 / D - Getopt::Long
       # 5.10: Can't call method "save" on unblessed reference
       #warn "Save MG ". $obj . "\n" if $PERL510;
@@ -5907,6 +5911,8 @@ sub B::AV::save {
   return $sym if defined $sym;
 
   $fullname = '' unless $fullname;
+  return $av->save_native($fullname)
+    if $CPERL52 and ref($av) eq 'B::AV' and $av->can('NATIVE') and $av->NATIVE;
   my ($fill, $avreal, $max, $static_av, $av_cow, $av_cog);
   my $ispadlist = ref($av) eq 'B::PADLIST';
   my $ispadnamelist = ref($av) eq 'B::PADNAMELIST';
@@ -5918,10 +5924,6 @@ sub B::AV::save {
     $fill = -1 if $@;    # catch error in tie magic
   }
   $max = $fill;
-  # cperl native arrays (my int @a) hold the raw IV, UV or NV values,
-  # not SVs. They are never stored static.
-  my $native = (!$ispadlist and !$ispadnamelist and $av->can('NATIVE'))
-    ? $av->NATIVE : '';
   my $svpcast = $ispadlist ? "(PAD*)" : "(SV*)";
   $svpcast = "(PADNAME*)" if $ispadnamelist;
   # The nested array of a pad list is dumped statically, at once, and
@@ -5972,7 +5974,7 @@ sub B::AV::save {
   }
   # we set it static, not perl. (c)perl only observes it.
   # decide if to store the array static (with run-time cow overhead) or dynamic
-  elsif ($CPERL52 and $B::C::av_init and $fill > -1 and !$native
+  elsif ($CPERL52 and $B::C::av_init and $fill > -1
          and (isAvSTATIC($av) or canAvSTATIC($av, $fullname)))
   {
     $xpvavsect->comment( "stash, magic, fill, max, static alloc" );
@@ -6089,27 +6091,8 @@ sub B::AV::save {
     warn "$line\n";
   }
 
-  if ($native and $fill > -1) {
-    # the raw values in a heap buffer, as av_native_fill and
-    # av_native_extend expect it.
-    my $ctype = $native eq 'num' ? 'NV' : $native eq 'uint' ? 'UV' : 'IV';
-    my $init_add = "{\n\tAV *av = $sym;\t/* $fullname */\n\t$ctype *ary;\n"
-      . sprintf("\tNewxz(ary, %d, %s);\n", $fill+1, $ctype);
-    my $i = 0;
-    for my $el ($av->ARRAY) {
-      my $v = $native eq 'num' ? $el->NV : $native eq 'uint' ? $el->UVX : $el->IVX;
-      if ($v) {
-        $init_add .= sprintf("\tary[%d] = %s;\n", $i,
-                             $native eq 'num' ? nvx($v) : $native eq 'uint' ? "${v}U" : ivx($v));
-      }
-      $i++;
-    }
-    $init_add .= "\tAvALLOC(av) = (SV**)ary;\n\tAvNATIVE_ARRAY(av) = (SV**)ary;\n"
-      . "\tAvFILLp(av) = $fill;\n\tAvMAX(av) = $fill;\n}";
-    $init->add($init_add);
-  }
   # XXX AVf_REAL is wrong test: need to save comppadlist but not stack
-  elsif ($fill > -1 and $magic !~ /D/ and !$static_av) {
+  if ($fill > -1 and $magic !~ /D/ and !$static_av) {
     my @array = $av->ARRAY; # crashes with D magic (Getopt::Long)
     if ( $debug{av} ) {
       my $i = 0;
@@ -6295,6 +6278,57 @@ sub B::AV::save {
       if $max > -1 and !$static_av;
   }
   $init->add("SvREADONLY_on($sym);") if $av_cow;
+  return $sym;
+}
+
+# cperl #14: a natively typed array, my int @a, my uint @a, my num @a,
+# with the raw values instead of SVs. Created as an empty plain AV,
+# made native at init time, which adds the 'Z' magic, then the raw
+# buffer is filled. Shaped arrays keep their exact size.
+sub B::AV::save_native {
+  my ($av, $fullname) = @_;
+  my $type = $av->NATIVE; # int, uint or num
+  my $flags = $av->FLAGS;
+  my $shaped = $flags & 0x20000000; # SVpav_SHAPED
+  my ($fill, $max) = ($av->FILL, $av->MAX);
+  my $mgflags = 0x00800000 | SVs_GMG | SVs_SMG; # SVs_RMG not exported
+  # SVpav_NATIVE, SVpav_SHAPED and the magic flags are set at init
+  my $sflags = $flags & ~(0x00007000 | 0x20000000 | $mgflags);
+  $xpvavsect->comment( "stash, magic, fill, max, alloc" );
+  $xpvavsect->add("Nullhv, {0}, -1, -1, 0");
+  $svsect->add(sprintf("&xpvav_list[%d], $u32fmt, 0x%x, {0}",
+                       $xpvavsect->index, $av->REFCNT, $sflags));
+  my $sym = savesym( $av, sprintf("(AV*)&sv_list[%u]", $svsect->index) );
+  $svsect->debug($fullname, $av->flagspv) if $debug{flags};
+  warn sprintf("saving native %s AV %s FILL=%d MAX=%d\n", $type, $fullname, $fill, $max)
+    if $debug{av};
+  my $T = $type eq 'num' ? 'NV' : $type eq 'uint' ? 'UV' : 'IV';
+  my @init = ("{", "\tAV *av = $sym;\t/* $fullname */",
+              "\tav_make_native(av, SVpav_NATIVE_".uc($type).");");
+  # the shaped size, or the used part
+  $max = $fill unless $shaped;
+  if ($max > -1) {
+    my @vals = map {
+      $type eq 'num' ? nvx($_->NV)
+        : $type eq 'uint' ? sprintf("%s", $_->UVX).($Config{ivsize} > $Config{longsize} ? "ULL" : "UL")
+        : ivx($_->IVX)
+    } $av->ARRAY;
+    push @init, "\t{ $T *buf;";
+    push @init, sprintf("\t  static const $T vals[%d] = { %s };", scalar @vals,
+                        join(", ", @vals)) if @vals;
+    push @init, sprintf("\t  Newxz(buf, %d, $T);", $max + 1);
+    push @init, sprintf("\t  Copy(vals, buf, %d, $T);", scalar @vals) if @vals;
+    push @init, "\t  AvALLOC(av) = (SV**)buf; AvNATIVE_ARRAY(av) = (SV**)buf;",
+                "\t  AvMAX(av) = $max; AvFILLp(av) = $fill; }";
+  }
+  push @init, "\tAvSHAPED_on(av);" if $shaped;
+  push @init, "}";
+  $init->no_split;
+  $init->add(@init);
+  $init->split;
+  # other magic, the stash of blessed arrays
+  $av->save_magic($fullname) if $flags & ($mgflags | SVs_OBJECT);
+  $init->add("SvREADONLY_on($sym);") if $flags & SVf_READONLY;
   return $sym;
 }
 
