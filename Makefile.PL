@@ -177,14 +177,14 @@ elsif ($] > 5.015005 and $] < 5.019004) {
          ($Config{usecperl} ? "" :
 	 "  Enable use warnings 'syscalls'.\n");
 }
-my $carp_warning =
-  "  Perl5 broke Carp for the compiler with 5.26 with a dynamic _fetch_sub()\n".
-  "  Either use an earlier Carp (<1.42) or check the cperl patches, replacing it\n".
-  "  with a simple version check.\n";
-if ($] >= 5.025004 and !$Config{usecperl}) {
-    warn "Warning: Unsupported perl version $]\n".
-	 $carp_warning;
-}
+#my $carp_warning =
+#  "  Perl5 broke Carp for the compiler with 5.26 with a dynamic _fetch_sub()\n".
+#  "  Either use an earlier Carp (<1.42) or check the cperl patches, replacing it\n".
+#  "  with a simple version check.\n";
+#if ($] >= 5.025004 and !$Config{usecperl}) {
+#    warn "Warning: Unsupported perl version $]\n".
+#	 $carp_warning;
+#}
 
 my $perlcc = File::Spec->catfile("script", "perlcc");
 my $buildcc = File::Spec->catfile("script", "buildcc");

@@ -13,7 +13,7 @@
 package B::C;
 use strict;
 
-our $VERSION = '1.57_02';
+our $VERSION = '1.58';
 our (%debug, $check, %Config, %Cross, %OriConfig, $cross);
 BEGIN {
   require B::C::Config;
@@ -3681,8 +3681,8 @@ sub B::PADNAME::save {
   # 5.22 needs the buffer to be at the end, and the pv pointing to it.
   # We allocate a static buffer of different sizes.
   # v5.37.9: fields of the class feature have a padname_fieldinfo
-  die "Unsupported perl5 class field $str in $fullname\n"
-    if $] >= 5.037009 and $flags & 0x20; # PADNAMEf_FIELD
+  #die "Unsupported perl5 class field $str in $fullname\n"
+  #  if $] >= 5.037009 and $flags & 0x20; # PADNAMEf_FIELD
   $pnsect->comment( "pv, ourstash, type, ".($] >= 5.037009 ? "fieldinfo, " : "")
                     ."low, high, refcnt, gen, len, flags, str");
   my $pnstr = "((char*)$s)+STRUCT_OFFSET(struct $struct_name, xpadn_str[0])";

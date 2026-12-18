@@ -9,7 +9,7 @@
 #
 package B::Stackobj;
 
-our $VERSION = '1.12_01';
+our $VERSION = '1.13';
 
 use Exporter ();
 @ISA       = qw(Exporter);

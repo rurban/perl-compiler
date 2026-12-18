@@ -147,7 +147,7 @@ Also all merges from core which are not rejected.
 
 5.26-5.30 non-cperl status
 -----------
-The p5p signatures (the 3 ARG ops) are supported since 1.57_02.
+The p5p signatures (the 3 ARG ops) are supported since 1.58.
 
 5.24 status
 -----------

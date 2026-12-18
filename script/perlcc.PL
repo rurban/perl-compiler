@@ -82,7 +82,7 @@ use File::Path qw(mkpath);
 use Pod::Usage;
 # Time::HiRes does not work with 5.6
 use Time::HiRes qw(gettimeofday tv_interval sleep);
-our $VERSION = 2.24;
+our $VERSION = 2.25;
 $| = 1;
 eval { require B::C::Config; };
 

@@ -3,8 +3,8 @@
 	The Perl compiler was in CORE from alpha4 until Perl 5.9.4
 	and worked quite fine with Perl 5.6 and 5.8.
 
-1.57_02 2026-12-15 rurban
-        * Bytecode 1.18, ByteLoader 0.12_01: run programs with lexicals
+1.58 2026-12-18 rurban
+        * Bytecode 1.18, ByteLoader 0.13: run programs with lexicals
           again, broken since 5.22 (cperl #438): save the op_aux items of
           multideref, multiconcat, signature, argcheck and argelem, the pad
           names with PL_padname_undef and PL_padname_const, the stash entries
@@ -89,6 +89,10 @@
           -finline-ops and -fname-magic are enabled by default as
           documented, they were off since B-C 1.37.
           -O1 and -O2 pass all tests, removed their skips and TODOs.
+        * C: no -Wmissing-braces or unused-variable warnings in the generated
+          code with perl 5.14 - 5.44, declared Perl_new_warnings_bitfield
+          for ByteLoader with 5.43.2+.
+        * CC: -fno-magic inlined av_fetch with the index and av swapped.
         * CC: new -O3, which is -O2 with -fno-taint and -fno-magic, new
           t/cc_o3.t (tied lexicals are not updated, test 108 is TODO).
           Fixed the lexicals visible to a string eval with 5.20, the pad
