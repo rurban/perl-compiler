@@ -3,7 +3,7 @@
 	The Perl compiler was in CORE from alpha4 until Perl 5.9.4
 	and worked quite fine with Perl 5.6 and 5.8.
 
-1.58_01 2026-12-18 rurban
+1.58_01 2026-12-19 rurban
         * C: the cperl core changes: save native arrays with
           B::AV::save_native, also shaped and partially filled ones,
           which crashed (cperl #14). The wide IV and UV initializers and
@@ -14,8 +14,11 @@
           the multi dispatcher protos (cperl #16) and the method
           combinations (cperl #98) at boot. Find proto.h in an uninstalled
           perl with PERL_CORE, for the class field accessors.
-        * Bytecode, ByteLoader: native arrays with the new av_native
-          instruction (cperl #14).
+          Save multiconcat word by word also with -fno-c99, the C89
+          fallback missed the 2nd plain and utf8 strings and lengths of
+          newer perls (#394).
+        * Bytecode 1.18_01, ByteLoader 0.13_01: native arrays with the new
+          av_native instruction (cperl #14).
         * CC 1.17_01: no type attributes in the restricted cperl core type
           stashes int, num and str.
         * cc_harness, perlcc: link with $Config{perllibs}, not

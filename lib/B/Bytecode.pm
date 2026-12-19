@@ -13,7 +13,7 @@
 
 package B::Bytecode;
 
-our $VERSION = '1.18';
+our $VERSION = '1.18_01';
 
 use 5.008;
 use B qw( main_cv main_root main_start
