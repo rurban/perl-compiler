@@ -18,6 +18,9 @@
           instruction (cperl #14).
         * CC 1.17_01: no type attributes in the restricted cperl core type
           stashes int, num and str.
+        * cc_harness, perlcc: link with $Config{perllibs}, not
+          $Config{libs}, which also has the extension-only libs like
+          -lgdbm and -ldb, which may not be installed.
         * t: shaped arrays in t/cperl.t, new t/native.t and t/issue394.t,
           is_CI again, skip the known ARMv7 failures (cperl #185).
 
