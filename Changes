@@ -8,14 +8,24 @@
           B::AV::save_native, also shaped and partially filled ones,
           which crashed (cperl #14). The wide IV and UV initializers and
           UNOP_AUX items at startup without C99, new -fno-c99 (#394).
+          Save multiconcat word by word also without C99, B::aux_list
+          missed the 2nd strings and lengths of newer perls (#394).
           Keep the shared HEKs alive at global destruction (cperl #172).
           Boot the static extensions, perlcc --staticxs links their
           archives (cperl #423). SwissTable hashes (cperl #378). Recreate
           the multi dispatcher protos (cperl #16) and the method
           combinations (cperl #98) at boot. Find proto.h in an uninstalled
           perl with PERL_CORE, for the class field accessors.
+        * C, Bytecode: support cperl 5.30 classes again. The class field
+          infos, FIELDS, FIELDINFO and ROLE only with cperl 5.32, else the
+          field buffer via B::HV::FIELDS_buf. Before cperl 5.32 the static
+          Mu accessor XSUBs are taken from a class B::C::Mu_ compiled at
+          startup. Save the ops only reachable via op_next, the oelemfast
+          of a typed $self->field method call, which silently ended the
+          program. Save the class stash with the fields of its accessors,
+          an empty subclass crashed in oelemfast.
         * Bytecode, ByteLoader: native arrays with the new av_native
-          instruction (cperl #14).
+          instruction (cperl #14). Skip a freed CV or FORM of a GV.
         * CC 1.17_01: no type attributes in the restricted cperl core type
           stashes int, num and str.
         * cc_harness, perlcc: link with $Config{perllibs}, not
@@ -23,6 +33,8 @@
           -lgdbm and -ldb, which may not be installed.
         * t: shaped arrays in t/cperl.t, new t/native.t and t/issue394.t,
           is_CI again, skip the known ARMv7 failures (cperl #185).
+          Skip the role test in t/issue438.t before cperl 5.32, broken in
+          core.
 
 1.58 2026-12-18 rurban
         * Bytecode 1.18, ByteLoader 0.13: run programs with lexicals
