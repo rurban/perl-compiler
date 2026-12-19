@@ -8,6 +8,8 @@
           B::AV::save_native, also shaped and partially filled ones,
           which crashed (cperl #14). The wide IV and UV initializers and
           UNOP_AUX items at startup without C99, new -fno-c99 (#394).
+          Save multiconcat word by word also without C99, B::aux_list
+          missed the 2nd strings and lengths of newer perls (#394).
           Keep the shared HEKs alive at global destruction (cperl #172).
           Boot the static extensions, perlcc --staticxs links their
           archives (cperl #423). SwissTable hashes (cperl #378). Recreate
