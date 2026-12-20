@@ -11,6 +11,8 @@
           tests run in parallel, e.g. "ld: reopening a.exe: Permission
           denied" on mingw. Its compiler errors are shown with a failing
           test. issue24.t deleted the a.out of e_perlcc.t.
+          modules.t: no shell quotes in the --Wc option for -flto and
+          MSWin32, with IPC::Run perlcc got them as input file.
 
 1.58_02 2026-12-20 rurban
         * C: the GV backref of a CV as weak backref, without the extra
