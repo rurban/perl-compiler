@@ -24,6 +24,12 @@
           No uninitialized $cvname warning for lexical subs (#434).
           Keep the PV of private POK only SVs, sv_setsv asserted with
           DEBUGGING.
+          Compiled op/lexsub.t passes now (#409): no shifted array/pad
+          slots for unsaved elements, PL_padname_undef and the
+          PL_padname_const PV for cv_clone_pad, the CvOUTSIDE of a sub
+          defined in an eval "" or BEGIN, lexical subs and named subs of
+          other packages as overload methods (HvAMAGIC of the stash, no
+          vivified CvGV, no compile-time Gv_AMG).
         * CC: no LEAVE_SCOPE in the unstack before a for (my $i=...) loop
           (OPf_SPECIAL), unsigned >> without use integer (#113).
           No PERLSI_SORT shortcut in leavesub since 5.10, which crashed

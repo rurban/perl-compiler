@@ -3794,6 +3794,10 @@ sub B::PADNAME::save {
     }
     return $sym;
   }
+  # cv_clone_pad compares names to &PL_padname_undef, a static copy would
+  # crash with a NULL PadnamePV. Filled in at init. #409
+  return savesym($pn, "&PL_padname_undef")
+    if $pn->can('IsUndef') and $pn->IsUndef;
   my $flags = $pn->FLAGS; # U8 + FAKE if OUTER. OUTER,STATE,LVALUE,TYPED,OUR
   $flags = $flags & 0xff;
   my $gen    = $pn->GEN;
@@ -3830,7 +3834,8 @@ sub B::PADNAME::save {
   }
   $pnsect->add( sprintf
       ( "%s, %s, {%s}, %s%u, %u, %s, %i, %u, 0x%x, %s",
-        ($ix or $len) ? $pnstr : 'NULL',
+        # PL_padname_const has a "" PV, cv_clone_pad dereferences it
+        ($ix or $len or $pn->can('IsUndef')) ? $pnstr : 'NULL',
         is_constant($sn) ? "(HV*)$sn" : 'Nullhv',
         is_constant($tn) ? "(HV*)$tn" : 'Nullhv',
         $] >= 5.037009 ? "NULL, " : "",
@@ -5332,13 +5337,22 @@ sub B::CV::save {
     $init->add("xpvcv_list[$xpvcv_ix].xcv_padlist_u.xcv_padlist = $padlistsym;");
   }
 
-  $xcv_outside = ${ $cv->OUTSIDE };
-  if ($xcv_outside == ${ main_cv() } or ref($cv->OUTSIDE) eq 'B::CV') {
+  my $outside = $cv->OUTSIDE;
+  # #409: a compile-time eval "" or BEGIN CV is not saved, its sub would get a
+  # NULL CvOUTSIDE and cv_clone crashes. Use the next saved outer CV.
+  while (ref($outside) eq 'B::CV' and $$outside != ${ main_cv() }
+         and $outside->CvFLAGS & B::CVf_UNIQUE and ref($outside->OUTSIDE) eq 'B::CV') {
+    $outside = $outside->OUTSIDE;
+  }
+  $xcv_outside = $$outside;
+  if ($xcv_outside == ${ main_cv() } or ref($outside) eq 'B::CV') {
     # patch CvOUTSIDE at run-time
     if ( $xcv_outside == ${ main_cv() } ) {
       $init->add( "CvOUTSIDE($sym) = PL_main_cv;",
                   "SvREFCNT_inc(PL_main_cv);" );
-      if ($padlistsym ne 'NULL') { # #277 no padlist saved for a bodiless sub
+      # #277 no padlist saved for a bodiless sub. Keep the outid of a skipped
+      # eval outside, cv_clone then does not look into the wrong pad.
+      if ($padlistsym ne 'NULL' and $$outside == ${ $cv->OUTSIDE }) {
         if ($PERL522) {
           $init->add( "CvPADLIST($sym)->xpadl_outid = CvPADLIST(PL_main_cv)->xpadl_id;");
         } elsif ($] >= 5.017005) {
@@ -5860,16 +5874,23 @@ sub B::GV::save {
         if $package and exists ${"$package\::"}{CLONE};
       $gvcv = $gv->CV; # try again
     }
-    # This will autovivify the CvGV of a named CV
+    # #409: an overload method needs the HvAMAGIC flag of its stash, which
+    # only the stash HV save restores. A sub from another package, e.g. a
+    # lexical or main sub, does not save it via CvSTASH.
+    $gv->STASH->save($package)
+      if $PERL518 and $$gvcv and $gvname =~ /^\(/ and ref($gv->STASH) eq 'B::HV';
+    # ->GV would autovivify the CvGV of a named CV, e.g. a lexical sub as
+    # overload method, which then loses its NAME_HEK (#409)
+    my $gvcv_named = ref($gvcv) eq 'B::CV' && $gvcv->is_named;
     if ( $$gvcv and $savefields & Save_CV
          and ref($gvcv) eq 'B::CV'
-         #and !is_named($gvcv)
-         and ref($gvcv->GV) ne 'B::SPECIAL'
-         and ref($gvcv->GV->EGV) ne 'B::SPECIAL'
+         and ($gvcv_named
+              or (ref($gvcv->GV) ne 'B::SPECIAL'
+                  and ref($gvcv->GV->EGV) ne 'B::SPECIAL'))
          and !skip_pkg($package) )
     {
-      my $package  = $gvcv->GV->EGV->STASH->NAME;
-      my $oname    = $gvcv->GV->EGV->NAME;
+      my $package  = $gvcv_named ? $package : $gvcv->GV->EGV->STASH->NAME;
+      my $oname    = $gvcv_named ? $gvname : $gvcv->GV->EGV->NAME;
       my $origname = $package . "::" . $oname;
       my $cvsym;
       if ( $gvcv->XSUB and $oname ne '__ANON__' and $fullname ne $origname ) {    #XSUB CONSTSUB alias
@@ -6169,7 +6190,7 @@ sub B::AV::save {
     $sym = savesym( $av, sprintf("(AV*)&sv_list[%u]", $svsect->index + 1));
 
     # $B::C::const_strings = 0 if $flags & 0x40008000 == 0x40008000; # SVp_SCREAM|SVpbm_VALID
-    my @values = map { $_->save($fullname."[".$count++."]") || () } @array;
+    my @values = map { $_->save($fullname."[".$count++."]") || "Nullsv" } @array;
     for (my $i=0; $i <= $#array; $i++) {
       # if any value is non-static (GV), fall back to dynamic AV::save
       if (!is_constant($values[$i])) {
@@ -6293,7 +6314,7 @@ sub B::AV::save {
         if ($] < 5.016) { $B::C::const_strings = 0 if $av->FLAGS & 0x40000000; }      # SVpad_NAME
         else { $B::C::const_strings = 0 if ($av->FLAGS & 0x40008000 == 0x40008000); } # SVp_SCREAM|SVpbm_VALID
       }
-      @values = map { $_->save($fullname."[".$count++."]") || () } @array;
+      @values = map { $_->save($fullname."[".$count++."]") || "Nullsv" } @array;
     }
     $count = 0;
     for (my $i=0; $i <= ($listarray eq 'NULL' ? $#array : -1); $i++) {
@@ -6344,7 +6365,8 @@ sub B::AV::save {
       my @static;
       for my $i (0 .. $fill) {
         my $v = $values[$i];
-        if ($v and $v =~ /^(?:\(\w+\*\))?&\w+_list\[\d+\]$/) { # an address constant
+        if ($v and ($v =~ /^(?:\(\w+\*\))?&\w+_list\[\d+\]$/ # an address constant
+                    or (!$MULTI and $v eq '&PL_padname_undef'))) {
           push @static, $svpcast.$v;
         } else { # filled in after the heap copy
           push @static, "NULL";
@@ -6520,12 +6542,11 @@ sub B::HV::save {
 			  $hv_index, $adpmroot ) );
     }
     if ($PERL518 and $hv->FLAGS & SVf_AMAGIC and length($name)) {
-      # fix overload stringify
-      if ($hv->Gv_AMG) { # potentially removes the AMG flag
-        # both turn on HvAMAGIC
-        $init2->add( sprintf("mro_%s_changed_in(%s);  /* %s */",
-                             $HIDDEN_SYMS ? "method" : "isa", $sym, $name));
-      }
+      # fix overload stringify. Both turn on HvAMAGIC, the run-time Gv_AMG
+      # turns it off again without overloads. No compile-time Gv_AMG, which
+      # crashes with a not yet cloned lexical sub as method (#409).
+      $init2->add( sprintf("mro_%s_changed_in(%s);  /* %s */",
+                           $HIDDEN_SYMS ? "method" : "isa", $sym, $name));
     }
     # Add aliases if namecount > 1 (GH #331)
     # There was no B API for the count or multiple enames, so I added one.
