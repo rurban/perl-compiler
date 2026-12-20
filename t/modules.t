@@ -73,11 +73,11 @@ BEGIN {
   my $perlcc = perlcc();
   my $result = `$X $Mblib $perlcc -O3 $ccopts --staticxs -o$out -e"use Data::Dumper;"`;
   my $exe = $^O eq 'MSWin32' ? "$out.exe" : $out;
-  unless (-e $exe or -e 'a.out') {
+  unless (-s $exe) {
     my $cmd = qq($X $Mblib $perlcc -O3 $ccopts -o$out -e"use Data::Dumper;");
     warn $cmd."\n" if $ENV{TEST_VERBOSE};
     my $result = `$cmd`;
-    unless (-e $out or -e 'a.out') {
+    unless (-s $exe) {
       plan skip_all => "perlcc cannot link XS module Data::Dumper. Most likely wrong ldopts.";
       unlink $out;
       exit;
@@ -87,6 +87,7 @@ BEGIN {
   } else {
     diag "-O3 --staticxs ok";
   }
+  unlink $exe if $exe ne $out; # $out is removed by File::Temp
  BEGIN_END:
   unshift @INC, 't';
 }

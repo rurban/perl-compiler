@@ -34,7 +34,7 @@ SKIP: {
       if $] > 5.021006 and !$B::C::Config::have_byteloader;
     is($result, $expected, "Bytecode dbm fixed with r882, 1.30");
 }}
-unlink("$name.db*");
+unlink(glob("$name.db*"));
 
 $Mblib = "-Iblib/arch -Iblib/lib" if $] < 5.007;
 TODO: { #2
@@ -74,5 +74,5 @@ SKIP: {
 }
 
 END {
-  unlink("$name*", "a", "a.out");
+  unlink(glob("$name*"));
 }

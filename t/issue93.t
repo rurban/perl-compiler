@@ -18,17 +18,17 @@ BEGIN {
   local(*FPID);
   $pid = open(FPID, 'echo <<EOF |'); #impossible
   open($out, '>&STDOUT');            #easy
-  open(my $tmp, '>', 'pcc.tmp');     #hard to gather filename
+  open(my $tmp, '>', 'ccode93i.tmp'); #hard to gather filename
   print $tmp "test\n";
   close $tmp;                        #ok closed, easy
-  open($in, '<', 'pcc.tmp');         #hard to gather filename
+  open($in, '<', 'ccode93i.tmp');    #hard to gather filename
 }
 # === run-time ===
 print $out 'o';
 kill 0, $pid; 			     # BAD! warn? die? how?
 read $in, my $x, 4;
 print 'k' if 'test' eq $x;
-unlink 'pcc.tmp';
+unlink 'ccode93i.tmp';
 EOS
 
 my ($cmt, $name);
@@ -65,4 +65,4 @@ TODO: {
   ctestok($i++, "CC", $name, $work, "CC $cmt");
 }
 
-END {unlink "pcc.tmp" if -f "pcc.tmp";}
+END {unlink "ccode93i.tmp" if -f "ccode93i.tmp";}
