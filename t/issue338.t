@@ -7,7 +7,7 @@ BEGIN {
   unshift @INC, 't';
   require TestBC;
 }
-use Test::More tests => 2;
+use Test::More tests => 3;
 use Config;
 
 my $todo = ($] > 5.009 and $] < 5.011) ? "TODO " : "";
@@ -31,3 +31,12 @@ EOF
 } else {
   ok(1, "SKIP encoding pragma removed in v5.26 (hint: use cperl)");
 }
+
+# GH #338 Moose: a PV* body with an RV to &PL_sv_undef (\undef) is no
+# static initializer with MULTIPLICITY
+ctest(3, '^SCALAR,SCALAR,SCALAR,SCALAR$', 'C,-O3', 'ccode338i', <<'EOF', 'C GH #338 \undef');
+our ($a2, $a3, $a4, $a5);
+BEGIN { $a2 = "a"; $a2 = \undef; $a3 = "1"; $a3+0; $a3 = \undef;
+  $a4 = "1.5"; $a4+0; $a4 = \undef; $a5 = "a"; $a5 =~ /./g; $a5 = \undef; }
+print join(",", map { defined $$_ ? "def" : ref $_ } $a2, $a3, $a4, $a5), "\n";
+EOF

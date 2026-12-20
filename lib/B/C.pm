@@ -13,7 +13,7 @@
 package B::C;
 use strict;
 
-our $VERSION = '1.58_01';
+our $VERSION = '1.58_02';
 our (%debug, $check, %Config, %Cross, %OriConfig, $cross);
 BEGIN {
   require B::C::Config;
@@ -710,7 +710,7 @@ my (
     $xrvsect,   $xpvbmsect, $xpviosect,  $heksect,   $free,
     $padlistsect, $padnamesect, $padnlsect, $init0, $init1, $init2
    );
-my (%padnamesect, %avcowsect, %avcogsect);
+my (%padnamesect, %avcowsect, %avcogsect, %std_layers);
 my @padnamesect_sizes = (8, 16, 24, 32, 40, 48, 56, 64);
 
 my @op_sections =
@@ -753,6 +753,14 @@ $OP_COP{ opnumber('setstate') } = 1 if $] > 5.005003 and $] < 5.005062;
 $OP_COP{ opnumber('dbstate') }  = 1 unless $PERL512;
 warn %OP_COP if $debug{cops};
 
+# The pad of the CV being saved, threaded consts are in there (#427).
+sub curpad {
+  my $cv = $B::C::curcv;
+  my @c = ($cv and ref($cv) eq 'B::CV' and ref($cv->PADLIST) !~ /^B::(NULL|SPECIAL)$/)
+    ? $cv->PADLIST->ARRAY : comppadlist->ARRAY;
+  return $c[1]->ARRAY;
+}
+
 # 1. called from method_named, so hashp should be defined
 # 2. called from svop before method_named to cache the $package_pv
 sub svop_or_padop_pv {
@@ -760,8 +768,7 @@ sub svop_or_padop_pv {
   my $sv;
   if (!$op->can("sv")) {
     if ($op->can('name') and $op->name eq 'padsv') {
-      my @c = comppadlist->ARRAY;
-      my @pad = $c[1]->ARRAY;
+      my @pad = curpad();
       return $pad[$op->targ]->PV if $pad[$op->targ] and $pad[$op->targ]->can("PV");
       # This might fail with B::NULL (optimized ex-const pv) entries in the pad.
     }
@@ -813,8 +820,7 @@ sub svop_or_padop_pv {
       }
     }
   } else {
-    my @c = comppadlist->ARRAY;
-    my @pad = $c[1]->ARRAY;
+    my @pad = curpad();
     return $pad[$op->targ]->PV if $pad[$op->targ] and $pad[$op->targ]->can("PV");
   }
 }
@@ -1032,6 +1038,12 @@ sub save_pv_or_rv {
     if ($savesym =~ /get_cv/) { # Moose::Util::TypeConstraints::Builtins::_RegexpRef
       $static = 0;
       $pv = $savesym;
+      $savesym = 'NULL';
+    }
+    elsif ($MULTI and svimmortal($savesym)) {
+      # \undef: &PL_sv_undef is no static initializer with MULTIPLICITY (#338).
+      # The caller adds this sv next.
+      $init->add(sprintf("SvRV_set(&sv_list[%d], (SV*)%s);", $svsect->index+1, $savesym));
       $savesym = 'NULL';
     }
   }
@@ -1396,6 +1408,56 @@ sub class_accessor {
   $init->add("}");
   $init->split;
   warn "class accessor $fullname [$ix]\n" if $debug{cv};
+  return get_cv($fullname, 0);
+}
+
+# Class::XSAccessor creates its XSUBs at compile-time with newXS under the
+# user's name, and stores the hash key in a malloced struct in XSANY.
+# Map their XSUB ptrs via probe accessors and re-create them in init2. #400
+my %cxsa_xsub;
+sub cxsa_accessor {
+  my ($fullname, $cv) = @_;
+  return unless $INC{'Class/XSAccessor.pm'} and defined &Class::XSAccessor::newxs_getter;
+  # its own XSUBs share the xsub ptrs, but are booted
+  return if $fullname =~ /^Class::XSAccessor::/;
+  no strict 'refs';
+  unless (%cxsa_xsub) {
+    # name => [installer, has key, extra args]
+    my %new = (
+      getter            => ['newxs_getter', 1],
+      lvalue_accessor   => ['newxs_lvalue_accessor', 1],
+      defined_predicate => ['newxs_defined_predicate', 1],
+      exists_predicate  => ['newxs_exists_predicate', 1],
+      setter            => ['newxs_setter', 1, 0],
+      chained_setter    => ['newxs_setter', 1, 1],
+      accessor          => ['newxs_accessor', 1, 0],
+      chained_accessor  => ['newxs_accessor', 1, 1],
+      constructor       => ['newxs_constructor', 0],
+      true              => ['newxs_boolean', 0, 1],
+      false             => ['newxs_boolean', 0, 0],
+      test              => ['newxs_test', 1]);
+    for my $n (keys %new) {
+      my ($f, $haskey, @arg) = @{$new{$n}};
+      next unless defined &{"Class::XSAccessor::$f"};
+      &{"Class::XSAccessor::$f"}("B::C::CXSA_::$n", $haskey ? ('k') : (), @arg);
+      $cxsa_xsub{ svref_2object(\&{"B::C::CXSA_::$n"})->XSUB } = $new{$n};
+    }
+  }
+  my $new = $cxsa_xsub{$cv->XSUB} or return;
+  my ($f, $haskey, @arg) = @$new;
+  my @args = ($fullname);
+  if ($haskey) {
+    # XSANY.any_ptr: autoxs_hashkey* { U32 hash; char *key; I32 len; ... }
+    my $ps = $Config{ptrsize};
+    my $p  = $ps == 8 ? 'Q' : 'L';
+    my ($keyp, $len) = unpack("x$ps $p l", unpack("P".(3*$ps), pack($p, $cv->XSUBANY)));
+    push @args, unpack("P$len", pack($p, $keyp));
+  }
+  return if grep !/^[\w:]+$/, @args;
+  svref_2object( \*{"Class::XSAccessor::bootstrap"} )->save;
+  warn "Class::XSAccessor::$f(@args, @arg)\n" if $debug{cv};
+  $init2->add_eval(sprintf("Class::XSAccessor::%s(%s)", $f,
+                           join(", ", (map {"'$_'"} @args), @arg)));
   return get_cv($fullname, 0);
 }
 
@@ -3744,7 +3806,7 @@ sub B::PADNAME::save {
   if (!$pnsect) {
     my $name = "padname_$alignedlen";
     warn "dynamically created oversized $name section\n" if $verbose;
-    $padnamesect{$alignedlen} = new B::C::Section $name, \%symtable, 0;
+    $pnsect = $padnamesect{$alignedlen} = new B::C::Section $name, \%symtable, 0;
   }
   my $ix = $pnsect->index + 1;
   my $name = $pnsect->name;
@@ -4037,7 +4099,7 @@ sub B::PVMG::save {
   if ($PERL510) {
     if ($sv->FLAGS & SVf_ROK) {  # sv => sv->RV cannot be initialized static.
       $init->add(sprintf("SvRV_set(&sv_list[%d], (SV*)%s);", $svsect->index+1, $pvsym))
-	if $pvsym ne '';
+	if $pvsym ne '' and $pvsym ne 'NULL';
       $pvsym = 'NULL';
       $static = 1;
     }
@@ -4336,7 +4398,8 @@ sub B::RV::save {
     $svsect->comment( "any, refcnt, flags, sv_u" );
     # 5.22 has a wrong RV->FLAGS (https://github.com/perl11/cperl/issues/63)
     my $flags = $sv->FLAGS;
-    $flags = 0x801 if $flags & 9 and $PERL522; # not a GV but a ROK IV (21)
+    # not a GV but a ROK IV (21). But keep a readonly const ref (#269)
+    $flags = 0x801 | ($flags & (SVf_READONLY|SVf_PROTECT)) if $flags & 9 and $PERL522;
     # 5.10 has no struct xrv anymore, just sv_u.svu_rv. static or dynamic?
     # initializer element is computable at load time
     my $s = "sv_list[".($svsect->index + 1)."]";
@@ -4631,6 +4694,7 @@ sub B::CV::save {
     mark_package($cvstashname, 1) unless $include_package{$cvstashname};
   }
   $cvstashname = '' unless defined $cvstashname;
+  $cvname = '' unless defined $cvname; # lexsub without stash, #434
 
   # XXX TODO need to save the gv stash::AUTOLOAD if exists
   my $root    = $cv->ROOT;
@@ -4709,6 +4773,9 @@ sub B::CV::save {
     if (my $acc = class_accessor($egv->STASH, $cvname, $cv)) {
       return $acc;
     }
+    if (my $acc = cxsa_accessor($fullname, $cv)) {
+      return $acc;
+    }
     unless ( in_static_core($stashname, $cvname) ) {
       no strict 'refs';
       warn sprintf( "XSUB $fullname CV 0x%x\n", $$cv )
@@ -4745,14 +4812,14 @@ sub B::CV::save {
       or (!$PERL522 and !($CvFLAGS & CVf_ANON)) )
     ) # skip const magic blocks (Attribute::Handlers)
   {
-    my $stash = $gv->STASH;
     #warn sprintf("$cvstashname\::$cvname 0x%x -> XSUBANY", $CvFLAGS) if $debug{cv};
     my $sv    = $cv->XSUBANY;
-    warn sprintf( "CV CONST 0x%x %s::%s -> 0x%x as %s\n", $$gv, $cvstashname, $cvname,
+    warn sprintf( "CV CONST 0x%x %s::%s -> 0x%x as %s\n", $gv ? $$gv : 0, $cvstashname, $cvname,
                   $sv, ref $sv) if $debug{cv};
     # warn sprintf( "%s::%s\n", $cvstashname, $cvname) if $debug{sub};
-    my $stsym = $stash->save;
-    my $name  = cstring($cvname);
+    # lexical const subs (my sub c () {1}) have no GV: create an anon const CV. #409
+    my $stsym = ($gv and $$gv) ? $gv->STASH->save : 'NULL';
+    my $name  = ($gv and $$gv) ? cstring($cvname) : 'NULL';
     if ($] >= 5.016) { # need to check 'Encode::XS' constant encodings
       # warn "$sv CONSTSUB $name";
       if ((ref($sv) eq 'B::IV' or ref($sv) eq 'B::PVMG') and $sv->FLAGS & SVf_ROK) {
@@ -4954,7 +5021,8 @@ sub B::CV::save {
 
   my $startfield = 0;
   my $padlist    = $cv->PADLIST;
-  set_curcv $cv;
+  # restored after nested CV saves, for curpad() #427
+  local $B::C::curcv = $cv;
   my $padlistsym = 'NULL';
   my $pv         = $cv->PV;
   my $xsub       = 0;
@@ -5076,7 +5144,7 @@ sub B::CV::save {
     # is known to the linker, the address of the value PL_main_cv not. This is set later
     # (below) at run-time.
     $xcv_outside = $MULTI ? '0' : '&PL_main_cv';
-  } elsif (ref($cv->OUTSIDE) eq 'B::CV') {
+  } elsif ($cv->OUTSIDE->isa('B::CV')) { # incl. B::FM #281
     $xcv_outside = 0; # just a placeholder for a run-time GV
   }
   if ($PERL510) {
@@ -5264,7 +5332,7 @@ sub B::CV::save {
     if ( $xcv_outside == ${ main_cv() } ) {
       $init->add( "CvOUTSIDE($sym) = PL_main_cv;",
                   "SvREFCNT_inc(PL_main_cv);" );
-      if ($$padlist) {
+      if ($padlistsym ne 'NULL') { # #277 no padlist saved for a bodiless sub
         if ($PERL522) {
           $init->add( "CvPADLIST($sym)->xpadl_outid = CvPADLIST(PL_main_cv)->xpadl_id;");
         } elsif ($] >= 5.017005) {
@@ -5279,7 +5347,7 @@ sub B::CV::save {
       #}
     }
   }
-  elsif ($] >= 5.017005 and $xcv_outside and $$padlist) {
+  elsif ($] >= 5.017005 and $xcv_outside and $padlistsym ne 'NULL' and $cv->OUTSIDE->can('PADLIST')) {
     my $padl = $cv->OUTSIDE->PADLIST->save;
     if ($PERL522) {
       $init->add( sprintf("CvPADLIST(%s)->xpadl_outid = CvPADLIST(s\\_%x)->xpadl_id;",
@@ -5289,6 +5357,10 @@ sub B::CV::save {
       # This needs to be postponed (test 227)
       $init1->add( sprintf( "CvPADLIST(%s)->xpadl_outid = PadlistNAMES(%s);", $sym, $padl) );
     }
+  }
+  # #281: nested format, the outside is a format
+  if (ref($cv->OUTSIDE) eq 'B::FM') {
+    $init->add( sprintf("CvOUTSIDE(%s) = (CV*)s\\_%x;", $sym, $xcv_outside) );
   }
   if ($gv and $$gv) {
     #test 16: Can't call method "FETCH" on unblessed reference. gdb > b S_method_common
@@ -5786,6 +5858,7 @@ sub B::GV::save {
     if ( $$gvcv and $savefields & Save_CV
          and ref($gvcv) eq 'B::CV'
          #and !is_named($gvcv)
+         and ref($gvcv->GV) ne 'B::SPECIAL'
          and ref($gvcv->GV->EGV) ne 'B::SPECIAL'
          and !skip_pkg($package) )
     {
@@ -5909,14 +5982,29 @@ sub B::GV::save {
         my @magic = $gv->MAGIC;
         foreach my $mg (@magic) {
           if ($mg->TYPE eq '<') {
-            $init->add( "sv_magic((SV*)$sym, (SV*)$cvsym, '<', 0, 0);",
-                        "CvCVGV_RC_off($cvsym);");
-            if (!($mg->FLAGS & 2)) {
-              mg_RC_off($mg, $sym, '<'); # 390
+            my $obj = $mg->OBJ;
+            if (!($mg->FLAGS & 2) and ref($obj) eq 'B::CV' and $$obj == $$gvcv) {
+              # 390: the single weak backref of its own CV, as Perl_sv_add_backref,
+              # without refcnt. Not for aliased CVs with another CvGV.
+              $init->add( "my_add_backref(aTHX_ (SV*)$sym, (SV*)$cvsym);");
+            } else {
+              $init->add( "sv_magic((SV*)$sym, (SV*)$cvsym, '<', 0, 0);");
+              mg_RC_off($mg, $sym, '<') unless $mg->FLAGS & 2;
             }
+            $init->add( "CvCVGV_RC_off($cvsym);");
           }
         }
       }
+    }
+    # #300: also for the core STDOUT/STDERR GVs without $gp
+    my $gvform = $gv->FORM;
+    if ( $$gvform && $savefields & Save_FORM && (!$PERL510 or $gp or $is_coresym) ) {
+      warn "GV::save GvFORM(*$fullname) ...\n" if $debug{gv};
+      $gvform->save($fullname);
+      $init->add( sprintf( "GvFORM(%s) = (CV*)s\\_%x;", $sym, $$gvform ));
+      # glob_assign_glob analog to CV
+      $init->add( sprintf( "SvREFCNT_inc(s\\_%x);", $$gvform )) if $PERL510;
+      warn "GV::save GvFORM(*$fullname) done\n" if $debug{gv};
     }
     if (!$PERL510 or $gp) {
       if ( $] > 5.009 ) {
@@ -5941,15 +6029,6 @@ sub B::GV::save {
 	  unless $optimize_cop;
 	warn "GV::save GvFILE(*$fullname) " . cstring( $gv->FILE ) . "\n"
 	  if $debug{gv} and !$ITHREADS;
-      }
-      my $gvform = $gv->FORM;
-      if ( $$gvform && $savefields & Save_FORM ) {
-	warn "GV::save GvFORM(*$fullname) ...\n" if $debug{gv};
-	$gvform->save($fullname);
-	$init->add( sprintf( "GvFORM(%s) = (CV*)s\\_%x;", $sym, $$gvform ));
-        # glob_assign_glob analog to CV
-	$init->add( sprintf( "SvREFCNT_inc(s\\_%x);", $$gvform )) if $PERL510;
-	warn "GV::save GvFORM(*$fullname) done\n" if $debug{gv};
       }
       my $gvio = $gv->IO;
       if ( $$gvio && $savefields & Save_IO ) {
@@ -7161,6 +7240,38 @@ my_mg_RC_off(pTHX_ SV* sv, int type) {
 }
 
 EOT
+  # Perl_sv_add_backref is not exported. A weak backref without refcnt,
+  # also as list if there are already others. #390
+  print <<'EOT' if $] >= 5.014;
+PERL_STATIC_INLINE void
+my_add_backref(pTHX_ SV *tsv, SV *sv) {
+  MAGIC *mg = SvMAGICAL(tsv) ? mg_find(tsv, PERL_MAGIC_backref) : NULL;
+  SV **svp;
+  AV *av;
+  if (!mg)
+    mg = sv_magicext(tsv, NULL, PERL_MAGIC_backref, &PL_vtbl_backref, NULL, 0);
+  svp = &(mg->mg_obj);
+  if (!*svp) {
+    *svp = sv;
+    return;
+  }
+  if (SvTYPE(*svp) != SVt_PVAV) {
+    mg->mg_flags |= MGf_REFCOUNTED;
+    av = newAV();
+    AvREAL_off(av);
+    SvREFCNT_inc_simple_void_NN(av);
+    av_extend(av, 2);
+    AvARRAY(av)[++AvFILLp(av)] = *svp;
+    *svp = (SV*)av;
+  } else {
+    av = MUTABLE_AV(*svp);
+    if (AvFILLp(av) >= AvMAX(av))
+      av_extend(av, AvFILLp(av)+1);
+  }
+  AvARRAY(av)[++AvFILLp(av)] = sv;
+}
+
+EOT
   if ($PERL510 and IS_MSVC) {
     # initializing char * differs in levels of indirection from int
     print "#pragma warning( disable : 4047 )\n";
@@ -7846,6 +7957,22 @@ EXTERN_C void destruct_${name} ( PerlInterpreter *my_perl ) {
 ";
     print <<'_EOT7';
     dVAR;
+
+    /* Run the END blocks now, perl_destruct() would run them too late,
+       after our static objects below are made readonly. [#436] */
+    if (PL_exit_flags & PERL_EXIT_DESTRUCT_END) {
+        int x = 0;
+
+        JMPENV_PUSH(x);
+        PERL_UNUSED_ARG(x);
+        if (PL_endav && !PL_minus_c) {
+#if PERL_VERSION > 13
+	    PL_phase = PERL_PHASE_END;
+#endif
+            call_list(PL_scopestack_ix, PL_endav);
+        }
+        JMPENV_POP;
+    }
 
     /* set all our static pv and hek to &PL_sv_undef for perl_destruct() */
 _EOT7
@@ -9073,6 +9200,31 @@ sub walkpackages {
   }
 }
 
+# Save single subs defined in our main file, but in skipped packages,
+# e.g. sub IO::Handle::self {} or sub Regexp::DESTROY {} (#330, #309)
+# Do not save the whole package, as it might be used by the compiler itself.
+sub save_mainfile_subs {
+  my ( $symref, $prefix ) = @_;
+  no strict 'refs';
+  my $package = substr($prefix, 0, -2);
+  for my $sym (sort keys %$symref) {
+    if ( $sym =~ /::$/ ) {
+      my $stash = $prefix . $sym;
+      next if $stash eq 'main::' or $stash eq '<none>::' or $stash =~ /^B::(C|CC)::/;
+      save_mainfile_subs( \%{$stash}, $stash );
+    }
+    elsif ( $prefix and !$include_package{$package} and defined &{$prefix.$sym} ) {
+      my $cv = svref_2object( \&{$prefix.$sym} );
+      if ( !$cv->XSUB and $cv->FILE and $cv->FILE eq $mainfile ) {
+        warn "Save main sub $prefix$sym in skipped package\n" if $debug{pkg};
+        # protect against CV::save marking the whole package
+        local $include_package{$package} = 1;
+        svref_2object( \*{$prefix.$sym} )->save( $prefix.$sym );
+      }
+    }
+  }
+}
+
 sub save_unused_subs {
   no strict qw(refs);
   my %sav_debug;
@@ -9099,6 +9251,7 @@ sub save_unused_subs {
   warn "Saving unused subs in $main" . ($sav_debug{unused} ? " (silent)\n" : "\n")
     if $verbose;
   walksymtable( \%{$main}, "savecv", \&should_save );
+  save_mainfile_subs( \%main::, '' ) if $mainfile and $main eq 'main::';
   @unused = grep { $include_package{$_} } keys %include_package;
   @dumped = grep { $dumped_package{$_} and $_ ne 'main' } keys %dumped_package;
   warn sprintf("old unused: %d, new: %d, dumped: %d\n", scalar @init_unused, scalar @unused, scalar @dumped)
@@ -9577,6 +9730,13 @@ sub save_main_rest {
                : "PL_endav = (AV*)$end_av;");
 
     save_context();
+    # #31: restore compile-time layers on the std handles, e.g. use open qw(:std :utf8)
+    # after dl_init, :encoding needs PerlIO::encoding
+    for my $h (qw(stdin stdout stderr)) {
+      next unless $std_layers{$h};
+      $init2->add(sprintf("PerlIO_apply_layers(aTHX_ PerlIO_%s(), NULL, %s);",
+                         $h, cstring($std_layers{$h})));
+    }
     # warn "use_xsloader=$use_xsloader\n" if $verbose;
     # If XSLoader was forced later, e.g. in curpad, INIT or END block
     force_saving_xsloader() if $use_xsloader;
@@ -9744,6 +9904,14 @@ sub compile {
   $DB::single = 1 if defined &DB::DB;
   my ( $option, $opt, $arg );
   my @eval_at_startup;
+  if ($] >= 5.008) { # before -o reopens STDOUT
+    no strict 'refs';
+    for my $h (qw(STDIN STDOUT STDERR)) {
+      my @l = PerlIO::get_layers(*{"main::$h"});
+      shift @l while @l and $l[0] =~ /^(unix|perlio|stdio)$/;
+      $std_layers{lc $h} = join(" ", map { ":$_" } @l) if @l;
+    }
+  }
   $B::C::can_delete_pkg = 1;
   $B::C::save_sig = 1;
   $B::C::destruct = 1;

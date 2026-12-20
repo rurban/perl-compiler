@@ -3,6 +3,36 @@
 	The Perl compiler was in CORE from alpha4 until Perl 5.9.4
 	and worked quite fine with Perl 5.6 and 5.8.
 
+1.58_02 2026-12-20 rurban
+        * C: the GV backref of a CV as weak backref, without the extra
+          CV refcount, which panicked in del_backref when a sub redefined
+          itself (#390). Lexical constant subs without GV, lexical subs
+          with a stale OUTSIDE (#409). No padlist outid fixup for subs
+          without body, which segfaulted with empty subs with attributes
+          and empty lexsubs (#277, #304). Keep the readonly flags of
+          constant RVs (#269). Overlong lexical names (#229). The
+          CvOUTSIDE of nested formats (#281). The formats of the core
+          STDOUT/STDERR GVs (#300). Re-apply the compile-time PerlIO
+          layers of STDIN/STDOUT/STDERR at startup, use open qw(:std
+          :utf8) (#31). Save the subs from the main file in the skipped
+          compiler packages, e.g. Regexp::DESTROY or IO::Handle methods
+          (#309, #330). Run the END blocks before the static objects are
+          made readonly (#436). Threaded: the package of a Class->method
+          call in a sub from the pad of this sub (#427). Re-create the
+          compile-time Class::XSAccessor hash accessors at startup (#400).
+          No static &PL_sv_undef initializer with MULTIPLICITY (#338).
+          No uninitialized $cvname warning for lexical subs (#434).
+        * CC: no LEAVE_SCOPE in the unstack before a for (my $i=...) loop
+          (OPf_SPECIAL), unsigned >> without use integer (#113).
+          No PERLSI_SORT shortcut in leavesub since 5.10, which crashed
+          subs called from a sort block (#74).
+        * perlcc: quote the script path in the "syntax OK" filter (#130).
+          cc_harness: archlibexp and prefixexp for -Duserelocatableinc
+          (#380).
+        * C.xs: PL_watchaddr only with DEBUGGING, not exported on Windows
+          (#431).
+        * perloptree.pod: fixed the dead links (#405).
+
 1.58_01 2026-12-19 rurban
         * C: the cperl core changes: save native arrays with
           B::AV::save_native, also shaped and partially filled ones,
