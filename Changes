@@ -4,6 +4,9 @@
 	and worked quite fine with Perl 5.6 and 5.8.
 
 1.58_03 2026-12-20 rurban
+        * C: skip the freed CVs of the cperl 5.30 import@ GVs when saving
+          the main file subs of skipped packages, which died with "Can't
+          locate object method XSUB via package B::PV" (#309, #330).
         * cc_harness with PERL_CORE: link the uninstalled libperl before
           the one in the installed archlib, an older build with the same
           version failed t/cperl.t and t/stashes.t in the core.

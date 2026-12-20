@@ -9243,6 +9243,8 @@ sub save_mainfile_subs {
     }
     elsif ( $prefix and !$include_package{$package} and defined &{$prefix.$sym} ) {
       my $cv = svref_2object( \&{$prefix.$sym} );
+      # cperl 5.30: the CV of the import@ GVs, e.g. File::Spec::import@, is freed
+      next unless $cv->isa('B::CV');
       if ( !$cv->XSUB and $cv->FILE and $cv->FILE eq $mainfile ) {
         warn "Save main sub $prefix$sym in skipped package\n" if $debug{pkg};
         # protect against CV::save marking the whole package
