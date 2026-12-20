@@ -3796,8 +3796,9 @@ sub B::PADNAME::save {
   }
   # cv_clone_pad compares names to &PL_padname_undef, a static copy would
   # crash with a NULL PadnamePV. Filled in at init. #409
+  # B::PADNAME::IsUndef is new with 5.38, before the only name without PV.
   return savesym($pn, "&PL_padname_undef")
-    if $pn->can('IsUndef') and $pn->IsUndef;
+    if $PERL522 and ($pn->can('IsUndef') ? $pn->IsUndef : !defined($pn->PVX));
   my $flags = $pn->FLAGS; # U8 + FAKE if OUTER. OUTER,STATE,LVALUE,TYPED,OUR
   $flags = $flags & 0xff;
   my $gen    = $pn->GEN;
@@ -3835,7 +3836,7 @@ sub B::PADNAME::save {
   $pnsect->add( sprintf
       ( "%s, %s, {%s}, %s%u, %u, %s, %i, %u, 0x%x, %s",
         # PL_padname_const has a "" PV, cv_clone_pad dereferences it
-        ($ix or $len or $pn->can('IsUndef')) ? $pnstr : 'NULL',
+        ($ix or $len or $PERL522) ? $pnstr : 'NULL',
         is_constant($sn) ? "(HV*)$sn" : 'Nullhv',
         is_constant($tn) ? "(HV*)$tn" : 'Nullhv',
         $] >= 5.037009 ? "NULL, " : "",
