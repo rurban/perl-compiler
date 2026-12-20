@@ -1073,6 +1073,12 @@ sub save_pv_or_rv {
         $pv  = pack "a*", $sv->PVBM;
         $cur = $sv->CUR;
         $pok = 1;
+      } elsif (($flags & SVp_POK) and $sv->can('PVBM')) {
+        # private POK only, e.g. a stringified hash value: keep its PV,
+        # sv_setsv asserts SvPVX with SvPOKp (#427 with DEBUGGING threads)
+        $pv  = pack "a*", $sv->PVBM;
+        $cur = $sv->CUR;
+        $pok = 1;
       } else {
 	($pv,$cur) = ("",0);
       }

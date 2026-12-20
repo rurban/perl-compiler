@@ -22,6 +22,8 @@
           compile-time Class::XSAccessor hash accessors at startup (#400).
           No static &PL_sv_undef initializer with MULTIPLICITY (#338).
           No uninitialized $cvname warning for lexical subs (#434).
+          Keep the PV of private POK only SVs, sv_setsv asserted with
+          DEBUGGING.
         * CC: no LEAVE_SCOPE in the unstack before a for (my $i=...) loop
           (OPf_SPECIAL), unsigned >> without use integer (#113).
           No PERLSI_SORT shortcut in leavesub since 5.10, which crashed
