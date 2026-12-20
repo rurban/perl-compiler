@@ -13,7 +13,7 @@
 package B::C;
 use strict;
 
-our $VERSION = '1.58_02';
+our $VERSION = '1.58_03';
 our (%debug, $check, %Config, %Cross, %OriConfig, $cross);
 BEGIN {
   require B::C::Config;
