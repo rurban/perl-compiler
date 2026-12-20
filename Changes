@@ -7,6 +7,10 @@
         * cc_harness with PERL_CORE: link the uninstalled libperl before
           the one in the installed archlib, an older build with the same
           version failed t/cperl.t and t/stashes.t in the core.
+        * t: unique output names in e_perlcc.t, which collided with the
+          tests run in parallel, e.g. "ld: reopening a.exe: Permission
+          denied" on mingw. Its compiler errors are shown with a failing
+          test. issue24.t deleted the a.out of e_perlcc.t.
 
 1.58_02 2026-12-20 rurban
         * C: the GV backref of a CV as weak backref, without the extra
