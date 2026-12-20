@@ -6,8 +6,7 @@
 1.58_02 2026-12-20 rurban
         * C: the GV backref of a CV as weak backref, without the extra
           CV refcount, which panicked in del_backref when a sub redefined
-          itself (#390). Lexical constant subs without GV, lexical subs
-          with a stale OUTSIDE (#409). No padlist outid fixup for subs
+          itself (#390). No padlist outid fixup for subs
           without body, which segfaulted with empty subs with attributes
           and empty lexsubs (#277, #304). Keep the readonly flags of
           constant RVs (#269). Overlong lexical names (#229). The
@@ -24,7 +23,8 @@
           No uninitialized $cvname warning for lexical subs (#434).
           Keep the PV of private POK only SVs, sv_setsv asserted with
           DEBUGGING.
-          Compiled op/lexsub.t passes now (#409): no shifted array/pad
+          Compiled op/lexsub.t passes now (#409): lexical constant subs
+          without GV, lexical subs with a stale OUTSIDE, no shifted pad
           slots for unsaved elements, PL_padname_undef and the
           PL_padname_const PV for cv_clone_pad, the CvOUTSIDE of a sub
           defined in an eval "" or BEGIN, lexical subs and named subs of
