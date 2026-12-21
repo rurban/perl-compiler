@@ -104,8 +104,8 @@ pv_copy_on_grow
 
 B<-O1> sets B<-ffreetmps-each-bblock> and B<-ftype-attr>.
 
-B<-O2> sets B<-ffreetmps-each-loop> instead, and adds C<-faelem> on
-non-threaded perls.
+B<-O2> sets B<-ffreetmps-each-loop> instead, adds B<-ftype-infer> since
+perl 5.18, and C<-faelem> on non-threaded perls.
 
 B<-O3> adds B<-fno-taint> and B<-fno-magic> to B<-O2>. The compiled code
 then ignores taint checks, and does not call set-magic on stores into
@@ -256,7 +256,7 @@ Its value is kept in a C variable across basic blocks, e.g. in loops.
     $sum += $i * 0.5;
   }
 
-Experimental, not enabled by any B<-On>. It needs perl 5.18.
+Enabled with B<-O2>. It needs perl 5.18.
 See L</Typed lexicals> for the differences.
 
 =item B<-fno-autovivify>
@@ -4409,8 +4409,10 @@ OPTION:
       $arg = 1 if $arg eq "";
       # only the optimisations of the levels, not the ones to be set explicitly
       $freetmps_each_bblock = $freetmps_each_loop = $opt_aelem = $opt_type_attr = 0;
+      $opt_type_infer = 0;
       if ($arg >= 2) {
         $freetmps_each_loop = 1;
+        $opt_type_infer = 1 if $CVf_HASEVAL; # silently not before 5.18
         if (!$ITHREADS) {
           #warn qq(Warning: ignoring -faelem with threaded perl\n);
           $opt_aelem = 1; # unstable, test: 68 pp_padhv targ assert
