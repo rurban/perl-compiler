@@ -3477,6 +3477,27 @@ sub pp_cond_expr {
 }
 
 # coverage: 9,10,12,17,18,22,28,32
+# The SV of a lexical typed by -ftype-infer is not cleared at the end of its
+# scope. It is assigned to before it is read, nothing else sees it, and its
+# value is a number in a C variable.
+sub intro_lexical {
+  my $ix = shift;
+  runtime("SAVECLEARSV(PL_curpad[$ix]);") unless $flow_types and $flow_types->[$ix];
+}
+
+# my ($x, $y); as statement only introduces the lexicals
+sub pp_padrange {
+  my $op = shift;
+  return default_pp($op)
+    unless $flow_types
+    and ( $op->flags & OPf_WANT ) == OPf_WANT_VOID
+    and !( $op->flags & OPf_SPECIAL )
+    and $op->private & OPpLVAL_INTRO;
+  my $first = $op->targ;
+  intro_lexical($_) for $first .. $first + ( $op->private & 0x7f ) - 1;    # OPpPADRANGE_COUNTMASK
+  return $op->next;
+}
+
 sub pp_padsv {
   my $op = shift;
   my $ix = $op->targ;
@@ -3486,7 +3507,7 @@ sub pp_padsv {
     if ( $private & OPpLVAL_INTRO ) {
       # coverage: 9,10,12,17,18,19,20,22,27,28,31,32
       # state vars keep their value
-      runtime("SAVECLEARSV(PL_curpad[$ix]);") unless $private & $OPpPAD_STATE;
+      intro_lexical($ix) unless $private & $OPpPAD_STATE;
     }
     elsif ( $private & OPpDEREF ) {
       # coverage: 18
@@ -4409,7 +4430,7 @@ sub pp_padsv_store {
   my $op = shift;
   my $ix = $op->targ;
   return default_pp($op) unless $pad[$ix];
-  runtime("SAVECLEARSV(PL_curpad[$ix]);")
+  intro_lexical($ix)
     if ( $op->private & ( OPpLVAL_INTRO | $OPpPAD_STATE ) ) == OPpLVAL_INTRO;
   push @stack, $pad[$ix];
   return sassign( $op, 0 );

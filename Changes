@@ -20,6 +20,8 @@
           my $n = shift and my $e = energy() are typed. A lexical passed
           to a sub which only reads its arguments keeps its type.
           -Dy prints the closed subs.
+        * CC -O2: the SV of a lexical typed by -ftype-infer is not
+          introduced and cleared at the end of its scope anymore.
         * CC: inlined $lex[const] (aelemfast_lex) and sqrt of a C number.
         * CC: no store of the dead op temporaries at the end of a basic
           block, and of the temporaries and the lexicals typed by
