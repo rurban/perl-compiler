@@ -1051,82 +1051,37 @@ sub reload_lexicals {
 
   #
   # The set of types of an op or lexical, for the flow analysis.
-  # A left-leaning red-black tree, keyed by the type index. The universe
-  # of types is open, the reference types are created per allocating op.
+  # A bitset of the type indices, a vec() string. The universe of types is
+  # open, the reference types are created per allocating op.
   #
-  # The set is [ root, size, location ], a node is [ index, left, right, red ].
+  # The set is [ bits, size, location ].
   # The location is the op or the pad index the set belongs to.
 
   sub new {
     my ( $class, $location ) = @_;
-    bless [ undef, 0, $location ], $class;
+    bless [ '', 0, $location ], $class;
   }
 
   sub size     { $_[0]->[1] }
   sub location { $_[0]->[2] }
 
-  sub has {
-    my ( $set, $index ) = @_;
-    my $node = $set->[0];
-    while ($node) {
-      return 1 if $index == $node->[0];
-      $node = $node->[ $index < $node->[0] ? 1 : 2 ];
-    }
-    return 0;
-  }
-
-  # Rotates the red link $from (1 left, 2 right) of $h to the other side
-  sub _rotate {
-    my ( $h, $from, $to ) = @_;
-    my $x = $h->[$from];
-    $h->[$from] = $x->[$to];
-    $x->[$to]   = $h;
-    $x->[3]     = $h->[3];
-    $h->[3]     = 1;
-    return $x;
-  }
-
-  sub _insert {
-    my ( $h, $index ) = @_;
-    return [ $index, undef, undef, 1 ] unless $h;
-    my $dir = $index < $h->[0] ? 1 : 2;
-    $h->[$dir] = _insert( $h->[$dir], $index );
-    my ( $l, $r ) = @$h[ 1, 2 ];
-    $h = _rotate( $h, 2, 1 ) if $r && $r->[3] && !( $l && $l->[3] );
-    $l = $h->[1];
-    $h = _rotate( $h, 1, 2 ) if $l && $l->[3] && $l->[1] && $l->[1]->[3];
-    ( $l, $r ) = @$h[ 1, 2 ];
-    if ( $l && $l->[3] && $r && $r->[3] ) {
-      $h->[3] = 1;
-      $l->[3] = $r->[3] = 0;
-    }
-    return $h;
-  }
+  sub has { vec( $_[0]->[0], $_[1], 1 ) }
 
   # Returns true if the type was not yet a member
   sub insert {
     my ( $set, $index ) = @_;
-    return 0 if $set->has($index);
-    my $root = _insert( $set->[0], $index );
-    $root->[3] = 0;
-    $set->[0]  = $root;
+    return 0 if vec( $set->[0], $index, 1 );
+    vec( $set->[0], $index, 1 ) = 1;
     $set->[1]++;
     return 1;
   }
 
   # The type indices in ascending order
   sub members {
-    my $node = $_[0]->[0];
-    my ( @members, @path );
-    while ( $node || @path ) {
-      while ($node) {
-        push @path, $node;
-        $node = $node->[1];
-      }
-      $node = pop @path;
-      push @members, $node->[0];
-      $node = $node->[2];
-    }
+    my $bits = unpack( 'b*', $_[0]->[0] );
+    my ( @members, $i );
+    $i = -1;
+    push @members, $i while ( $i = index( $bits, '1', $i + 1 ) ) >= 0;
     return @members;
   }
 }
@@ -1297,8 +1252,8 @@ target a B<type set>, the set of the abstract types its values may have.
 The types have an index. The fixed types are C<undef>, C<bool>, C<int>,
 C<num>, C<str> and C<any>, the references are distinguished by their
 allocating op, as C<aref@addr>, C<href@addr>, C<code@addr> and C<ref@addr>.
-The type sets are red-black trees of the type indices,
-C<B::CC::TypeSet>. They only grow.
+The type sets are bitsets of the type indices, C<B::CC::TypeSet>. They
+only grow.
 
 All ops are inferred until no type set changes anymore. An op with a changed
 type set pushes its parent to the worklist, a changed lexical all the ops
@@ -2277,7 +2232,7 @@ sub native_analysis {
       next if @nums != @elems;
       my $elem = B::CC::TypeSet->new('native');
       $elem->insert( $_->[0] ) for @nums;
-      $native{$$av} = { sym => sprintf( "native%d", ++$count ), name => $pv,
+      $native{$$av} = { id => ++$count, sym => "native$count", name => $pv,
                         size => scalar @nums, values => [ map { $_->[1] } @nums ],
                         elem => $elem };
     }
@@ -2329,7 +2284,7 @@ sub native_analysis {
   ( %flow_ts, %flow_parent, %flow_kids, %flow_queued, %flow_unread ) = ();
   ( @flow_var, @flow_users, @flow_ops, @flow_stack ) = ();
 
-  foreach my $key ( keys %native ) {
+  foreach my $key ( sort { $native{$a}{id} <=> $native{$b}{id} } keys %native ) {
     my $n       = $native{$key};
     my @members = $n->{elem}->members;
     my $type    = !$n->{bad} && @members

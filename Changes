@@ -12,8 +12,8 @@
         * CC -O2: native arrays. A whole-program analysis proves the
           lexical arrays of numbers, set in BEGIN and accessed only as
           elements with a constant index, which keep one element type.
-          They are compiled to static C arrays of NV or IV. nbody 2.4-3x
-          faster than with -O1, 6-10x faster than perl.
+          They are compiled to static C arrays of NV or IV. nbody 2.3-3.1x
+          faster than with -O1, 6.5-9.8x faster than perl.
         * CC: inlined $lex[const] (aelemfast_lex) and sqrt of a C number.
         * CC: fixed the value of a block, the last lexical of a map block,
           which was cleared by pp_leave before it was pushed. Fixed the
