@@ -260,6 +260,9 @@ Lexical arrays of numbers, which are set in a BEGIN block and only used as
 elements with a constant index, are compiled to static C arrays. See
 L</native_analysis>.
 
+The types of the arguments and of the return value of a sub, which is only
+called by its name, are inferred from all its calls. See L</ipo_analysis>.
+
 Enabled with B<-O2>. It needs perl 5.18.
 See L</Typed lexicals> for the differences.
 
@@ -1328,6 +1331,16 @@ my ( %flow_ts,         # $$op => type set of its scalar result
 my %native;
 my ( $native_done, $native_changed );
 my @padvalues;         # the pad values of the function being compiled
+# The interprocedural types, see ipo_analysis
+my %ipo;               # $$cv => { name, params => [ type sets ], rest, min, ret }
+my %ipo_call;          # $$entersub => [ callee, arg ops ] of the direct calls
+my %ipo_calls;         # $$cv => [ the callees of its direct calls ]
+my %ipo_param;         # $$op => index of the argument read by $_[N] or shift
+my %ipo_assign;        # $$aassign => [ pad indices ] of my (...) = @_
+my %ipo_claim;         # $$padsv => 1 for the lexicals of these
+my %ipo_arg;           # $$padsv => 1 for a lexical passed to a sub which only reads it
+my %ipo_holders;       # $$cv => { the stash entries and references to it }
+my $ipo_self;          # the sub being inferred, if all its callers are known
 
 # Ops inlined by B::CC, with their result types
 my %flow_result = (
@@ -1369,6 +1382,10 @@ my %flow_inline = map { $_ => 1 } qw(add subtract multiply divide modulo
   i_add i_subtract i_multiply i_divide i_modulo left_shift right_shift
   lt gt le ge eq ne i_lt i_gt i_le i_ge i_eq i_ne ncmp preinc);
 my %flow_unop_aux = map { $_ => 1 } qw(null multideref multiconcat argcheck multiparam);
+# Ops with exactly one scalar value in any context
+my %flow_scalar = map { $_ => 1 } keys(%flow_result), keys(%flow_plain),
+  keys(%flow_incdec), qw(const padsv sassign padsv_store aelemfast aelemfast_lex
+  aelemfastlex_store);
 
 # One reference type per allocating op
 sub flow_site_type {
@@ -1384,6 +1401,13 @@ sub flow_site_type {
 sub flow_ts {
   my $op = shift;
   return $flow_ts{$$op} ||= B::CC::TypeSet->new($op);
+}
+
+# The kids of an op which are run. Not the former leaf ops, as the index
+# of an ex-aelem around an aelemfast.
+sub flow_real_kids {
+  my $op = shift;
+  return grep { $_->name ne 'null' or $_->flags & OPf_KIDS } @{ $flow_kids{$$op} || [] };
 }
 
 sub flow_var {
@@ -1561,6 +1585,7 @@ sub flow_escapes {
 # A lexical in lvalue context is assigned to by its parent, with a rule
 sub flow_claimed {
   my $op     = shift;
+  return 1 if $ipo_arg{$$op} or ( $ipo_self and $ipo_claim{$$op} );    # my (...) = @_
   my $parent = $flow_parent{$$op} or return 0;
   my $name   = $parent->name;
   my $kids   = $flow_kids{$$parent} or return 0;
@@ -1750,7 +1775,21 @@ sub flow_infer {
   my $kids = $flow_kids{$$op} || [];
   my $types;
   my $native;
-  if ( $name eq 'aelemfast_lex' and $native = flow_native($op) ) {
+  if ( $ipo_self and defined( my $arg = $ipo_param{$$op} ) ) {    # $_[N], shift
+    flow_result( $op, ipo_param_types( $ipo_self, $arg ) );
+  }
+  elsif ( $ipo_self and $name eq 'aassign' and $ipo_assign{$$op} ) {
+    my $ixs = $ipo_assign{$$op};
+    for my $arg ( 0 .. $#$ixs ) {
+      my $var = flow_var( $ixs->[$arg] );
+      flow_member( $var, $_ ) for ipo_param_types( $ipo_self, $arg );
+    }
+    flow_result( $op, FT_ANY );
+  }
+  elsif ( $name eq 'entersub' and $ipo_call{$$op} ) {
+    ipo_call( $op, @{ $ipo_call{$$op} } );
+  }
+  elsif ( $name eq 'aelemfast_lex' and $native = flow_native($op) ) {
     my $users = $flow_native_users{ $native->{sym} } ||= [];
     push @$users, $op unless grep { $$_ == $$op } @$users;
     flow_member( flow_ts($op), $_ ) for $native->{elem}->members;
@@ -1761,8 +1800,9 @@ sub flow_infer {
     flow_member( flow_ts($op), $_ ) for @types;
   }
   elsif ( $name eq 'null' ) {    # passes its only value
-    @$kids == 1
-      ? flow_subset( flow_ts( $kids->[0] ), flow_ts($op) )
+    my @real = flow_real_kids($op);
+    @real == 1
+      ? flow_subset( flow_ts( $real[0] ), flow_ts($op) )
       : flow_member( flow_ts($op), FT_ANY );
   }
   elsif ( $name eq 'const' ) {
@@ -1879,6 +1919,7 @@ sub flow_solve {
     or ( !$evals_known and $cv->CvFLAGS & $CVf_HASEVAL )
     or $root->name eq 'leavesublv';
 
+  $ipo_self = $ipo{$$cv};
   ( %flow_ts, %flow_parent, %flow_kids, %flow_queued, %flow_unread ) = ();
   ( @flow_var, @flow_users, @flow_ops, @flow_stack ) = ();
   %flow_native_users = ();
@@ -1920,6 +1961,7 @@ sub flow_solve {
       delete $flow_queued{$$op};
       flow_infer($op);
     }
+    ipo_return($root) if $ipo_self;
   } while $flow_again;
   return !$flow_unknown;
 }
@@ -2006,10 +2048,13 @@ sub native_functions {
     while ( my ( $key, $gv ) = each %gvs ) {
       # since 5.22 a stash entry may be a reference to the sub
       if ( ref $gv and $gv->can('FLAGS') and $gv->FLAGS & SVf_ROK ) {
-        $add->( $gv->RV, 1 );
+        my $cv = $gv->RV;
+        $ipo_holders{$$cv}{"$$stash $key"} = 1;
+        $add->( $cv, 1 );
         next;
       }
       next unless ref $gv eq 'B::GV' and !$gv->is_empty;
+      $ipo_holders{ ${ $gv->CV } }{"$$stash $key"} = 1;
       if ( $key =~ /::\z/ ) {
         my $hv = $gv->HV;
         push @todo, $hv if ref $hv eq 'B::HV' and $$hv;
@@ -2060,6 +2105,33 @@ sub native_functions {
   return @funcs;
 }
 
+# The ops of a function, the kids in the order they are run, with their
+# parents and kids
+sub flow_optree {
+  my $root = shift;
+  my ( %parent, %kids, @ops );
+  my @todo = ($root);
+  while ( my $op = pop @todo ) {
+    push @ops, $op;
+    my @kids;
+    if ( $op->flags & OPf_KIDS ) {
+      for ( my $kid = $op->first ; $$kid ; $kid = $kid->sibling ) {
+        push @kids, $kid;
+      }
+    }
+    if ( ref $op eq 'B::PMOP' ) {
+      my $repl = $op->pmreplroot;
+      push @kids, $repl if ref $repl and $$repl and $repl->isa('B::OP');
+      my $code = $op->can('code_list') && $op->code_list;
+      push @kids, $code if ref $code and $$code and $code->isa('B::OP');
+    }
+    $kids{$$op} = \@kids;
+    $parent{$$_} = $op for @kids;
+    push @todo, reverse @kids;
+  }
+  return ( \@ops, \%parent, \%kids );
+}
+
 # The index of an element op, signed
 sub native_index {
   my $ix = shift->private;
@@ -2104,26 +2176,10 @@ sub native_check {
     my $av = $ix && $values[$ix];
     return ref $av && $$av && $native{$$av};
   };
-  my ( %parent, %kids, @ops );
-  my @todo = ($root);
-  while ( my $op = pop @todo ) {
-    push @ops, $op;
-    my @kids;
-    if ( $op->flags & OPf_KIDS ) {
-      for ( my $kid = $op->first ; $$kid ; $kid = $kid->sibling ) {
-        push @kids, $kid;
-      }
-    }
-    if ( ref $op eq 'B::PMOP' ) {
-      my $repl = $op->pmreplroot;
-      push @kids, $repl if ref $repl and $$repl and $repl->isa('B::OP');
-      my $code = $op->can('code_list') && $op->code_list;
-      push @kids, $code if ref $code and $$code and $code->isa('B::OP');
-    }
-    $kids{$$op} = \@kids;
-    $parent{$$_} = $op for @kids;
-    push @todo, @kids;
-  }
+  my ( $ops, $parent, $kids ) = flow_optree($root);
+  my %parent = %$parent;
+  my %kids   = %$kids;
+  my @ops    = @$ops;
   # a declaration as statement of the main program
   my $toplevel = sub {
     my $op = shift;
@@ -2193,7 +2249,520 @@ sub native_check {
   return 1;
 }
 
-# Decides which lexical arrays are native, once for the whole program
+=head2 ipo_analysis
+
+With B<-ftype-infer> the types of the arguments and of the return value of
+a sub are inferred across the calls, as with the interprocedural flow
+analysis of the Stalin Scheme compiler: The type set of a parameter is the
+union of the types of this argument at all calls of the sub, the type set
+of a call is the union of the types of all values the sub returns.
+
+    sub advance { my $dt = $_[0]; ...; $x * $dt }
+    my $e = advance(0.01);              # $dt and $e are num
+
+This needs all callers of the sub. A sub is closed, if it is only called
+by its name, C<f(...)>, from the functions which may run:
+
+=over
+
+=item These are the main program, the INIT and END blocks and all subs
+with a name in upper case, as DESTROY or FETCH, which perl calls by itself.
+Then all subs called or referenced by them, their closures, and all subs
+whose name is a string constant or a method name in one of them.
+
+=item None of them has a string eval, a C<require> or C<do FILE>, a
+C<< ->can >>, a dynamic method call C<< $obj->$name >>, a symbol table
+hash as C<%main::>, a C<\&$name>, a sort by a sub in a variable, or a
+symbolic reference without C<strict refs>. With any of these every sub may
+be called by its name, and no sub is closed.
+
+=item The sub is referenced only as callee of a call with arguments:
+no C<\&f>, C<&f;>, C<goto &f>, C<defined &f>, C<*f>, no reference to it from
+a BEGIN block, no overloading in its package. Its name is neither a string
+constant nor a method name, as with C<sort byname @list>,
+C<$SIG{INT} = 'handler'> or C<< $obj->name >>.
+
+=back
+
+It is assumed that no XS function calls a sub by a name which the program
+computes, and that no module keeps the name of a sub from a BEGIN block,
+other than as signal handler. The packages of the compiler itself count
+only if the program references them.
+
+The arguments are aliases of the values of the caller. The parameters of a
+closed sub are typed where it only copies them: by C<my (...) = @_>, or by
+C<$_[N]> or C<shift> as the right side of an assignment or as operand of
+an inlined operator, with C<shift> only in statements which are always
+run. Not if it modifies C<@_> or passes it on. Then a lexical of the
+caller passed to it keeps its type too. The types of an argument are only
+known for a constant, a lexical, or an inlined numeric operator, a list
+has an unknown number of values. C<-Dy> prints the closed subs with the
+type sets of their arguments and of their return value.
+
+=cut
+
+# The SV of a SVOP or PADOP. With ithreads it is in the pad.
+sub flow_opsv {
+  my ( $op, $values ) = @_;
+  my $sv = ref $op eq 'B::PADOP' ? $values->[ $op->padix ]
+         : $op->can('sv')        ? $op->sv
+         :                         undef;
+  $sv = $values->[ $op->targ ] if ref $sv and !$$sv and $op->targ;
+  return ref $sv && $$sv ? $sv : undef;
+}
+
+# The sub of a gv op: a glob, or since 5.22 a reference to the sub
+sub ipo_cv {
+  my $sv = shift;
+  my $cv = ref $sv eq 'B::GV' ? $sv->CV
+         : ref $sv && $sv->can('FLAGS') && $sv->FLAGS & SVf_ROK ? $sv->RV
+         :                                                       undef;
+  return ref $cv && $$cv && $cv->isa('B::CV') ? $cv : undef;
+}
+
+# The single op below the null ops of a callee or a reference
+sub ipo_leaf {
+  my ( $op, $kids ) = @_;
+  $op = $kids->{$$op}->[-1]
+    while $op and $op->name eq 'null' and @{ $kids->{$$op} || [] };
+  return $op;
+}
+
+# The callee op and the arguments of an entersub
+sub ipo_args {
+  my ( $op, $kids ) = @_;
+  my @args = @{ $kids->{$$op} || [] };
+  @args = @{ $kids->{ ${ $args[0] } } || [] }
+    if @args == 1 and $args[0]->name eq 'null';    # ex-list
+  shift @args if @args and $args[0]->name eq 'pushmark';
+  my $callee = pop @args;
+  return ( $callee && ipo_leaf( $callee, $kids ), @args );
+}
+
+# The name of a named sub with a body, and its package
+sub ipo_name {
+  my $cv = shift;
+  return if $cv->CvFLAGS & ( B::CVf_ANON() | 0x10000 );    # CVf_LEXICAL
+  my $gv = $cv->GV;
+  return unless ref $gv eq 'B::GV' and $$gv;
+  my $stash = $gv->STASH;
+  return unless ref $stash eq 'B::HV' and $$stash;
+  return ( $gv->NAME, $stash->NAME );
+}
+
+# Scans a function for its direct calls, the subs and names it references,
+# the reads of its arguments, and for the ops which may call any sub by its
+# name.
+sub ipo_scan {
+  my $func = shift;
+  my ( $cv, $root ) = @$func;
+  my $values = $func->[7];
+  my ( $ops, $parent, $kids ) = flow_optree($root);
+  my %scan = ( calls => [], refs => {}, consts => {}, open => '',
+               param => {}, assign => {}, claim => {} );
+  my ( $strict, $dynamic, $complex, @reads, @shifts, @copies ) = (1);
+  my $is_args = sub {    # the glob of @_
+    my $sv = shift;
+    return ref $sv eq 'B::GV' && $sv->NAME eq '_' && $sv->STASH->NAME eq 'main';
+  };
+  foreach my $op (@$ops) {
+    my $name = $op->name;
+    if ( ref $op eq 'B::COP' ) {
+      $strict = 0 unless $op->can('hints') and $op->hints & 0x2;    # HINT_STRICT_REFS
+      next;
+    }
+    next if $name eq 'null';
+    if ( $name eq 'gv' ) {
+      my $sv = flow_opsv( $op, $values );
+      unless ($sv) {
+        $scan{open} ||= 'gv';
+        next;
+      }
+      my $p = $parent->{$$op};
+      my $pname = $p ? $p->name : '';
+      if ( $is_args->($sv) ) {
+        if ( $pname eq 'rv2av' and !( $p->flags & ( OPf_MOD | OPf_REF ) ) ) {
+          push @copies, $p;
+        }
+        elsif ( $pname eq 'rv2av' or $pname eq 'rv2gv' ) {
+          $complex = 1;
+        }
+        next;
+      }
+      my $callee = ipo_cv($sv);
+      $ipo_holders{$$callee}{$$sv} = 1 if $callee and ref $sv ne 'B::GV';
+      my ($user) = native_parent( $op, $parent );
+      if ( $user and $user->name eq 'entersub' and $user->flags & OPf_STACKED ) {
+        my ( $leaf, @args ) = ipo_args( $user, $kids );
+        if ( $leaf and $$leaf == $$op ) {
+          # the lexicals passed as arguments
+          my @lex = grep { $_ and $_->name eq 'padsv' and !( $_->private & OPpLVAL_INTRO ) }
+            map { ipo_leaf( $_, $kids ) } @args;
+          push @{ $scan{calls} }, [ $user, $callee, \@args, \@lex ] if $callee;
+          next;
+        }
+      }
+      $scan{refs}{$$callee} = 1 if $callee;
+      $scan{open} ||= 'stash' if ref $sv eq 'B::GV' and $sv->NAME =~ /::\z/;
+    }
+    elsif ( $name eq 'aelemfast' ) {
+      my $sv = flow_opsv( $op, $values );
+      next unless $sv and $is_args->($sv);
+      if ( $op->flags & ( OPf_MOD | OPf_REF ) or native_index($op) < 0 ) {
+        $complex = 1;
+      }
+      else {
+        push @reads, $op;
+      }
+    }
+    elsif ( $name eq 'shift' or $name eq 'pop' ) {
+      next if $op->flags & OPf_KIDS;    # of an array, as with its gv
+      if   ( $name eq 'pop' ) { $complex = 1 }
+      else                    { push @shifts, $op }
+    }
+    elsif ( $name eq 'entersub' ) {
+      $complex = 1 unless $op->flags & OPf_STACKED;    # &f; with our @_
+      my ($leaf) = ipo_args( $op, $kids );
+      $dynamic = 1 unless $leaf and $leaf->name =~ /^(?:gv|method\w*)\z/;
+    }
+    elsif ( $name eq 'goto' ) {    # goto &f with our @_
+      $complex = 1;
+    }
+    elsif ( $name eq 'rv2cv' or $name eq 'rv2gv' or $name eq 'rv2hv' ) {
+      my $leaf = ipo_leaf( $kids->{$$op}->[-1], $kids );
+      next if $leaf and $leaf->name eq 'gv';
+      if   ( $name eq 'rv2cv' ) { $scan{open} ||= 'rv2cv' }    # \&$name
+      else                      { $dynamic = 1 }
+    }
+    elsif ( $name =~ /^method/ ) {
+      $scan{method} = 1;
+      if ( $name eq 'method' ) {
+        $scan{open} ||= 'method';
+      }
+      elsif ( !$ITHREADS ) {
+        my $sv = $op->can('meth_sv') ? $op->meth_sv : $op->sv;
+        if ( ref $sv and $$sv and $sv->can('PV') ) { $scan{consts}{ $sv->PV } = 1 }
+        else                                       { $scan{open} ||= 'method' }
+      }
+    }
+    elsif ( $name eq 'const' ) {
+      my $sv = flow_opsv( $op, $values );
+      $scan{consts}{ $sv->PV } = 1
+        if $sv and ref $sv ne 'B::SPECIAL' and $sv->FLAGS & SVf_POK;
+    }
+    elsif ( $name eq 'entereval' or $name eq 'require' or $name eq 'dofile' ) {
+      $scan{open} ||= $name;
+    }
+    elsif ( $name eq 'sort' and $op->flags & OPf_STACKED and !( $op->flags & OPf_SPECIAL ) ) {
+      my $by = $kids->{$$op}->[1];    # sort $by @list
+      $by &&= ipo_leaf( $by, $kids );
+      $scan{open} ||= 'sort' unless $by and $by->name eq 'const';
+    }
+  }
+  $scan{open} ||= 'symbolic reference' if $dynamic and !$strict;
+  # with ithreads the constants and method names are in the pad
+  if ( $ITHREADS and $func->[3] ) {
+    foreach my $sv ( $func->[3]->ARRAY ) {
+      $scan{consts}{ $sv->PV } = 1
+        if ref $sv and $$sv and ref $sv ne 'B::SPECIAL' and $sv->can('PV')
+        and $sv->FLAGS & SVf_POK;
+    }
+  }
+
+  # The reads of the arguments. @_ in scalar context is its size.
+  foreach my $copy (@copies) {
+    next if ( $copy->flags & OPf_WANT ) == OPf_WANT_SCALAR;
+    my ( $assign, $side ) = native_parent( $copy, $parent );
+    my $sides = $assign && $assign->name eq 'aassign' ? $kids->{$$assign} : [];
+    my $skip  = sub {
+      my $n = $_[0]->name;
+      $n eq 'pushmark' or $n eq 'padrange' or ( $n eq 'null' and !( $_[0]->flags & OPf_KIDS ) );
+    };
+    my @right = @$sides == 2 && ${ $sides->[0] } == $$side
+      ? grep { !$skip->($_) } @{ $kids->{$$side} || [] } : ();
+    unless ( @right == 1 and ${ $right[0] } == $$copy ) {    # not my (...) = @_
+      $complex = 1;
+      last;
+    }
+    next if @shifts;
+    my @ixs;
+    my $left = $sides->[1];
+    foreach my $lex ( $left->name eq 'null' ? @{ $kids->{$$left} || [] } : $left ) {
+      next if $skip->($lex);
+      last unless $lex->name eq 'padsv' and $lex->private & OPpLVAL_INTRO
+        and !( $lex->private & $OPpPAD_STATE );
+      push @ixs, $lex->targ;
+      $scan{claim}{$$lex} = 1;
+    }
+    $scan{assign}{$$assign} = \@ixs;
+  }
+  # An argument is an alias of the value of the caller. It is only read by
+  # the ops which do not modify their operands, and copied by an assignment.
+  foreach my $read ( @reads, @shifts ) {
+    my ( $user, $kid ) = native_parent( $read, $parent );
+    my $n     = $user ? $user->name : '';
+    my $first = $user && ${ $kids->{$$user}->[0] } == $$kid;
+    next
+      if $n eq 'padsv_store'
+      or ( $n eq 'sassign' and $first and !( $user->private & OPpASSIGN_BACKWARDS ) )
+      or ( ( $flow_result{$n} or $flow_plain{$n} )
+           and !( $first and $user->flags & OPf_STACKED ) );
+    $complex = 1;
+    last;
+  }
+  # shift only in statements which are always run
+  foreach my $shift (@shifts) {
+    for ( my $p = $parent->{$$shift} ; $p ; $p = $parent->{$$p} ) {
+      my $n = $p->name;
+      next if $n eq 'null' or $n eq 'lineseq' or $n eq 'leavesub'
+        or $n eq 'sassign' or $n eq 'padsv_store'
+        or ( ( $flow_result{$n} or $flow_plain{$n} ) and !( $p->flags & OPf_STACKED ) );
+      $complex = 1;
+      last;
+    }
+  }
+  $scan{complex} = $complex;
+  if ($complex) {
+    ( %{ $scan{assign} }, %{ $scan{claim} } ) = ();
+  }
+  elsif ( @shifts and !@reads ) {
+    $scan{param}{ ${ $shifts[$_] } } = $_ for 0 .. $#shifts;
+  }
+  elsif ( !@shifts ) {
+    $scan{param}{$$_} = native_index($_) for @reads;
+  }
+  # the closures and lexical subs
+  my @inner = map { grep { ref $_ and $$_ and $_->isa('B::CV') } $_->ARRAY } @{ $func->[4] };
+  if ( ref $func->[2] and ${ $func->[2] } and $func->[2]->can('ARRAY') ) {
+    foreach my $padname ( $func->[2]->ARRAY ) {
+      my $proto = ref $padname && $padname->can('PROTOCV') && $padname->PROTOCV;
+      push @inner, $proto if ref $proto and $$proto;
+    }
+  }
+  $scan{inner} = \@inner;
+  return \%scan;
+}
+
+# Finds the closed subs: all their callers are known, the direct calls from
+# the functions which may run. Returns the functions with such a call, and
+# the closed subs.
+sub ipo_analysis {
+  my @funcs = @_;
+  my %func = map { ( ${ $_->[0] } => $_ ) } grep { $_->[5] } @funcs;
+  # the references to a sub in the constants of the pads
+  foreach my $func (@funcs) {
+    foreach my $pad ( @{ $func->[4] } ) {
+      foreach my $sv ( $pad->ARRAY ) {
+        next unless ref $sv and $$sv and ref $sv ne 'B::SPECIAL' and $sv->FLAGS & SVf_ROK;
+        my $cv = $sv->RV;
+        $ipo_holders{$$cv}{$$sv} = 1 if ref $cv and $$cv and $cv->isa('B::CV');
+      }
+    }
+  }
+  # The named subs. Perl calls the ones in upper case by itself, and the
+  # overloaded operators by their name.
+  # The packages of the compiler itself are only used, if the program
+  # references them.
+  my ( %name, %pkg, %byname, @todo, %open, @implicit );
+  foreach my $func (@funcs) {
+    my $cv = $func->[0];
+    next unless $func{$$cv};
+    my ( $name, $pkg ) = ipo_name($cv) or next;
+    no strict 'refs';
+    my $implicit = $name =~ /^[A-Z][A-Z0-9_]*\z/ || exists ${"$pkg\::"}{'(('};
+    $name{$$cv} = $pkg eq 'main' ? $name : "$pkg\::$name";
+    $pkg{$$cv}  = $pkg;
+    push @{ $byname{$_} }, $cv for $name, "$pkg\::$name", "::$name";
+    next unless $implicit;
+    $open{$$cv} = 1;
+    if   ( $B::C::all_bc_deps{$pkg} ) { push @implicit, $cv }
+    else                              { push @todo,     $cv }
+  }
+  unshift @todo, $funcs[0]->[0];    # main
+  my ( %reach, %scan, %consts, %used, $method, $why );
+  # the signal handlers set by their name at compile-time
+  $consts{$_} = 1 for grep { defined $_ and !ref $_ } values %SIG;
+  while (1) {
+    while ( my $cv = shift @todo ) {
+      my $func = $func{$$cv} or next;
+      next if $reach{$$cv}++;
+      $used{ $pkg{$$cv} } = 1 if $pkg{$$cv};
+      my $scan = $scan{$$cv} = ipo_scan($func);
+      if ( $scan->{open} ) {
+        $why = sprintf( "%s in %s", $scan->{open}, $name{$$cv} || 'main or a closure' );
+        last;
+      }
+      $method ||= $scan->{method};
+      $consts{$_} = 1 for keys %{ $scan->{consts} };
+      $open{$_} = 1 for keys %{ $scan->{refs} };
+      push @todo, map( { $_->[1] } @{ $scan->{calls} } ), @{ $scan->{inner} },
+        map { $func{$_} ? $func{$_}->[0] : () } keys %{ $scan->{refs} };
+    }
+    $why ||= '->can' if $method and $consts{can};
+    last if $why;
+    # called by a name in a string or as method
+    foreach my $name ( sort keys %consts ) {
+      foreach my $cv ( @{ delete $byname{$name} || [] } ) {
+        $open{$$cv} = 1;
+        push @todo, $cv unless $reach{$$cv};
+      }
+    }
+    # the used packages, with their base classes
+    my %isa;
+    my @isa = ( keys %used, grep { /^\w+(?:::\w+)*\z/ } keys %consts );
+    while ( defined( my $pkg = shift @isa ) ) {
+      next if $isa{$pkg}++;
+      my $stash = \%main::;    # does not create the globs of a string
+      foreach my $part ( split /::/, $pkg ) {
+        my $glob = $stash && \$stash->{"$part\::"};
+        $stash = $glob && ref $glob eq 'GLOB' ? *{$glob}{HASH} : undef;
+      }
+      my $glob = $stash && exists $stash->{ISA} && \$stash->{ISA};
+      push @isa, @{ *{$glob}{ARRAY} || [] } if $glob and ref $glob eq 'GLOB';
+    }
+    push @todo, grep { !$reach{$$_} and $isa{ $pkg{$$_} } } @implicit;
+    last unless @todo;
+  }
+  if ($why) {
+    debug "no closed subs: $why\n" if $debug{types};
+    return;
+  }
+
+  my $lvalue = eval { B::CVf_LVALUE() } || 0;
+  foreach my $func (@funcs) {
+    my $cv = $func->[0];
+    next unless $reach{$$cv} and $name{$$cv} and !$open{$$cv};
+    next
+      if $func->[1]->name ne 'leavesub'
+      or $cv->CvFLAGS & $lvalue
+      or $cv->REFCNT != keys %{ $ipo_holders{$$cv} || {} };
+    my $scan = $scan{$$cv};
+    $ipo{$$cv} = { name => $name{$$cv}, params => [], rest => 9**9**9, min => 9**9**9,
+                   ret => B::CC::TypeSet->new('ret'), reads => !$scan->{complex} };
+    %ipo_param  = ( %ipo_param,  %{ $scan->{param} } );
+    %ipo_assign = ( %ipo_assign, %{ $scan->{assign} } );
+    %ipo_claim  = ( %ipo_claim,  %{ $scan->{claim} } );
+  }
+  my @solve;
+  foreach my $func (@funcs) {
+    my $cv   = $func->[0];
+    my $scan = $scan{$$cv} or next;
+    foreach my $call ( @{ $scan->{calls} } ) {
+      my ( $op, $callee, $args, $lex ) = @$call;
+      my $closed = $ipo{$$callee} or next;
+      $ipo_call{$$op} = [ $closed, $args ];
+      if ( $closed->{reads} ) {
+        $ipo_arg{$$_} = 1 for @$lex;
+      }
+      push @{ $ipo_calls{$$cv} }, $closed;
+    }
+    push @solve, $func if $ipo{$$cv} or $ipo_calls{$$cv};
+  }
+  return @solve;
+}
+
+# The types of an argument of a closed sub. With less arguments at a call
+# it is undef.
+sub ipo_param_types {
+  my ( $sub, $arg ) = @_;
+  return (FT_ANY) if $arg >= $sub->{rest};
+  my $set   = $sub->{params}->[$arg];
+  my @types = $set ? $set->members : ();
+  push @types, FT_UNDEF if $arg >= $sub->{min};
+  return @types;
+}
+
+# A direct call of a closed sub: Its parameters get the types of the
+# arguments which are a single scalar. A list has an unknown number of
+# values. The value of the call has the types of its return values.
+sub ipo_call {
+  my ( $op, $sub, $args ) = @_;
+  my ( $changed, $list );
+  my $count = 0;
+  foreach my $arg (@$args) {
+    my $value = $arg;
+    while ( $value->name eq 'null' ) {
+      my @real = flow_real_kids($value);
+      last unless @real == 1;
+      $value = $real[0];
+    }
+    unless ( $flow_scalar{ $value->name }
+             and !( $value->name eq 'padsv' and $value->private & OPpLVAL_INTRO ) ) {
+      $list = 1;
+      last;
+    }
+    if ( $count < $sub->{rest} ) {
+      my $set = $sub->{params}->[$count] ||= B::CC::TypeSet->new('param');
+      foreach my $type ( flow_ts($arg)->members ) {
+        last if $set->has(FT_ANY);
+        $changed = 1 if $set->insert($type);
+      }
+    }
+    $count++;
+  }
+  my $limit = $list ? 'rest' : 'min';
+  if ( $count < $sub->{$limit} ) {
+    $sub->{$limit} = $count;
+    $changed = 1;
+  }
+  $flow_again = $native_changed = 1 if $changed;
+  flow_result( $op,
+    ( $op->flags & OPf_WANT ) == OPf_WANT_SCALAR ? $sub->{ret}->members : FT_ANY );
+}
+
+# The types of the value of the last statement of a sub, or of a return, in
+# scalar context
+sub ipo_value {
+  my $op   = shift;
+  my $name = $op->name;
+  my @kids = @{ $flow_kids{$$op} || [] };
+  if ( $name eq 'null' ) {
+    @kids = flow_real_kids($op);
+    return @kids == 1 ? ipo_value( $kids[0] ) : (FT_ANY);
+  }
+  if ( $name eq 'leavesub' or $name eq 'lineseq' or $name eq 'leave' or $name eq 'scope' ) {
+    my $last = $kids[-1];
+    return $last && ref $last ne 'B::COP' ? ipo_value($last) : (FT_ANY);
+  }
+  if ( $name eq 'return' ) {
+    shift @kids if @kids and $kids[0]->name eq 'pushmark';
+    return !@kids ? (FT_UNDEF) : @kids == 1 ? ipo_value( $kids[0] ) : (FT_ANY);
+  }
+  if ( $name eq 'cond_expr' ) {
+    return @kids == 3 ? map( { ipo_value($_) } @kids[ 1, 2 ] ) : (FT_ANY);
+  }
+  if ( $name eq 'and' or $name eq 'or' or $name eq 'dor' ) {
+    return @kids == 2 ? ( flow_ts( $kids[0] )->members, ipo_value( $kids[1] ) ) : (FT_ANY);
+  }
+  # a tail call, in the context of our caller
+  return $ipo_call{$$op}->[0]->{ret}->members if $name eq 'entersub' and $ipo_call{$$op};
+  return $flow_scalar{$name} ? flow_ts($op)->members : (FT_ANY);
+}
+
+sub ipo_return {
+  my $root = shift;
+  my $ret  = $ipo_self->{ret};
+  foreach my $type ( ipo_value($root), map { ipo_value($_) } grep { $_->name eq 'return' } @flow_ops ) {
+    last if $ret->has(FT_ANY);
+    $flow_again = $native_changed = 1 if $ret->insert($type);
+  }
+}
+
+# A function whose types are not known: Unknown are the arguments of its
+# calls, and its return value.
+sub ipo_fail {
+  my $cv = shift;
+  foreach my $sub ( @{ $ipo_calls{$$cv} || [] } ) {
+    next unless $sub->{rest};
+    $sub->{rest}    = 0;
+    $native_changed = 1;
+  }
+  my $self = $ipo{$$cv};
+  $native_changed = 1 if $self and $self->{ret}->insert(FT_ANY);
+}
+
+# Decides which lexical arrays are native, and infers the types of the
+# arguments and return values of the closed subs, once for the whole program
 sub native_analysis {
   return if $native_done++;
   return unless $CVf_HASEVAL;
@@ -2247,7 +2816,10 @@ sub native_analysis {
     }
   }
   delete $native{$_} for grep { !$native{$_} } keys %native;
-  return unless %native;
+  # After the candidates: It runs subs of the compiler the first time, which
+  # replaces referenced lexical arrays in their pads.
+  my %ipo_solve = map { ( ${ $_->[0] } => $_ ) } ipo_analysis(@funcs);
+  return unless %native or %ipo_solve;
   # a running closure with a captured array, which was not found
   my %lost = map { ( $_ => 1 ) } map { @{ $_->[6] } } grep { $_->[5] } @funcs;
   $_->{bad} ||= "captured" for grep { $lost{ $_->{name} } } values %native;
@@ -2273,25 +2845,42 @@ sub native_analysis {
       }
       $native{$_}{bad} ||= "string eval" for @seen;
     }
-    push @uses, [ $func, [ keys %in ] ] if %in;
+    push @uses, [ $func, [ keys %in ] ] if %in or $ipo_solve{ ${ $func->[0] } };
   }
 
-  # the element types, until no type set changes
+  # the types of the elements, arguments and return values, until no type
+  # set changes
   do {
     $native_changed = 0;
     foreach my $use (@uses) {
       my ( $func, $in ) = @$use;
-      next unless grep { !$native{$_}{bad} } @$in;
       my ( $cv, $root, $names, $values ) = @$func;
-      unless ( flow_solve( $cv, $root, $names, $func->[7], 1 ) ) {
+      my $ipo = $ipo_solve{$$cv};
+      next unless $ipo or grep { !$native{$_}{bad} } @$in;
+      unless ( ref $names and $$names
+               and flow_solve( $cv, $root, $names, $func->[7], 1 ) ) {
         for (@$in) {
           $native_changed = 1 unless $native{$_}{bad}; $native{$_}{bad} ||= "unknown ops";
         }
+        ipo_fail($cv) if $ipo;
       }
     }
   } while $native_changed;
   ( %flow_ts, %flow_parent, %flow_kids, %flow_queued, %flow_unread ) = ();
   ( @flow_var, @flow_users, @flow_ops, @flow_stack ) = ();
+  $ipo_self = undef;
+
+  if ( $debug{types} ) {
+    my $types = sub { "{" . join( ",", map { $flow_types[$_] } @_ ) . "}" };
+    foreach my $sub ( sort { $a->{name} cmp $b->{name} } values %ipo ) {
+      my $last = $#{ $sub->{params} };
+      $last = $sub->{rest} - 1 if $sub->{rest} <= $last;
+      debug sprintf( "closed sub %s(%s%s): %s\n", $sub->{name},
+        join( ", ", map { $types->( ipo_param_types( $sub, $_ ) ) } 0 .. $last ),
+        $sub->{rest} < 9**9**9 ? ( $last < 0 ? "..." : ", ..." ) : "",
+        $types->( $sub->{ret}->members ) );
+    }
+  }
 
   foreach my $key ( sort { $native{$a}{id} <=> $native{$b}{id} } keys %native ) {
     my $n       = $native{$key};

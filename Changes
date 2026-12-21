@@ -14,6 +14,12 @@
           elements with a constant index, which keep one element type.
           They are compiled to static C arrays of NV or IV. nbody 2.3-3.1x
           faster than with -O1, 6.5-9.8x faster than perl.
+        * CC -O2: interprocedural types. The types of the arguments and of
+          the return value of a sub, which is only called by its name, are
+          inferred from all its calls: my $dt = $_[0], my ($a, $b) = @_,
+          my $n = shift and my $e = energy() are typed. A lexical passed
+          to a sub which only reads its arguments keeps its type.
+          -Dy prints the closed subs.
         * CC: inlined $lex[const] (aelemfast_lex) and sqrt of a C number.
         * CC: no store of the dead op temporaries at the end of a basic
           block, and of the temporaries and the lexicals typed by

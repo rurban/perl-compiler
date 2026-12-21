@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 5;
+plan tests => 6;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -148,3 +148,59 @@ print num(), " ", int3(), " ", last_store(), " $n[0] $n[1] $n[2] $i[0] $i[1] $i[
 EOF
 ctest(5, '^'.quotemeta("2.25 10 -1 0.25 -0.5 -1 5 2 2 str 1 2 c r").'$', "CC,-O2", $base,
       $natives, "native arrays");
+
+# The types of the arguments and return values of the closed subs, which are
+# only called by their name. Not with an argument modified by its alias, a
+# list as argument, a reference to the sub, its name as string or method, or
+# its glob.
+my $ipo = <<'EOF';
+use strict;
+our ($g, $cb, @log);
+sub idx { my $dt = $_[0]; my $x = 0; $x = $dt * 2; $x }
+sub lst { my ($a, $b) = @_; my $s = 0; $s = $a + $b; $s }
+sub opt { my ($a, $b) = @_; defined $b ? $a + $b : $a }
+sub shf { my $n = shift; my $m = shift; $n - $m }
+sub rec { my $n = shift; return $n if $n < 2; rec($n - 1) + rec($n - 2) }
+sub half { $_[0] / 2 }
+sub strnum { $_[0] ? 1.5 : "x" }
+sub dbl { my $n = $_[0]; $n * 2 }
+sub inc { $_[0]++ }
+sub setstr { $_[0] = "s" }
+sub viafor { $_ = "f$_" for @_; 1 }
+sub viamap { my @r = map { $_ .= "m" } $_[0]; scalar @r }
+sub rd { my $v = $_[0]; $v + 1 }
+sub tail { half($_[0] * 4) }
+sub early { my $n = $_[0]; return "neg" if $n < 0; for my $i (1 .. 2) { $n = $n + $i } $n }
+sub cond { my $a = shift; my $b = shift if @_; defined $b ? "$a,$b" : "$a" }
+sub refd { my $n = $_[0]; $n + 1 }
+sub held { my $n = $_[0]; $n . "h" }
+BEGIN { $cb = \&held }
+sub byname { $a <=> $b }
+sub meth { my $n = $_[1]; $n * 3 }
+sub Other::meth { my $n = $_[1]; $n . "o" }
+sub viaglob { *idx2{CODE}->("5") }
+sub idx2 { my $n = $_[0]; $n + 1 }
+sub count { my $n = @_; my $f = $_[0]; $f = $f + $n; $f }
+sub lists { my @a = (1.5, 2); my $r = lst(@a); my $o = opt(@a[0, 0]); "$r $o" }
+my $e = idx(0.01); $e = $e + 1;
+my $s = lst(1.5, 2); $s = $s * 2;
+my $o1 = opt(1); my $o2 = opt(1, 2.5); $o1 = $o1 + $o2;
+my $d = shf(5, 1.5); $d = $d + 1;
+my $f = rec(12); $f = $f + 0.5;
+my $h = half(3); $h = $h + 1;
+my $r = strnum(1); $r = $r . "z"; my $r0 = strnum(0); $r0 = $r0 . "z";
+my $x = 1; inc($x); $x = $x + 1;
+my $y = 2; setstr($y); $y = $y . "t";
+my $z = 3; viafor($z); my $w = 4; viamap($w);
+my $q = 2; $q = $q * 2; my $p = rd($q); $q = $q + $p;
+my $t = tail(1.5); $t = $t + 1;
+my $c = sub { dbl($_[0]) + 1 };
+my $rf = \&refd;
+{ no warnings; print dbl("3abc"), " "; }
+print "$e $s $o1 $d $f $h $r $r0 $x $y $z $w $q $p $t ", early(-1), " ", early(1.5), " ",
+  cond(1), " ", cond(1, 2), " ", $c->(2.5), " ", $rf->(1), " ", refd("7"), " ", $cb->(1), " ",
+  held(2.5), " ", join(",", sort byname 3, 1, 2), " ", Other->meth(2), " ", meth(0, 1.5), " ",
+  idx2(1), " ", viaglob(), " ", count(1.5, 2, 3), " ", lists(), "\n";
+EOF
+ctest(6, '^'.quotemeta("6 1.02 7 4.5 4.5 144.5 2.5 1.5z xz 3 st f3 4m 9 5 4 neg 4.5 1 1,2 6 2 8 1h 2.5h 1,2,3 2o 4.5 2 6 4.5 3.5 3").'$', "CC,-O2", $base,
+      $ipo, "types of arguments and return values");
