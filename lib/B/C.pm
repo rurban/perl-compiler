@@ -5457,6 +5457,14 @@ sub B::CV::save {
     }
   }
   $cv->OUTSIDE->save if $xcv_outside;
+  # cperl: the signature op of a sub with signature, xcv_sigop. The multi
+  # dispatch decodes the param types of the candidates from it [cperl #456]
+  if ($CPERL52 and $CvFLAGS & 0x40000 and !$cvxsub and $cv->can('SIGOP')) { # CVf_HASSIG
+    my $sigop = $cv->SIGOP;
+    my $sigsym = $sigop && $$sigop ? objsym($sigop) : undef;
+    $init->add( sprintf( "CvSIGOP(%s) = (UNOP_AUX*)%s;", $sym, $sigsym ) )
+      if $sigsym;
+  }
   # a multi candidate NAME(TYPES): recreate the dispatcher proto under
   # the short name at boot [cperl #16]
   if ($CPERL52 and $CvFLAGS & 0x1000000 and !$cvxsub and $cvname and index($cvname, '(') > 0) {
