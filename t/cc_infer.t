@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 3;
+plan tests => 5;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -104,7 +104,18 @@ sub dfl { my $u; my $d = 0; $d = ($u // 5) + 1; my $e = 0; $e ||= 7; $e = $e * 2
 say sig(3), " ", sig(3, 4, 5, 6), " ", lexsub(), " ", ch(), " ", dfl();
 EOF
 my $signatures_out = "6 4 3 0 12 4 5 2 4 1 6 14 2\n";
-chomp( $loops_out, $captures_out, $signatures_out );    # as ctest does
+# my $x; is typed without its undef only if it is assigned before any read
+my $decls = <<'EOF';
+sub f { my ($dx, $dy); my $e; $dx = 1.5 * 2; $e = $dx + 1; $dy = $e; $dy }
+sub g { my $r; $r = $r + 1 if @_; $r = 2.5; $r }
+sub h { my $u; my $d = defined $u ? 1 : 0; $u = 1.5; $u + $d }
+sub w { my $w; for (1 .. 2) { $w = 1.5 } $w }
+sub z { my $z; { $z = 2.5 } $z }
+sub loop { my $s = 0; for my $i (1 .. 3) { my ($t, $u); $t = $i * 0.5; $u = $t + $s; $s = $u } $s }
+print f(), " ", g(1), " ", h(), " ", w(), " ", z(), " ", loop(), "\n";
+EOF
+my $decls_out = "4 2.5 1.5 1.5 2.5 3\n";
+chomp( $loops_out, $captures_out, $signatures_out, $decls_out );    # as ctest does
 
 ctest(1, '^'.quotemeta($loops_out).'$', "CC,-O1,-ftype-infer", $base, $loops,
       "typed loops, calls and copy-back");
@@ -115,3 +126,25 @@ SKIP: {
   ctest(3, '^'.quotemeta($signatures_out).'$', "CC,-O2,-ftype-infer", $base, $signatures,
         "signatures, lexical subs, chained comparisons");
 }
+ctest(4, '^'.quotemeta($decls_out).'$', "CC,-O2", $base, $decls,
+      "declarations assigned before a read");
+
+# Native arrays of numbers, and the arrays which may not be native: passed
+# as sub argument, with $#len, with a variable index, captured by a closure
+# which stores a string, and with a reference to an element.
+my $natives = <<'EOF';
+my (@n, @i, @arg, @len, @var, @clo, @ref);
+BEGIN { @n = (0, 1.5, 2.5); @i = (1, 2, 3); @arg = (1.5, 2); @len = (1.5, 2); @var = (1.5, 2); @clo = (1.5, 2); @ref = (1.5, 2) }
+sub inc { $_[0] = "str" }
+sub num { my $x = 2.0; $n[1] = - $x / 4; $n[2] -= $x * $n[0]; $n[0] += 0.25; $n[1] + $n[2] + $n[0] }
+sub int3 { $i[0] = $i[1] + $i[2]; $i[2] -= 1; $i[0] * $i[2] }
+sub last_store { $n[2] = $n[1] * 2 }
+inc($arg[0]);
+my $k = 1; my $l = $#len;
+my $c = sub { $clo[0] = "c" }; $c->();
+my $r = \$ref[1]; $$r = "r";
+print num(), " ", int3(), " ", last_store(), " $n[0] $n[1] $n[2] $i[0] $i[1] $i[2] ",
+  "$arg[0] $l $var[$k] $clo[0] $ref[1]\n";
+EOF
+ctest(5, '^'.quotemeta("2.25 10 -1 0.25 -0.5 -1 5 2 2 str 1 2 c r").'$', "CC,-O2", $base,
+      $natives, "native arrays");

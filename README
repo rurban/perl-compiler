@@ -151,6 +151,31 @@ fail in mysterious ways and give wrong answers rather than just crash
 in boring ways. CC is still on the experimental level. Please use your 
 test suite.
 
+With -O2 (-ftype-infer, since perl 5.18) the types need not be declared.
+A flow analysis as in the Stalin Scheme compiler infers the int and num
+lexicals of each sub, and a whole-program analysis the lexical arrays
+of numbers, which are compiled to static C arrays. Lexicals which may be
+changed behind the back of the compiled code, e.g. tied, referenced,
+passed to a sub or captured by a closure, are never typed. -Dy shows
+the inferred types in the C file.
+
+Benchmarks of t/nbody.pl 500000 and t/spectralnorm.pl 1200, user CPU
+seconds, best of 3, compiled with cc_harness (gcc -O2):
+
+                       perl   CC -O1  CC -O2,       CC -O2
+                                      -fno-type-infer
+  cperl5.32.0-nt
+    nbody              4.90   1.24    1.23          0.51
+    spectral-norm      4.82   2.87    2.96          2.59
+  perl5.44.0-nt
+    nbody              3.80   1.93    1.87          0.64
+    spectral-norm      4.66   3.35    3.20          3.00
+
+nbody with -O2 is 6-10x faster than perl and 2.4-3x faster than -O1,
+with its seven arrays as native C arrays. spectral-norm calls a sub in
+its inner loop, whose arguments and result are not inferred yet.
+t/cc_bench.t tests both with smaller sizes.
+
 If your program uses classes which define methods (or other subs which
 are not exported and not apparently used until runtime) then you'll
 need to use -u compile-time options (see the NOTES file) to force the

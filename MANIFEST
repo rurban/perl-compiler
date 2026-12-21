@@ -171,6 +171,7 @@ t/c_o2.t
 t/c_o3.t
 t/c_o4.t
 t/cc.t
+t/cc_bench.t
 t/cc_infer.t
 t/cc_last.t
 t/cc_o1.t
@@ -300,6 +301,7 @@ t/modules.t
 t/moose-test.pl
 t/mymodules
 t/native.t
+t/nbody.pl
 t/nowarn.pl
 t/o.t
 t/perlall-modules.sh
@@ -310,6 +312,7 @@ t/regex-dna.pl
 t/release-testing.sh
 t/signatures.t
 t/sigs.t
+t/spectralnorm.pl
 t/stash.t
 t/stashes.t
 t/test10
