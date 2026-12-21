@@ -15,6 +15,9 @@
           They are compiled to static C arrays of NV or IV. nbody 2.3-3.1x
           faster than with -O1, 6.5-9.8x faster than perl.
         * CC: inlined $lex[const] (aelemfast_lex) and sqrt of a C number.
+        * CC: no store of the dead op temporaries at the end of a basic
+          block, and of the temporaries and the lexicals typed by
+          -ftype-infer at the end of a sub.
         * CC: fixed the value of a block, the last lexical of a map block,
           which was cleared by pp_leave before it was pushed. Fixed the
           FREETMPS before map and grep with -O2, which freed their list.

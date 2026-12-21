@@ -948,9 +948,18 @@ sub invalidate_lexicals {
 
 sub reload_lexicals {
   my $lex;
+  # The LOGOPs reload before they pop and write back the shadow stack
+  my %live = map { ( $_ => 1 ) } grep { ref } @stack;
   foreach $lex (@pad) {
     next unless ref($lex);
     my $type = $lex->{type};
+    # An op target is dead at the end of a basic block, if not on the
+    # shadow stack. No store of its C variable.
+    if ( $type == T_UNKNOWN and $lex->{flags} & TEMPORARY and !$live{$lex} ) {
+      $lex->{flags} &= ~( VALID_INT | VALID_UNSIGNED | VALID_NUM | VALID_STR );
+      $lex->{flags} |= VALID_SV;
+      next;
+    }
     if ( $type == T_INT ) {
       $lex->as_int;
     }
@@ -2389,8 +2398,10 @@ sub load_pad {
     my $flags  = 0;
     my $name   = "tmp";
     my $class  = B::class($namesv);
-    if ( !defined($namesv) || $class eq "SPECIAL" ) {
-      # temporaries have &PL_sv_undef instead of a PVNV for a name
+    if ( !defined($namesv) || $class eq "SPECIAL"
+         || ( $class eq "PADNAME" && !length( $namesv->PV // '' ) ) ) {
+      # temporaries have &PL_sv_undef instead of a PVNV for a name, since
+      # 5.22 a PADNAME without a name
       $flags = VALID_SV | TEMPORARY | REGISTER;
     }
     else {
@@ -4056,7 +4067,15 @@ sub pp_enterwrite { pp_entersub(@_) }
 sub pp_leavesub {
   my $op = shift;
   my $ppname = "pp_" . $op->name;
-  write_back_lexicals() unless $skip_lexicals{$ppname};
+  # Not the temporaries, which are only read from the stack, and not the
+  # lexicals typed by -ftype-infer, which are not seen after their scope.
+  # The returned values are written back from the stack.
+  foreach my $lex (@pad) {
+    next unless ref $lex;
+    next if $lex->{flags} & TEMPORARY
+      or $flow_types and defined $lex->{targ} and $flow_types->[ $lex->{targ} ];
+    $lex->write_back;
+  }
   write_back_stack()    unless $skip_stack{$ppname};
   # 5.10 pp_leavesub returns 0 itself for a sort sub (CxMULTICALL).
   # Checking PERLSI_SORT would wrongly skip leavesub for subs called from
