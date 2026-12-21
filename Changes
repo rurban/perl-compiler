@@ -38,6 +38,13 @@
           test. issue24.t deleted the a.out of e_perlcc.t.
           modules.t: no shell quotes in the --Wc option for -flto and
           MSWin32, with IPC::Run perlcc got them as input file.
+        * C: save the signature op of cperl subs with signature, CvSIGOP.
+          Without it the multi dispatch had no param types, and compiled
+          multi subs and methods always called the same candidate
+          (cperl #456). New multi dispatch test in t/cperl.t.
+        * t/cc_last.t: skip in the core with an installed
+          <sitearch>/Opcodes.pm, as the other CC tests: B::CC loaded the
+          XS Opcodes of the installed perl, the handshake failed (cperl #455).
 
 1.58_02 2026-12-20 rurban
         * C: the GV backref of a CV as weak backref, without the extra
