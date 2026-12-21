@@ -292,10 +292,15 @@ sub B::Stackobj::Padsv::as_obj {
   return $p[ $obj->{targ} ];
 }
 
+# A typed lexical is loaded at the end of each basic block, also when it is
+# not yet or not anymore in scope. Then its undef SV is 0, without warning.
 sub B::Stackobj::Padsv::load_int {
   my $obj = shift;
   if ( $obj->{flags} & VALID_NUM ) {
     runtime("$obj->{iv} = $obj->{nv};");
+  }
+  elsif ( $obj->{type} == T_INT or $obj->{type} == T_NUM ) {
+    runtime("$obj->{iv} = SvOK($obj->{sv}) ? SvIV($obj->{sv}) : 0;");
   }
   else {
     runtime("$obj->{iv} = SvIV($obj->{sv});");
@@ -304,9 +309,21 @@ sub B::Stackobj::Padsv::load_int {
 }
 
 sub B::Stackobj::Padsv::load_double {
-  my $obj = shift;
-  $obj->write_back;
-  runtime("$obj->{nv} = SvNV($obj->{sv});");
+  my $obj   = shift;
+  my $flags = $obj->{flags};
+  # The int is the value of an int lexical, or of a pending store
+  if ( $flags & VALID_INT and ( $obj->{type} == T_INT or !( $flags & VALID_SV ) ) ) {
+    runtime( sprintf( "$obj->{nv} = %s$obj->{iv};",
+                      $flags & VALID_UNSIGNED ? "(UV)" : "" ) );
+  }
+  elsif ( $obj->{type} == T_INT or $obj->{type} == T_NUM ) {
+    $obj->write_back;
+    runtime("$obj->{nv} = SvOK($obj->{sv}) ? SvNV($obj->{sv}) : 0;");
+  }
+  else {
+    $obj->write_back;
+    runtime("$obj->{nv} = SvNV($obj->{sv});");
+  }
   $obj->{flags} |= VALID_NUM | SAVE_NUM;
 }
 

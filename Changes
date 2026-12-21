@@ -4,6 +4,13 @@
 	and worked quite fine with Perl 5.6 and 5.8.
 
 1.58_03 2026-12-20 rurban
+        * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
+          compiler infers the int and num lexicals of each sub from the
+          type sets of all assigned values. -Dy prints the type sets.
+        * CC: fixed stale C variables of lexicals after an inlined store
+          to their SV on the perl stack, with $x += ($c ? 1 : 2) and
+          $x ||= 1. ++ of a num lexical truncated it to an integer. No
+          uninitialized warnings for typed lexicals out of scope.
         * C: skip the freed CVs of the cperl 5.30 import@ GVs when saving
           the main file subs of skipped packages, which died with "Can't
           locate object method XSUB via package B::PV" (#309, #330).
