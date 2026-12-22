@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 7;
+plan tests => 8;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -206,8 +206,8 @@ ctest(6, '^'.quotemeta("6 1.02 7 4.5 4.5 144.5 2.5 1.5z xz 3 st f3 4m 9 5 4 neg 
       $ipo, "types of arguments and return values");
 
 # The closed subs which only compute numbers are C functions, called
-# directly: with native arrays, nested, with the line of an error. Not with
-# an integer lexical or a branch, and not a call with any other argument.
+# directly: with native arrays, nested, with the line of an error. Not a
+# call with any other argument.
 my $direct = <<'EOF';
 use strict;
 my (@v, @c);
@@ -235,3 +235,68 @@ print "$h @l $far $str ", both(3.0), " ", neg(2.0), " ", cnt(1.5), " ", cnt(2.5)
 EOF
 ctest(7, '^'.quotemeta("5.5 2.25 4.5 2.75 4 1 -0.5 7.5 20 9 1.25 6 3 5 3 5 4 1 Can't take sqrt of -9 s2!").'$', "CC,-O2", $base,
       $direct, "direct C calls of closed subs");
+
+# Direct subs with branches, loops and integers, with the errors of perl.
+# Not with a do while, a label, a redo, a call of itself, a string, or a
+# logical op whose value is assigned to later. $_ is an integer at the begin
+# of the body of a loop or map over a range of numbers: not after a call
+# or an assignment, with a redo, or with a range of strings.
+my $control = <<'EOF';
+use strict;
+our $done;
+sub w1 { my $n = $_[0]; my $s = 0.5; my $i = 0; while ($i < $n) { $s += $i * 0.5; $i++; } $s }
+sub f1 { my $n = $_[0]; my $s = 0.5; for (my $i = 0; $i < $n; $i++) { next if $i == 3; last if $s > 100.0; $s += $i * 0.5; } $s }
+sub e1 { my $n = $_[0]; my $s = 0.5; for my $i (1 .. $n) { $s += $i * 0.5 } $s }
+sub c1 { my $x = $_[0]; my $y = $_[1]; if ($x < $y) { return $y - $x } elsif ($x == $y) { return 0.0 } else { $x -= $y } $x * 2 }
+sub c2 { my $x = $_[0]; $x < 0.0 ? -$x : $x }
+sub u1 { my $x = $_[0]; my $s = 1.5; until ($x <= 0) { $s *= 2; $x-- } unless ($s > 5) { $s = 5.5 } $s }
+sub i1 { use integer; my $a = $_[0] * 7 + $_[1]; my $b = $a / 3 - $a % 5; -$b * 2 }
+sub m1 { my $a = $_[0]; my $b = $_[1]; my $m = $a % $b; my $p = $a ** 2; $m + $p }
+sub l1 { my $a = $_[0]; my $b = $_[1]; my $r = ($a > 0.0 && $b > 0.0) ? $a * $b : 0.0; my $t = $a || $b; $r + $t }
+sub g1 { my $n = $_[0]; my $c = 0; my $i = 0; while (1) { $i++; next if $i % 2; last if $i > $n; $c += $i; } $c }
+sub n1 { my $n = $_[0]; my $m = $_[1]; my $s = 0.0; for my $i (1 .. $n) { for my $j ($i .. $m) { next if $j == 2; $s += $i * $j * 0.5 } } $s }
+sub d1 { my $a = $_[0]; my $b = $_[1]; my $q = $a / $b; $q }
+sub p1 { my $x = $_[0]; my $y = $x; $y++; my $z = $y--; $z + $y * 0.5 }
+sub ov { use integer; my $big = $_[0] * $_[0] * $_[0]; $big + $_[0] ** 3 }
+sub cmp3 { my $a = $_[0]; my $b = $_[1]; ($a <=> $b) * 2 }
+sub rng { my $a = $_[0]; my $b = $_[1]; my $s = 0; for my $i ($a .. $b) { $s += $i } $s }
+sub dw { my $n = $_[0]; my $s = 0.5; do { $s += $n; $n-- } while ($n > 0); $s }
+sub lb { my $n = $_[0]; my $s = 0.5; O: for my $i (1 .. $n) { for my $j (1 .. $n) { next O if $j > $i; $s += $j } } $s }
+sub rd { my $n = $_[0]; my $s = 0.5; my $once = 0; for my $i (1 .. $n) { $s += $i; if ($i == 2 and !$once) { $once = 1; redo } } $s }
+sub fact { my $n = $_[0]; $n < 2 ? 1 : $n * fact($n - 1) }
+sub strs { my $n = $_[0]; my $s = $n . "0"; $s + 0.5 }
+sub alias { my ($c, $x, $y) = @_; ($c ? $x : $y) + ($x = 3.5) }
+sub nancmp { my ($a, $b) = @_; my $c = $a <=> $b; defined $c ? $c + 0.5 : -9.5 }
+sub tri { use integer; my $s = $_[0] + $_[1]; ($s ** 2 + $s) / 2 }
+sub twice { $_[0] * 2 }
+sub half { $_[0] / 2 }
+sub len { $_[0] . "" }
+sub bump { $_ = 2.5 }
+sub rows { my $n = $_[0]; my @r = map { my ($i, $t) = ($_, 0); $t += tri($i, $_) for 0 .. 2; $t } 0 .. $n; "@r" }
+sub first { my $n = $_[0]; my @r = grep { my $k = $_; tri($k, 1) % 2 } 1 .. $n; "@r" }
+sub clob { my $t = 0; for (1 .. 2) { bump(); $t += twice($_) } $t }
+sub assigned { my $t = 0; for (1 .. 2) { $_ = $_ * 1.5; $t += half($_) } $t }
+sub redone { my $t = 0; for (1 .. 2) { my $x = $_; if (!$done) { $done = 1; $_ = "7.5"; redo } $t += twice($x) } $t }
+sub strrange { my $t = ""; for ('a' .. 'c') { $t .= len($_) } $t }
+sub arr { my @a = (1.5, "2x", 3); my $t = ""; for (@a) { $t .= len($_) } $t }
+sub numrange { my $t = 0; my $from = 1.5; for ($from .. 3.5) { $t += twice($_) } $t }
+sub err { $@ =~ /^(.*) at .* line (\d+)\.$/ ? "$1 $2" : $@ }
+print join(" ", w1(5), f1(9), e1(4), c1(1.5, 2.0), c1(2.0, 2.0), c1(5.5, 2.0), c2(-1.5), c2(2.5), u1(3), u1(0)), "\n";
+print join(" ", i1(5, 3), i1(-7, 2), m1(7, 3), m1(-7, 3), m1(7, -3), l1(1.5, 2.0), l1(0.0, 2.5), l1(-1.5, 2.0), g1(9), n1(3, 4), d1(1.0, 4.0), p1(3)), "\n";
+print join(" ", ov(3000000), ov(-5), cmp3(1, 2), cmp3(2, 2), cmp3(3, 2), rng(1, 4), rng(-2, 2), rng(3, 1)), "\n";
+print join(" ", dw(3), lb(3), rd(3), fact(5), strs(2), alias(1, 1.5, 2.5), alias(0, 1.5, 2.5), nancmp(1.5, 2.5), nancmp(9**9**9 - 9**9**9, 1.5)), "\n";
+print join(" ", rows(2), first(6), clob(), assigned(), redone(), strrange(), arr(), numrange()), "\n";
+sub idiv { use integer; my $a = $_[0]; my $q = $a / $_[1]; $q + $a % $_[1] }
+print join(", ", idiv(7, 2), (eval { idiv(1, 0) } // err()), (eval { m1(1, 0) } // err()), (eval { i1(1, 0); "ok" } // err())), "\n";
+EOF
+my $control_out = <<'EOF';
+5.5 17 5.5 0.5 0 7 1.5 2.5 12 5.5
+-18 26 50 51 47 4.5 2.5 -1.5 20 21.5 0.25 5.5
+8553255926290448383 -250 -2 0 2 10 0 0
+6.5 10.5 8.5 120 20.5 7 6 -0.5 -9.5
+4 10 19 1 4 5 10 2.25 19 abc 1.52x3 12
+4, Illegal division by zero 45, Illegal modulus zero 10, ok
+EOF
+chomp $control_out;
+ctest(8, '^'.quotemeta($control_out).'$', "CC,-O2", $base,
+      $control, "direct subs with branches, loops and integers");

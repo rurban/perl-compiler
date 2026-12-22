@@ -21,10 +21,26 @@
           my $n = shift and my $e = energy() are typed. A lexical passed
           to a sub which only reads its arguments keeps its type.
           -Dy prints the closed subs.
-        * CC -O2: direct C calls. A closed sub which only computes numbers,
-          without a branch or loop, is also compiled to a C function
+        * CC -O2: direct C calls. A closed sub which only computes numbers
+          is also compiled to a C function
           static NV direct1_name(pTHX_ NV a0), and called directly, without
           the perl stack and a sub context. -Dy prints the direct subs.
+        * CC -O2: direct subs with integers, branches and loops: IV
+          arguments, lexicals and return values, the ops of use integer,
+          %, **, ++, --, the comparisons, !, &&, ||, ?:, if, unless, while,
+          until, for (;;), for my $i ($from .. $to), next, last and
+          return. With the errors of perl for an integer division by
+          zero, a modulus zero and a range outside of the integers.
+        * CC -O2: a sub with a use or no in it is closed too: the saved
+          BEGIN block holds a refcount of it as its outer sub, eval_A of
+          spectral-norm with use integer was never closed.
+        * CC -O2: more types. $#array is an int, my ($x, $y) = ($v, $w);
+          types its lexicals, and $_ is an int at the begin of each
+          iteration of for, map and grep over a range of numbers, as in
+          map { my $i = $_; f($i, $_) for 0 .. $n; } 0 .. $n. A lexical or
+          $_ with a number in its SV is passed to a direct sub.
+          spectral-norm is now 4.9-5.8x faster than perl.
+        * CC: fixed the C name of a lexical $_[0] of a sub inlined by cperl.
         * CC -O2: fixed the type of a lexical passed to a sub which passes
           on its $_[0] to a sub modifying it, and a symbol table hash
           accessed as $main::{name} (multideref).
