@@ -754,12 +754,9 @@ sub cc_harness_msvc {
 
     # another ldopts bug: ensure Win32CORE gets added.
     if (index($link, "Win32CORE") < 0) {
-        my $archdir = $ENV{PERL_CORE} ? "../.." : $Config{archlib};
-        my $win32core = "-L$archdir/lib/auto/Win32CORE -lWin32CORE";
-        if (-e "$archdir/lib/auto/Win32CORE/Win32CORE.a") {
-            $win32core = "$archdir/lib/auto/Win32CORE/Win32CORE.a";
-        }
-        $link .= " $win32core";
+        my $archdir = $ENV{PERL_CORE} ? "../../lib" : $Config{archlibexp};
+        my $win32core = "$archdir/auto/Win32CORE/Win32CORE$Config{lib_ext}";
+        $link .= " $win32core" if -e $win32core;
     }
     if ($Config{usecperl}) {
         $link .= " cperl5$Config{PERL_VERSION}.lib";
@@ -849,12 +846,11 @@ print OUT <<'!NO!SUBS!';
     # another ldopts bug: ensure Win32CORE gets added, before -lperl
     if (is_winlike()) {
         if (index($ldopts, "Win32CORE") < 0) {
-           my $archdir = $ENV{PERL_CORE} ? "../.." : $Config{archlib};
-           my $win32core = "-L$archdir/lib/auto/Win32CORE -lWin32CORE";
-           if (-e "$archdir/lib/auto/Win32CORE/Win32CORE.a") {
-               $win32core = "$archdir/lib/auto/Win32CORE/Win32CORE.a";
-           }
-           if ($ldopts =~ m{ (-lc?perl)}) {
+           # not with mingw, there Win32CORE is in the perl dll [GH #430]
+           my $archdir = $ENV{PERL_CORE} ? "../../lib" : $Config{archlibexp};
+           my $win32core = "$archdir/auto/Win32CORE/Win32CORE$Config{lib_ext}";
+           if (!-e $win32core) {
+           } elsif ($ldopts =~ m{ (-lc?perl)}) {
                $ldopts =~ s{ (-lc?perl)}{ $win32core $1};
            } else {
                $ldopts .= " $win32core";
@@ -924,7 +920,8 @@ print OUT <<'!NO!SUBS!';
         }
     }
     # the ldopts have it already. ld: warning: ignoring duplicate libraries
-    unless ( "$command $ldopts" =~ m{( -lc?perl|/CORE\/libperl)} ) {
+    # strawberry: "C:\strawberry\perl\lib\CORE\libperl542.a"
+    unless ( "$command $ldopts" =~ m{( -lc?perl|[\\/]CORE[\\/]libc?perl)} ) {
         if ($Config{usecperl} and $libperl =~ /libcperl/) {
             $ldopts .= " -lcperl";
         } else {

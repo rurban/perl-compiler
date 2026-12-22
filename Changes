@@ -52,6 +52,12 @@
           weak backref of a CV to its GV only once: the cloned thread
           panicked in magic_killbackrefs when it was destroyed.
           New B::PADNAME::OUTERPN.
+        * perlcc, cc_harness, t: fixed linking with mingw, Strawberry Perl
+          (#430). Link Win32CORE only if its static archive exists, with
+          mingw it is in the perl dll: "cannot find -lWin32CORE". Accept
+          the libperl of ldopts with backslashes: "cannot find -lperl".
+          The tests took every MSWin32 compiler for MSVC, gcc failed with
+          -Od and -out:.
 
 1.58_02 2026-12-20 rurban
         * C: the GV backref of a CV as weak backref, without the extra
