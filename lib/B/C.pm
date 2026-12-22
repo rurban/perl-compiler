@@ -8700,8 +8700,9 @@ _EOT15
            ];
     }
 
+    # perlpath may not exist, e.g. with only versioned perls installed
     print sprintf(qq{    sv_setpv_mg(get_svs("\030", GV_ADD|GV_NOTQUAL), %s); /* \$^X */\n},
-                  cstring($Config{perlpath}));
+                  cstring(-x $Config{perlpath} ? $Config{perlpath} : $^X));
     print <<'EOT';
     TAINT_NOT;
 
