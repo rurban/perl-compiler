@@ -267,6 +267,7 @@ t/issue394.t
 t/issue400.t
 t/issue403.t
 t/issue409.t
+t/issue419.t
 t/issue42.t
 t/issue427.t
 t/issue434.t

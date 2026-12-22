@@ -3812,6 +3812,12 @@ sub B::PADNAME::save {
   my $cstr = cstring($str); # a 5.22 padname is always utf8
   my $len = $pn->LEN;
   my $alignedlen = 8*(int($len / 8)+1); # 5 -> 8, 9 -> 16
+  my $outersym; # saved first, it may add to the same section
+  if ($PERL522 and $flags & 1) { # PADNAMEf_OUTER
+    my ($outer) = $pn->OUTERPN;
+    $outersym = $outer->save($fullname) if $outer and $$outer != $$pn;
+    undef $outersym unless $outersym and $outersym =~ /^&padname_\d+_list\[/;
+  }
   my $struct_name = "my_padname_with_str_".$alignedlen;
   my $pnsect = $padnamesect{$alignedlen};
   if (!$pnsect) {
@@ -3829,9 +3835,13 @@ sub B::PADNAME::save {
   #  if $] >= 5.037009 and $flags & 0x20; # PADNAMEf_FIELD
   $pnsect->comment( "pv, ourstash, type, ".($] >= 5.037009 ? "fieldinfo, " : "")
                     ."low, high, refcnt, gen, len, flags, str");
-  my $pnstr = "((char*)$s)+STRUCT_OFFSET(struct $struct_name, xpadn_str[0])";
+  # The name of an outer lexical is the buffer of its declaring padname, as
+  # with newPADNAMEouter. padname_dup recursed endlessly into a name pointing
+  # to its own buffer, with fork on windows or a new thread. #419
+  my $pnbuf = $outersym || $s;
+  my $pnstr = "((char*)$pnbuf)+STRUCT_OFFSET(struct $struct_name, xpadn_str[0])";
   if (IS_MSVC) {
-    $pnstr = sprintf("((char*)$s)+%d", $Config{ptrsize} * 3 + 5);
+    $pnstr = sprintf("((char*)$pnbuf)+%d", $Config{ptrsize} * 3 + 5);
   }
   $pnsect->add( sprintf
       ( "%s, %s, {%s}, %s%u, %u, %s, %i, %u, 0x%x, %s",
@@ -4411,7 +4421,18 @@ sub B::RV::save {
     # 5.22 has a wrong RV->FLAGS (https://github.com/perl11/cperl/issues/63)
     my $flags = $sv->FLAGS;
     # not a GV but a ROK IV (21). But keep a readonly const ref (#269)
-    $flags = 0x801 | ($flags & (SVf_READONLY|SVf_PROTECT)) if $flags & 9 and $PERL522;
+    my $weaken;
+    if ($flags & 9 and $PERL522) {
+      # Keep a weak ref weak, its target is saved with the backref magic to it.
+      # As strong ref it could not be destroyed in a thread. #419
+      my $weak = $flags & 0x80000000; # SVprv_WEAKREF
+      if ($weak and ref($sv->RV) =~ /^B::(?:HV|GV)$/) {
+        # The backrefs of hashes and globs are not saved, weaken it at init.
+        $weaken = !($flags & SVf_READONLY);
+        $weak = 0;
+      }
+      $flags = 0x801 | $weak | ($flags & (SVf_READONLY|SVf_PROTECT));
+    }
     # 5.10 has no struct xrv anymore, just sv_u.svu_rv. static or dynamic?
     # initializer element is computable at load time
     my $s = "sv_list[".($svsect->index + 1)."]";
@@ -4429,6 +4450,9 @@ sub B::RV::save {
         $init->add( "$s.sv_u.svu_rv = (SV*)$rv;" ) ;
       }
     }
+    # sv_rvweaken drops the refcount of the weak ref, which was not counted
+    $init2->add( "SvREFCNT_inc_simple_void_NN((SV*)$rv);",
+                 "sv_rvweaken(&$s);" ) if $weaken;
     return savesym( $sv, "&".$s );
   }
   else {
@@ -5389,7 +5413,7 @@ sub B::CV::save {
     $gv->save;
     if ($PERL514) { # FIXME 5.18.0 with lexsubs
       # XXX gvcv might be PVMG
-      $init->add( sprintf( "CvGV_set((CV*)%s, (GV*)%s);", $sym, objsym($gv)) );
+      $init->add( sprintf( "my_cvgv_set(aTHX_ (CV*)%s, (GV*)%s);", $sym, objsym($gv)) );
       # Since 5.13.3 and CvGV_set there are checks that the CV is not RC (refcounted).
       # Assertion "!CvCVGV_RC(cv)" failed: file "gv.c", line 219, function: Perl_cvgv_set
       # We init with CvFLAGS = 0 and set it later, as successfully done in the Bytecode compiler
@@ -7277,11 +7301,49 @@ EOT
   # Perl_sv_add_backref is not exported. A weak backref without refcnt,
   # also as list if there are already others. #390
   print <<'EOT' if $] >= 5.014;
+/* A CV twice in the weak backrefs of its GV cannot be destroyed, as with
+   the cloned GVs of a thread, or with fork on windows. #419 */
+PERL_STATIC_INLINE bool
+my_has_backref(pTHX_ SV *tsv, SV *sv) {
+  MAGIC *mg = SvMAGICAL(tsv) ? mg_find(tsv, PERL_MAGIC_backref) : NULL;
+  SV *obj = mg ? mg->mg_obj : NULL;
+  if (!obj)
+    return FALSE;
+  if (obj == sv)
+    return TRUE;
+  if (SvTYPE(obj) == SVt_PVAV) {
+    SSize_t i;
+    for (i = AvFILLp((AV*)obj); i >= 0; i--) {
+      if (AvARRAY((AV*)obj)[i] == sv)
+        return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+#ifndef CvNAMED
+#  define CvNAMED(cv) 0
+#endif
+/* CvGV_set would add the weak backref again, which GV::save already added. */
+PERL_STATIC_INLINE void
+my_cvgv_set(pTHX_ CV *cv, GV *gv) {
+  if (!CvNAMED(cv) && !SvANY(cv)->xcv_gv_u.xcv_gv
+      && isGV_with_GP(gv) && GvCV(gv) == cv
+      && my_has_backref(aTHX_ (SV*)gv, (SV*)cv))
+    SvANY(cv)->xcv_gv_u.xcv_gv = gv;
+  else
+    CvGV_set(cv, gv);
+}
+
 PERL_STATIC_INLINE void
 my_add_backref(pTHX_ SV *tsv, SV *sv) {
-  MAGIC *mg = SvMAGICAL(tsv) ? mg_find(tsv, PERL_MAGIC_backref) : NULL;
+  MAGIC *mg;
   SV **svp;
   AV *av;
+  /* newCONSTSUB added the backref of its CV already */
+  if (my_has_backref(aTHX_ tsv, sv))
+    return;
+  mg = SvMAGICAL(tsv) ? mg_find(tsv, PERL_MAGIC_backref) : NULL;
   if (!mg)
     mg = sv_magicext(tsv, NULL, PERL_MAGIC_backref, &PL_vtbl_backref, NULL, 0);
   svp = &(mg->mg_obj);
