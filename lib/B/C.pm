@@ -6308,7 +6308,6 @@ sub B::AV::save {
       $avcogsect{ $n } = new B::C::Section($name, \%symtable, 0) unless exists $avcogsect{ $n };
       $avstaticsect = $avcogsect{ $n };
     }
-    my $sect = sprintf("&%s_list[%u]", $name, $avstaticsect->index + 1);
     # protect against duplicates
     $sym = savesym( $av, sprintf("(AV*)&sv_list[%u]", $svsect->index + 1));
 
@@ -6330,6 +6329,9 @@ sub B::AV::save {
       # $flags |= SVf_READONLY if $av_cow; # and turn on COW
       $alloc = substr($alloc,0,-2);
       $avstaticsect->add( $alloc );
+      # Only now: saving the elements may have added rows of the same size,
+      # e.g. the pad of a nested closure (cperl op/const-optree.t).
+      my $sect = sprintf("&%s_list[%u]", $name, $avstaticsect->index);
       $xpvavsect->add("Nullhv, {0}, $fill, $max, (SV**)$sect");
       $svsect->add(sprintf("&xpvav_list[%d], $u32fmt, 0x%x, {%s}",
                            $xpvavsect->index, $av->REFCNT, $flags,
@@ -6344,6 +6346,7 @@ sub B::AV::save {
       $xpvavsect->add($line);
       $svsect->add(sprintf("&xpvav_list[%d], $u32fmt, 0x%x, {0}",
                            $xpvavsect->index, $av->REFCNT, $flags));
+      $sym = savesym( $av, sprintf("(AV*)&sv_list[%u]", $svsect->index));
     }
   }
   elsif ($PERL514) {
