@@ -1147,8 +1147,11 @@ sub save_pv_or_rv {
             $savesym = save_hek($pv,$fullname,0);
             # warn "static shared hek: $savesym";
             # $savesym =~ s/&\(HEK\)(hek\d+)/&($1.hek_key)/;
-          } elsif ($B::C::cow and !$ITHREADS) {
-            # wrong in many cases but saves a lot of memory, only do this with -O2
+          } elsif ($B::C::cow and !$ITHREADS and $] < 5.035004) {
+            # wrong in many cases but saves a lot of memory, only do this with -O2.
+            # savepv() shares the buffer and its COW refcount between equal strings:
+            # once that drops to 0 an SV realloc()s the static buffer (5.44 op/pack.t).
+            # SVppv_STATIC (5.35.4) is no way out: newSVsv() rejects it on SVt_PV.
             $len = $cur+2;
             $pv .= "\000\001";
             $savesym = savepv($pv);
