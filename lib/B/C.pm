@@ -5197,7 +5197,9 @@ sub B::CV::save {
     $pvsym = save_hek($pv,$fullname,1);
     # XXX issue 84: we need to check the cv->PV ptr not the value.
     # "" is different to NULL for prototypes
-    $len = $cur ? $cur+1 : 0;
+    # The proto PV is set to a shared HEK_KEY below. With LEN > 0 sv_clear()
+    # free()s it when the sub is redefined (comp/proto.t, 5.44: munmap_chunk).
+    $len = 0;
     # TODO:
     # my $ourstash = "0";  # TODO stash name to bless it (test 16: "main::")
     if ($PERL522) {
