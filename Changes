@@ -137,9 +137,6 @@
           a makefile, compiles the new and changed non-core pure-perl
           modules with perlcc -m and the script with perlcc.
         * t/perlcc_m.t, t/buildcc.t
-        * t/cc_last.t: skip in the core with an installed
-          <sitearch>/Opcodes.pm, as the other CC tests: B::CC loaded the
-          XS Opcodes of the installed perl, the handshake failed (cperl #455).
         * C: fixed perl_clone of compiled code, with a new thread or with
           fork on windows. The name of an outer lexical pointed to its own
           static buffer, not to the declaring padname, padname_dup
