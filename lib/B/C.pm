@@ -2711,7 +2711,7 @@ sub B::SVOP::save {
     # 96 do not save a gvsv->cv if just checked for defined'ness
     my $gv = $op->sv;
     my $gvsv = svop_name($op);
-    if ($gvsv !~ /^DynaLoader::/) {
+    if ($gvsv !~ /^DynaLoader::/ and !gv_cv_in_mainfile($gv)) {
       warn "skip saving defined(&$gvsv)\n" if $debug{gv}; # defer to run-time
       $svsym  = '(SV*)' . $gv->save( 8 ); # ~Save_CV in B::GV::save
     } else {
@@ -2750,6 +2750,15 @@ sub B::SVOP::save {
   savesym( $op, "(OP*)&svop_list[$ix]" );
 }
 
+# #96 defers defined(&sub) to run time, but a sub defined in the main file
+# cannot be loaded then, e.g. sub Q::MODIFY_CODE_ATTRIBUTES (op/attrproto.t)
+sub gv_cv_in_mainfile {
+  my $gv = shift;
+  return 0 unless $mainfile and ref($gv) eq 'B::GV';
+  my $cv = $gv->CV;
+  return ($$cv and ref($cv) eq 'B::CV' and !$cv->XSUB and $cv->FILE and $cv->FILE eq $mainfile) ? 1 : 0;
+}
+
 sub B::PADOP::save {
   my ( $op, $level ) = @_;
   my $sym = objsym($op);
@@ -2772,7 +2781,7 @@ sub B::PADOP::save {
     my $sv = $pad[$ix];
     if ($sv and $$sv) {
       my $name = padop_name($op, curcv);
-      if ($skip_defined and $name !~ /^DynaLoader::/) {
+      if ($skip_defined and $name !~ /^DynaLoader::/ and !gv_cv_in_mainfile($sv)) {
 	warn "skip saving defined(&$name)\n" if $debug{gv}; # defer to run-time
       } else {
 	$sv->save("padop ". ($name ? $name : ''));
