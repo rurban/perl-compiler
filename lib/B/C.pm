@@ -2696,7 +2696,9 @@ sub B::SVOP::save {
   $level = 0 unless $level;
   my $svsym = 'Nullsv';
   # XXX moose1 crash with 5.8.5-nt, Cwd::_perl_abs_path also
-  if ($op->name eq 'aelemfast' and $op->flags & 128) { #OPf_SPECIAL
+  # Before 5.15 OPf_SPECIAL marked a lexical aelemfast; now that is aelemfast_lex,
+  # and a GV aelemfast may have OPf_SPECIAL too, e.g. FILE1->[0] (comp/parser.t)
+  if ($] < 5.015 and $op->name eq 'aelemfast' and $op->flags & 128) { #OPf_SPECIAL
     $svsym = '&PL_sv_undef'; # pad does not need to be saved
     warn sprintf("SVOP->sv aelemfast pad %d\n", $op->flags) if $debug{sv};
   } elsif ($op->name eq 'gv' and $op->next and $op->next->name eq 'rv2cv'
