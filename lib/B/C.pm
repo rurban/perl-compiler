@@ -463,6 +463,7 @@ my ($prev_op, $package_pv, @package_pv); # global stash for methods since 5.13
 my (%symtable, %cvforward, %lexwarnsym);
 my (%strtable, %stashtable, %hektable, %statichektable, %gptable, %cophhtable, %copgvtable);
 my @hints_values; # keeps saved %^H values alive, see B::COP::save
+my $core_gp_seeded; # see B::GV::save
 my (%xsub, %init2_remap);
 my ($warn_undefined_syms, $swash_init, $swash_ToCf);
 my ($staticxs, $outfile);
@@ -5666,6 +5667,16 @@ sub B::GV::save {
                    "\022" => 'PL_replgv',  # ^R
                   };
   my $is_coresym;
+  # GVs aliased to a core symbol share its GP, e.g. *English::ARG = *_.
+  # Core GVs are not saved via %gptable, so seed it once with the GPs of
+  # those created in init_main_stash(), before perl_init() runs.
+  unless ($core_gp_seeded++) {
+    no strict 'refs';
+    for my $s ("_", "@", "INC", "\010", "\022") {
+      my $cgv = svref_2object(\*{"main::$s"});
+      $gptable{0+$cgv->GP} = "GvGP($core_syms->{$s})" if $cgv->isGV_with_GP and $cgv->GP;
+    }
+  }
   # those are already initialized in init_predump_symbols()
   # and init_main_stash()
   for my $s (sort keys %$core_syms) {
