@@ -6916,10 +6916,8 @@ sub B::IO::save {
     # Note: all single-direction fp use IFP, just bi-directional pipes and
     # sockets use OFP also. But we need to set both, pp_print checks OFP.
     my $o = $io->object_2svref();
-    eval "require ".ref($o).";";
-    my $fd = $o->fileno();
-    # use IO::Handle ();
-    # my $fd = IO::Handle::fileno($o);
+    # the IO may be blessed into any class (overload.t: refsgalore), not just IO::File
+    my $fd = CORE::fileno($o);
     my $i = 0;
     foreach (qw(stdin stdout stderr)) {
       if ($io->IsSTD($_) or (defined($fd) and $fd == -$i)) {
@@ -8838,6 +8836,10 @@ sub walksymtable {
     no strict 'refs';
     $ref = $symref->{$sym};
     $fullname = "*main::".$prefix.$sym;
+    # A constant proxy (non-GV ref) named like a special block, e.g. use constant INIT => 5.
+    # Upgrading it to a GV segfaults perl 5.44 (gv_init_pvn steals the CV for PL_initav).
+    # The constant is already inlined at its call sites.
+    next if ref($ref) and $sym =~ /^(?:BEGIN|INIT|CHECK|UNITCHECK|END)$/;
     if ($sym =~ /::$/) {
       $sym = $prefix . $sym;
       if (svref_2object(\*$sym)->NAME ne "main::" && $sym ne "<none>::" && &$recurse($sym)) {
@@ -9240,14 +9242,17 @@ sub walkpackages {
 # e.g. sub IO::Handle::self {} or sub Regexp::DESTROY {} (#330, #309)
 # Do not save the whole package, as it might be used by the compiler itself.
 sub save_mainfile_subs {
-  my ( $symref, $prefix ) = @_;
+  my ( $symref, $prefix, $seen ) = @_;
   no strict 'refs';
+  # aliased stashes can contain themselves, e.g. *Foo::Bar:: = *Foo:: (op/method.t)
+  $seen ||= {};
+  return if $seen->{0+$symref}++;
   my $package = substr($prefix, 0, -2);
   for my $sym (sort keys %$symref) {
     if ( $sym =~ /::$/ ) {
       my $stash = $prefix . $sym;
       next if $stash eq 'main::' or $stash eq '<none>::' or $stash =~ /^B::(C|CC)::/;
-      save_mainfile_subs( \%{$stash}, $stash );
+      save_mainfile_subs( \%{$stash}, $stash, $seen );
     }
     elsif ( $prefix and !$include_package{$package} and defined &{$prefix.$sym} ) {
       my $cv = svref_2object( \&{$prefix.$sym} );
