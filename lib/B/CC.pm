@@ -517,6 +517,7 @@ my $declare_ref;     # Hash ref keyed by C variable type of declarations.
 
 my @pp_list;        # list of [$ppname, $runtime_list_ref, $declare_ref]
 		     # tuples to be written out.
+my @direct;         # the C functions of the closed subs, see direct_analysis
 
 my ( $init, $decl );
 
@@ -746,6 +747,24 @@ PP(pp_aelem_nolval)
 }
 ' if 0;
 
+  # the closed subs as C functions, see direct_analysis
+  foreach my $direct (@direct) {
+    my ( $proto, $vars, $lines, $value, $cops ) = @$direct;
+    print "\n$proto\n{\n";
+    print "\tNV ", join( ", ", map { "$_ = 0" } @$vars ), ";\n" if @$vars;
+    print "\tCOP * const oldcop = PL_curcop;\n" if $cops;
+    foreach my $line (@$lines) {
+      if ( ref $line ) {    # the line of an error
+        my $sym = objsym( $line->[0] );
+        print "\tPL_curcop = (COP*)$sym;\n" if $sym;
+      }
+      else {
+        print "\t$line\n";
+      }
+    }
+    print "\tPL_curcop = oldcop;\n" if $cops;
+    print "\treturn $value;\n}\n";
+  }
   foreach $ppdata (@pp_list) {
     my ( $name, $runtime, $declare ) = @$ppdata;
     print "\nstatic\nCCPP($name)\n{\n";
@@ -1340,6 +1359,8 @@ my %ipo_assign;        # $$aassign => [ pad indices ] of my (...) = @_
 my %ipo_claim;         # $$padsv => 1 for the lexicals of these
 my %ipo_arg;           # $$padsv => 1 for a lexical passed to a sub which only reads it
 my %ipo_holders;       # $$cv => { the stash entries and references to it }
+my %ipo_mark;          # $$entersub => the pushmark of a direct call
+my %direct_mark;       # $$pushmark => [ entersub, sub, arg ops ] of their calls
 my $ipo_self;          # the sub being inferred, if all its callers are known
 
 # Ops inlined by B::CC, with their result types
@@ -2398,7 +2419,9 @@ sub ipo_scan {
           # the lexicals passed as arguments
           my @lex = grep { $_ and $_->name eq 'padsv' and !( $_->private & OPpLVAL_INTRO ) }
             map { ipo_leaf( $_, $kids ) } @args;
-          push @{ $scan{calls} }, [ $user, $callee, \@args, \@lex ] if $callee;
+          my $mark = $kids->{$$user}->[0];
+          $mark = $kids->{$$mark}->[0] if $mark->name eq 'null';    # ex-list
+          push @{ $scan{calls} }, [ $user, $callee, \@args, \@lex, $mark ] if $callee;
           next;
         }
       }
@@ -2427,6 +2450,13 @@ sub ipo_scan {
     }
     elsif ( $name eq 'goto' ) {    # goto &f with our @_
       $complex = 1;
+    }
+    elsif ( $name eq 'multideref' ) {    # $_[0]->[1], f($_[0]), $main::{name}
+      foreach my $item ( $op->aux_list($cv) ) {
+        next unless ref $item eq 'B::GV' and $$item;
+        $complex = 1 if $is_args->($item);
+        $scan{open} ||= 'stash' if $item->NAME =~ /::\z/;
+      }
     }
     elsif ( $name eq 'rv2cv' or $name eq 'rv2gv' or $name eq 'rv2hv' ) {
       my $leaf = ipo_leaf( $kids->{$$op}->[-1], $kids );
@@ -2637,8 +2667,14 @@ sub ipo_analysis {
       or $cv->CvFLAGS & $lvalue
       or $cv->REFCNT != keys %{ $ipo_holders{$$cv} || {} };
     my $scan = $scan{$$cv};
+    my $nparams = 0;
+    foreach my $n ( map( { $_ + 1 } values %{ $scan->{param} } ),
+                    map { scalar @$_ } values %{ $scan->{assign} } ) {
+      $nparams = $n if $n > $nparams;
+    }
     $ipo{$$cv} = { name => $name{$$cv}, params => [], rest => 9**9**9, min => 9**9**9,
-                   ret => B::CC::TypeSet->new('ret'), reads => !$scan->{complex} };
+                   ret => B::CC::TypeSet->new('ret'), reads => !$scan->{complex},
+                   nparams => $nparams };
     %ipo_param  = ( %ipo_param,  %{ $scan->{param} } );
     %ipo_assign = ( %ipo_assign, %{ $scan->{assign} } );
     %ipo_claim  = ( %ipo_claim,  %{ $scan->{claim} } );
@@ -2648,9 +2684,10 @@ sub ipo_analysis {
     my $cv   = $func->[0];
     my $scan = $scan{$$cv} or next;
     foreach my $call ( @{ $scan->{calls} } ) {
-      my ( $op, $callee, $args, $lex ) = @$call;
+      my ( $op, $callee, $args, $lex, $mark ) = @$call;
       my $closed = $ipo{$$callee} or next;
       $ipo_call{$$op} = [ $closed, $args ];
+      $ipo_mark{$$op} = [ $mark, $op ] if $mark and $mark->name eq 'pushmark';
       if ( $closed->{reads} ) {
         $ipo_arg{$$_} = 1 for @$lex;
       }
@@ -2759,6 +2796,406 @@ sub ipo_fail {
   }
   my $self = $ipo{$$cv};
   $native_changed = 1 if $self and $self->{ret}->insert(FT_ANY);
+}
+
+=head2 direct_analysis
+
+With B<-ftype-infer> a closed sub, see L</ipo_analysis>, which only computes
+numbers is also compiled to a plain C function, with its arguments and its
+return value as C<NV>, and its lexicals as C variables:
+
+    static NV direct1_advance(pTHX_ NV a0);
+
+Its calls are compiled to calls of this C function, without the perl
+stack, without a sub context, and without a write-back of the C variables
+of the caller. Stalin calls all its procedures like this. The sub
+
+=over
+
+=item is called with at least the arguments it reads, which are all
+numbers, never with a list, and returns a number,
+
+=item has only lexicals which hold numbers, not only integers, which are
+computed as IV, or which are declared but not used,
+
+=item consists only of statements without any branch or loop, with
+constants, its lexicals and arguments, elements of native arrays, C<+>, C<->,
+C<*>, C</>, C<sqrt>, the negation of a num, assignments of these, and calls
+of other such subs.
+
+=back
+
+The arguments of a direct call are numeric constants, typed lexicals,
+elements of native arrays, and C<+>, C<->, C<*>, C</> of them. Any other call
+uses the sub compiled as every other sub. C<-Dy> prints the direct subs.
+
+=cut
+
+# The C variable of a lexical of a direct sub
+sub direct_local {
+  my ( $ix, $c ) = @_;
+  unless ( $c->{locals}->{$ix} ) {
+    my ( $pv, $outer ) = flow_padname( $c->{names}->[$ix] );
+    my $var     = $flow_var[$ix];
+    my @members = $var ? $var->members : ();
+    my $sv      = $flow_padsv[$ix];
+    die "lexical " . ( defined $pv ? $pv : $ix ) . "\n"
+      unless defined $pv and $pv =~ /^\$/ and !$outer
+      and @members and !grep( { $_ != FT_INT and $_ != FT_NUM } @members )
+      and grep( { $_ == FT_NUM } @members )
+      and ref $sv and $$sv and ref $sv ne 'B::SPECIAL' and $sv->REFCNT == 1
+      and !( $sv->FLAGS & ( SVs_GMG | SVs_SMG | SVs_RMG ) );
+    $c->{locals}->{$ix} = "d$ix";
+  }
+  return $c->{locals}->{$ix};
+}
+
+# A new C variable for a value. All values are computed in the order of
+# perl, the lexicals and elements are read when they are used, as aliases.
+sub direct_tmp {
+  my ( $c, $expr, $op ) = @_;
+  # $x = $a + $b stores into the lexical as its target, OPpTARGET_MY
+  my $ix = $op && $op->targ;
+  if ( $ix and $ix <= $#flow_padsv and defined( ( flow_padname( $c->{names}->[$ix] ) )[0] ) ) {
+    my $var = direct_local( $ix, $c );
+    push @{ $c->{lines} }, "$var = $expr;";
+    return $var;
+  }
+  my $tmp = "t" . ++$c->{tmps};
+  push @{ $c->{lines} }, "$tmp = $expr;";
+  return $tmp;
+}
+
+# my $x; of a typed lexical, or of one which is not used
+sub direct_intro {
+  my ( $ix, $c ) = @_;
+  my @users = grep {
+    $_->name ne 'padrange'
+      and !( $_->name eq 'padsv' and $_->private & OPpLVAL_INTRO
+             and ( $_->flags & OPf_WANT ) == OPf_WANT_VOID )
+  } @{ $flow_users[$ix] || [] };
+  direct_local( $ix, $c ) if @users;
+}
+
+# The C lvalue of a lexical or of an element of a native array:
+# [ lvalue, its C type, its value as NV ]
+sub direct_lvalue {
+  my ( $op, $c, $intro ) = @_;
+  while ( $op->name eq 'null' ) {
+    my @real = flow_real_kids($op);
+    die "lvalue\n" unless @real == 1;
+    $op = $real[0];
+  }
+  my $name = $op->name;
+  if ( $name eq 'padsv' ) {
+    my $private = $op->private;
+    die "lvalue padsv\n"
+      if $private & $OPpPAD_STATE or ( $private & OPpLVAL_INTRO and !$intro );
+    my $var = direct_local( $op->targ, $c );
+    return [ $var, 'NV', $var ];
+  }
+  if ( $name eq 'aelemfast_lex' or $name eq 'aelemfastlex_store' ) {
+    my $n = flow_native($op);
+    die "$name\n" unless $n and $n->{type};
+    my $elem = sprintf( "%s[%d]", $n->{sym}, native_index($op) );
+    return [ $elem, $n->{type}, $n->{type} eq 'IV' ? "((NV)$elem)" : $elem ];
+  }
+  die "lvalue $name\n";
+}
+
+sub direct_store {
+  my ( $lvalue, $expr, $c ) = @_;
+  push @{ $c->{lines} },
+    $lvalue->[1] eq 'NV' ? "$lvalue->[0] = $expr;" : "$lvalue->[0] = ($lvalue->[1])($expr);";
+  return $lvalue->[2];
+}
+
+# The C expression of the value of an op as NV. Dies with an op which is
+# not computed in C.
+sub direct_expr {
+  my ( $op, $c ) = @_;
+  my $name = $op->name;
+  my $kids = $flow_kids{$$op} || [];
+  if ( $name eq 'null' ) {
+    my @real = flow_real_kids($op);
+    die "null\n" unless @real == 1;
+    return direct_expr( $real[0], $c );
+  }
+  if ( $name eq 'const' ) {
+    my $type = flow_const($op);
+    die "const\n" unless $type == FT_INT or $type == FT_NUM;
+    my $sv = $op->sv;
+    $sv = $flow_padsv[ $op->targ ] unless $$sv;
+    my $value = $type == FT_INT ? sprintf( "%d", $sv->int_value ) : sprintf( "%.17g", $sv->NV );
+    die "const $value\n" unless $value =~ /^-?[0-9.]+(?:e[-+]?[0-9]+)?\z/;
+    $value .= ".0" if $value =~ /^-?[0-9]+\z/;
+    return "($value)";
+  }
+  if ( defined $ipo_param{$$op} ) {
+    return "a" . $ipo_param{$$op};
+  }
+  if ( $name eq 'padsv' or $name eq 'aelemfast_lex' ) {
+    # an operand, or an argument of a direct sub, which is passed by value
+    die "$name declaration\n" if $name eq 'padsv' and $op->private & OPpLVAL_INTRO;
+    return direct_lvalue( $op, $c )->[2];
+  }
+  if ( $name =~ /^(?:add|subtract|multiply|divide)\z/ and @$kids == 2 ) {
+    my $operator = { add => '+', subtract => '-', multiply => '*', divide => '/' }->{$name};
+    if ( $op->flags & OPf_STACKED ) {
+      my $lvalue = direct_lvalue( $kids->[0], $c );
+      my $right  = direct_expr( $kids->[1], $c );
+      return direct_store( $lvalue, "$lvalue->[2] $operator $right", $c );
+    }
+    my $left  = direct_expr( $kids->[0], $c );
+    my $right = direct_expr( $kids->[1], $c );
+    return direct_tmp( $c, "$left $operator $right", $op );
+  }
+  if ( $name eq 'negate' and @$kids == 1 ) {
+    # - of the integer 0 is 0, not -0.0
+    my @types = flow_ts( $kids->[0] )->members;
+    die "negate\n" unless @types == 1 and $types[0] == FT_NUM;
+    return direct_tmp( $c, "-" . direct_expr( $kids->[0], $c ), $op );
+  }
+  if ( $name eq 'sqrt' and @$kids == 1 ) {
+    my $arg = direct_tmp( $c, direct_expr( $kids->[0], $c ) );
+    push @{ $c->{lines} }, [ $c->{cop} ] if $c->{cop};
+    $c->{cops}++;
+    push @{ $c->{lines} },
+      "if ($arg < 0.0) Perl_croak(aTHX_ \"Can't take %s of %\" NVgf, \"sqrt\", $arg);";
+    return direct_tmp( $c, "Perl_sqrt($arg)", $op );
+  }
+  if ( $name eq 'sassign' and @$kids == 2 and !( $op->private & OPpASSIGN_BACKWARDS ) ) {
+    my $right = direct_expr( $kids->[0], $c );
+    return direct_store( direct_lvalue( $kids->[1], $c, 1 ), $right, $c );
+  }
+  if ( $name eq 'padsv_store' and @$kids and !( $op->private & $OPpPAD_STATE ) ) {
+    my $right = direct_expr( $kids->[0], $c );
+    my $var   = direct_local( $op->targ, $c );
+    return direct_store( [ $var, 'NV', $var ], $right, $c );
+  }
+  if ( $name eq 'aelemfastlex_store' and @$kids ) {
+    my $right = direct_expr( $kids->[0], $c );
+    return direct_store( direct_lvalue( $op, $c ), $right, $c );
+  }
+  if ( $name eq 'entersub' and $ipo_call{$$op} ) {
+    my ( $sub, $args ) = @{ $ipo_call{$$op} };
+    die "call of $sub->{name}\n" unless $sub->{direct} and @$args >= $sub->{nparams};
+    my @args = map { direct_expr( $_, $c ) } @$args;
+    $#args = $sub->{nparams} - 1;
+    $c->{dies} ||= $sub->{dies};
+    return direct_tmp( $c, direct_call_expr( $sub, @args ) );
+  }
+  die "$name\n";
+}
+
+sub direct_call_expr {
+  my ( $sub, @args ) = @_;
+  return sprintf( "%s(%s)", $sub->{direct}, join( ", ", @args ? "aTHX_ $args[0]" : "aTHX", @args[ 1 .. $#args ] ) );
+}
+
+sub direct_stmt {
+  my ( $op, $c ) = @_;
+  my $name = $op->name;
+  if ( ref $op eq 'B::COP' ) {
+    $c->{cop} = $op;
+  }
+  elsif ( $name eq 'null' ) {
+    my @real = flow_real_kids($op);
+    die "null statement\n" if @real > 1;
+    direct_stmt( $real[0], $c ) if @real;
+  }
+  elsif ( $name eq 'padrange' ) {
+    die "padrange\n"
+      unless ( $op->flags & OPf_WANT ) == OPf_WANT_VOID
+      and !( $op->flags & OPf_SPECIAL )
+      and $op->private & OPpLVAL_INTRO;
+    direct_intro( $_, $c ) for $op->targ .. $op->targ + ( $op->private & 0x7f ) - 1;
+  }
+  elsif ( $name eq 'list' and ( $op->flags & OPf_WANT ) == OPf_WANT_VOID ) {
+    # my ($x, $y); the padrange and the lexicals it replaces
+    foreach my $kid ( @{ $flow_kids{$$op} || [] } ) {
+      my $n = $kid->name;
+      next if $n eq 'pushmark' or $n eq 'padrange' and $kid->private & OPpLVAL_INTRO
+        and !( $kid->flags & OPf_SPECIAL );
+      die "list of $n\n"
+        unless $n eq 'padsv' and $kid->private & OPpLVAL_INTRO
+        and !( $kid->private & $OPpPAD_STATE );
+      direct_intro( $kid->targ, $c );
+    }
+  }
+  elsif ( $name eq 'padsv' and $op->private & OPpLVAL_INTRO
+          and ( $op->flags & OPf_WANT ) == OPf_WANT_VOID ) {
+    die "state\n" if $op->private & $OPpPAD_STATE;
+    direct_intro( $op->targ, $c );
+  }
+  elsif ( $name eq 'aassign' and $ipo_assign{$$op} ) {    # my (...) = @_
+    my $ixs = $ipo_assign{$$op};
+    push @{ $c->{lines} }, map { direct_local( $ixs->[$_], $c ) . " = a$_;" } 0 .. $#$ixs;
+  }
+  else {
+    direct_expr( $op, $c );
+  }
+}
+
+# Compiles a closed sub to a C function, if it only computes numbers
+sub direct_compile {
+  my ( $func, $sub ) = @_;
+  my ( $cv, $root, $names ) = @$func;
+  my $numeric = sub { @_ and !grep { $_ != FT_INT and $_ != FT_NUM } @_ };
+  my $why;
+  if ( !ref $names or !$$names or !flow_solve( $cv, $root, $names, $func->[7], 1 ) ) {
+    $why = "unknown ops";
+  }
+  elsif ( $sub->{rest} < 9**9**9 or $sub->{min} < $sub->{nparams} ) {
+    $why = "arguments";
+  }
+  elsif ( grep { !$numeric->( ipo_param_types( $sub, $_ ) ) } 0 .. $sub->{nparams} - 1 ) {
+    $why = "argument types";
+  }
+  elsif ( !$numeric->( $sub->{ret}->members ) ) {
+    $why = "return type";
+  }
+  my %c = ( lines => [], locals => {}, tmps => 0, cops => 0 );
+  my $value;
+  unless ($why) {
+    $c{names} = [ $names->ARRAY ];
+    $value = eval {
+      my @stmts = @{ $flow_kids{$$root} || [] };
+      @stmts = @{ $flow_kids{ ${ $stmts[0] } } || [] }
+        if @stmts == 1 and $stmts[0]->name eq 'lineseq';
+      my $last = pop @stmts;
+      die "no value\n" if !$last or ref $last eq 'B::COP';
+      direct_stmt( $_, \%c ) for @stmts;
+      $last = ( flow_real_kids($last) )[0]
+        while $last->name eq 'null' and flow_real_kids($last) == 1;
+      if ( $last->name eq 'return' ) {
+        my @kids = @{ $flow_kids{$$last} };
+        shift @kids if @kids and $kids[0]->name eq 'pushmark';
+        die "return\n" unless @kids == 1;
+        $last = $kids[0];
+      }
+      direct_expr( $last, \%c );
+    };
+    chomp( $why = $@ ) unless defined $value;
+  }
+  if ( defined $why ) {
+    $sub->{why} = $why;
+    return 0;
+  }
+  ( my $cname = $sub->{name} ) =~ s/\W+/_/g;
+  $cname = sprintf( "direct%d_%s", scalar(@direct) + 1, $cname );
+  my $proto = sprintf( "static NV %s(%s)", $cname,
+    join( ", ", $sub->{nparams} ? "pTHX_ NV a0" : "pTHX", map { "NV a$_" } 1 .. $sub->{nparams} - 1 ) );
+  my @vars = ( ( map { $c{locals}->{$_} } sort { $a <=> $b } keys %{ $c{locals} } ),
+               map { "t$_" } 1 .. $c{tmps} );
+  $sub->{direct} = $cname;
+  $sub->{dies}   = $c{cops} || $c{dies};    # with the error of sqrt
+  $decl->add("$proto;");
+  push @direct, [ $proto, \@vars, $c{lines}, $value, $c{cops} ];
+  return 1;
+}
+
+# The arguments of a direct call are computed without the perl stack
+sub direct_arg_ok {
+  my $op   = shift;
+  my $name = $op->name;
+  my @kids;
+  if ( $op->flags & OPf_KIDS ) {
+    for ( my $kid = $op->first ; $$kid ; $kid = $kid->sibling ) {
+      push @kids, $kid unless $kid->name eq 'null' and !( $kid->flags & OPf_KIDS );
+    }
+  }
+  return @kids == 1 && direct_arg_ok( $kids[0] ) if $name eq 'null';
+  if ( $name eq 'const' ) {
+    my $sv = flow_opsv( $op, \@padvalues );
+    return 0 unless $sv and ref $sv ne 'B::SPECIAL';
+    my $flags = $sv->FLAGS;
+    return 0 if $flags & ( SVf_POK | SVf_ROK ) or !( $flags & ( SVf_IOK | SVf_NOK ) );
+    my $nv = $flags & SVf_NOK ? $sv->NV : $sv->int_value;
+    return $nv * 0 == 0 && abs($nv) < 1e15;
+  }
+  if ( $name eq 'padsv' ) {
+    my $lex = $pad[ $op->targ ];
+    return !( $op->private & OPpLVAL_INTRO ) && $lex
+      && ( $lex->{type} == T_NUM or $lex->{type} == T_INT );
+  }
+  if ( $name eq 'aelemfast_lex' ) {
+    my $n = %native && native_elem($op);
+    return $n && $n->{type} && !( $op->flags & OPf_MOD );
+  }
+  return !( $op->flags & OPf_STACKED ) && @kids == 2 && !grep { !direct_arg_ok($_) } @kids
+    if $name =~ /^(?:add|subtract|multiply|divide)\z/;
+  return 0;
+}
+
+sub direct_arg {
+  my $op   = shift;
+  my $name = $op->name;
+  my @kids;
+  if ( $op->flags & OPf_KIDS ) {
+    for ( my $kid = $op->first ; $$kid ; $kid = $kid->sibling ) {
+      push @kids, $kid unless $kid->name eq 'null' and !( $kid->flags & OPf_KIDS );
+    }
+  }
+  return direct_arg( $kids[0] ) if $name eq 'null';
+  if ( $name eq 'const' ) {
+    my $sv    = flow_opsv( $op, \@padvalues );
+    my $value = $sv->FLAGS & SVf_NOK ? sprintf( "%.17g", $sv->NV ) : sprintf( "%d", $sv->int_value );
+    $value .= ".0" if $value =~ /^-?[0-9]+\z/;
+    return "($value)";
+  }
+  return "(" . $pad[ $op->targ ]->as_double . ")" if $name eq 'padsv';
+  if ( $name eq 'aelemfast_lex' ) {
+    my $n = native_elem($op);
+    return B::Stackobj::Native->new( $n->{type}, $n->{sym}, native_index($op), 0 )->{nv};
+  }
+  my $operator = { add => '+', subtract => '-', multiply => '*', divide => '/' }->{$name};
+  return sprintf( "(%s %s %s)", direct_arg( $kids[0] ), $operator, direct_arg( $kids[1] ) );
+}
+
+# A call of a direct sub, at its pushmark. Returns the op after the call,
+# or nothing for a call with other arguments.
+my $direct_calls = 0;
+sub direct_call {
+  my ( $op, $sub, $args ) = @_;
+  return if @$args < $sub->{nparams} or grep { !direct_arg_ok($_) } @$args;
+  my @args = map { direct_arg($_) } @$args[ 0 .. $sub->{nparams} - 1 ];
+  my $call = direct_call_expr( $sub, @args );
+  # An eval which catches its error continues with the lexicals in their SVs
+  write_back_lexicals( REGISTER | TEMPORARY ) if $sub->{dies};
+  if ( ( $op->flags & OPf_WANT ) == OPf_WANT_VOID ) {
+    runtime("(void)$call;\t/* $sub->{name} */");
+  }
+  else {
+    my $var = "ncall" . ++$direct_calls;
+    declare( "NV", $var );
+    runtime("$var = $call;\t/* $sub->{name} */");
+    push @stack, B::Stackobj::Native->new( 'NV', $var, undef, 0 );
+  }
+  return $op->next;
+}
+
+# The closed subs which are compiled to C functions, and their calls
+sub direct_analysis {
+  my @subs = @_;    # [ func, sub ]
+  while (1) {       # again for a sub which calls a new direct sub
+    my $new = 0;
+    foreach my $pair (@subs) {
+      $new++ if !$pair->[1]->{direct} and direct_compile(@$pair);
+    }
+    last unless $new;
+  }
+  foreach my $key ( keys %ipo_call ) {
+    my ( $sub, $args ) = @{ $ipo_call{$key} };
+    my ( $mark, $op ) = @{ $ipo_mark{$key} || [] } or next;
+    $direct_mark{$$mark} = [ $op, $sub, $args ] if $sub->{direct};
+  }
+  if ( $debug{types} ) {
+    foreach my $sub ( map { $_->[1] } @subs ) {
+      debug sprintf( "direct sub %s: %s\n", $sub->{name},
+        $sub->{direct} ? "$sub->{direct}()" : "no, $sub->{why}" );
+    }
+  }
 }
 
 # Decides which lexical arrays are native, and infers the types of the
@@ -2902,6 +3339,12 @@ sub native_analysis {
       delete $native{$key};
     }
   }
+
+  direct_analysis( map { [ $ipo_solve{$_}, $ipo{$_} ] }
+                   sort { $ipo{$a}->{name} cmp $ipo{$b}->{name} } keys %ipo );
+  ( %flow_ts, %flow_parent, %flow_kids, %flow_queued, %flow_unread ) = ();
+  ( @flow_var, @flow_users, @flow_ops, @flow_stack ) = ();
+  $ipo_self = undef;
 }
 
 sub flow_analysis {
@@ -4549,6 +4992,10 @@ sub pp_preinc {
 # coverage: 1-32,35
 sub pp_pushmark {
   my $op = shift;
+  if ( my $call = $direct_mark{$$op} ) {
+    my $next = direct_call(@$call);
+    return $next if $next;
+  }
   # runtime(sprintf("/* %s */", $op->name)) if $verbose;
   write_back_stack();
   runtime("PUSHMARK(sp);");

@@ -557,7 +557,7 @@ sub B::Stackobj::Aelem::as_bool {
 
 sub B::Stackobj::Native::new {
   my ( $class, $ctype, $sym, $ix, $lvalue ) = @_;
-  my $elem = "$sym\[$ix\]";
+  my $elem = defined $ix ? "$sym\[$ix\]" : $sym;    # or a C variable
   return bless {
     type   => $ctype eq 'IV' ? T_INT : T_NUM,
     flags  => VALID_INT | VALID_NUM,

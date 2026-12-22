@@ -21,6 +21,13 @@
           my $n = shift and my $e = energy() are typed. A lexical passed
           to a sub which only reads its arguments keeps its type.
           -Dy prints the closed subs.
+        * CC -O2: direct C calls. A closed sub which only computes numbers,
+          without a branch or loop, is also compiled to a C function
+          static NV direct1_name(pTHX_ NV a0), and called directly, without
+          the perl stack and a sub context. -Dy prints the direct subs.
+        * CC -O2: fixed the type of a lexical passed to a sub which passes
+          on its $_[0] to a sub modifying it, and a symbol table hash
+          accessed as $main::{name} (multideref).
         * CC -O2: the SV of a lexical typed by -ftype-infer is not
           introduced and cleared at the end of its scope anymore.
         * CC: inlined $lex[const] (aelemfast_lex) and sqrt of a C number.

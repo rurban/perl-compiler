@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 6;
+plan tests => 7;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -204,3 +204,34 @@ print "$e $s $o1 $d $f $h $r $r0 $x $y $z $w $q $p $t ", early(-1), " ", early(1
 EOF
 ctest(6, '^'.quotemeta("6 1.02 7 4.5 4.5 144.5 2.5 1.5z xz 3 st f3 4m 9 5 4 neg 4.5 1 1,2 6 2 8 1h 2.5h 1,2,3 2o 4.5 2 6 4.5 3.5 3").'$', "CC,-O2", $base,
       $ipo, "types of arguments and return values");
+
+# The closed subs which only compute numbers are C functions, called
+# directly: with native arrays, nested, with the line of an error. Not with
+# an integer lexical or a branch, and not a call with any other argument.
+my $direct = <<'EOF';
+use strict;
+my (@v, @c);
+BEGIN { @v = (1.5, 2.5, 4); @c = (1, 2) }
+sub hyp { my ($a, $b) = @_; my $s; $s = $a * $a + $b * $b; sqrt($s) }
+sub scale { my $f = shift; $v[0] *= $f; $v[1] = $v[1] * $f; $v[2] -= $f / 2; $v[0] + $v[1] }
+sub mean { my $n = $_[0] + $_[1]; my ($unused, $h); $h = $n / 2; return $h }
+sub both { my $p = $_[0]; my $x = hyp($p, 4.0); my $y = mean($x, $p); $x - $y }
+sub neg { my $d = $_[0] * 1.0; my $m = - $d; $m / 4 }
+sub cnt { $c[0] = $c[0] + $_[0]; $c[1] += 1; $c[0] * $c[1] }
+sub root { my $r = $_[0] - 10.5; my $q; $q = sqrt($r); $q + 0.0 }
+sub ints { my $i = 3; my $j = $i + $_[0]; $j * 2 }
+sub branch { my $x = $_[0] * 2.5; $x = $x + 1 if $x > 3; $x }
+sub setarg { $_[0] = "s$_[0]" }
+sub pass { setarg($_[0]); 1 }
+my $al = 1; $al = $al + 1; pass($al); $al = $al . "!";
+my $t = 3.0; $t = $t * 1.0;
+scale(2.0);
+my $h = hyp($t, 4.0); $h = $h + 0.5;
+my @l = (mean(1.5, $t), mean($t - 1, $t * 2 + 1));
+my $k = "7"; my $far = mean(abs($t), 2.5); my $str = mean($k + 0, 1.0);
+print "$h @l $far $str ", both(3.0), " ", neg(2.0), " ", cnt(1.5), " ", cnt(2.5), " ",
+  ints(1.5), " ", branch(0.5), " ", branch(2.0), " $v[0] $v[1] $v[2] $c[0] $c[1] ",
+  eval { root(11.5) }, " ", (eval { root(1.5); 1 } ? "ok" : $@ =~ /^(Can.t take sqrt of -9) at .* line 10\.$/ ? $1 : $@), " $al\n";
+EOF
+ctest(7, '^'.quotemeta("5.5 2.25 4.5 2.75 4 1 -0.5 7.5 20 9 1.25 6 3 5 3 5 4 1 Can't take sqrt of -9 s2!").'$', "CC,-O2", $base,
+      $direct, "direct C calls of closed subs");
