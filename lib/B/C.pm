@@ -462,6 +462,7 @@ $all_bc_deps{overloading} = 1 if !@B::C::Config::deps and $] >= 5.027003;
 my ($prev_op, $package_pv, @package_pv); # global stash for methods since 5.13
 my (%symtable, %cvforward, %lexwarnsym);
 my (%strtable, %stashtable, %hektable, %statichektable, %gptable, %cophhtable, %copgvtable);
+my @hints_values; # keeps saved %^H values alive, see B::COP::save
 my (%xsub, %init2_remap);
 my ($warn_undefined_syms, $swash_init, $swash_ToCf);
 my ($staticxs, $outfile);
@@ -2946,9 +2947,12 @@ sub B::COP::save {
         $decl->add(sprintf("Static COPHH *%s;", $cophh));
         for my $k (keys %$hint_hv) {
           my ($ck, $kl, $utf8) = strlen_flags($k);
-          my $v = $hint_hv->{$k};
           next if $k eq ':'; #skip label, see below
-          my $val = B::svref_2object( \$v )->save("\$^H{$k}");
+          # A loop lexical reuses its SV, and save() caches by address: all keys got
+          # the first value (re/regex_sets.t: "locale" => "HASH(0x..)", endless recursion).
+          # Keep each value alive so it gets its own SV.
+          push @hints_values, \(my $v = $hint_hv->{$k});
+          my $val = B::svref_2object( $hints_values[-1] )->save("\$^H{$k}");
           if ($utf8) {
             $init->add(sprintf("%s = cophh_store_pvn(%s, %s, %d, 0, %s, COPHH_KEY_UTF8);",
                                $cophh, $i ? $cophh : 'NULL', $ck, $kl, $val));
