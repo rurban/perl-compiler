@@ -710,7 +710,7 @@ my (
     $xrvsect,   $xpvbmsect, $xpviosect,  $heksect,   $free,
     $padlistsect, $padnamesect, $padnlsect, $init0, $init1, $init2
    );
-my (%padnamesect, %avcowsect, %avcogsect, %std_layers);
+my (%padnamesect, %avcowsect, %avcogsect, %std_layers, %std_file);
 my @padnamesect_sizes = (8, 16, 24, 32, 40, 48, 56, 64);
 
 my @op_sections =
@@ -1265,6 +1265,16 @@ sub save_hek {
     # $free->add("    $sym = NULL;");
   }
   return $sym;
+}
+
+# Is the glob the entry of its stash? Not with open(my $fh, ...)
+sub gv_in_stash {
+  my ($gv, $package, $gvname) = @_;
+  no strict 'refs';
+  my $stash = \%{$package."::"};
+  return 0 unless exists $stash->{$gvname};
+  my $entry = svref_2object(\$stash->{$gvname});
+  return $$entry == $$gv;
 }
 
 sub gv_fetchpvn {
@@ -5708,6 +5718,17 @@ sub B::GV::save {
   } elsif (!$is_coresym) {
     $init->add("$sym = ".gv_fetchpvn($name, $gvadd, "SVt_PV").";");
   }
+  # The glob of a lexical filehandle, open(my $fh, ...), is not in its stash.
+  # Take it out again, the next glob with this name is another one, as with
+  # the many $out handles of Test2::Util::clone_io. [GH #436]
+  if ($PERL510 and !$is_coresym and !$is_empty and !defined($egvsym)
+      and $gv->isGV_with_GP and ${$gv->IO} and !gv_in_stash($gv, $package, $gvname))
+  {
+    warn "  GV $sym *$fullname is not in its stash\n" if $debug{gv};
+    $init->add("SvREFCNT_inc_simple_void_NN($sym);",
+               "(void)hv_delete(GvSTASH($sym), GvNAME($sym), "
+               ."GvNAMEUTF8($sym) ? -(I32)GvNAMELEN($sym) : (I32)GvNAMELEN($sym), G_DISCARD);");
+  }
   my $gvflags = $gv->GvFLAGS;
   if ($gvflags > 256 and !$PERL510) { # $gv->GvFLAGS as U8 single byte only
     $gvflags = $gvflags & 255;
@@ -6976,13 +6997,32 @@ sub B::IO::save {
 	  if $debug{gv};
       }
       elsif ($iotype =~ /[a>]/) { # write-only
-	warn "Warning: Write BEGIN-block $fullname to FileHandle $iotype \&$fd\n"
-	  if $fd >= 3 or $verbose;
 	my $mode = $iotype eq '>' ? 'w' : 'a';
-	#$init->add( sprintf("IoIFP($sym) = IoOFP($sym) = PerlIO_openn(aTHX_ NULL,%s,%d,0,0,NULL,0,NULL);",
-	#		    cstring($mode), $fd));
-	$init->add(sprintf( "%sIoIFP(%s) = IoOFP(%s) = PerlIO_fdopen(%d, %s);%s",
-			    $fd<3?'':'/*', $sym, $sym, $fd, cstring($mode), $fd<3?'':'*/'));
+        # A dup of STDOUT or STDERR is restored as a dup of the run-time
+        # handle, as the handles of Test2 with Test::More. [GH #436]
+        # With -q STDOUT was no file while the BEGIN blocks ran, and fd 1
+        # was free for the dups of STDERR.
+        my @st = defined($fd) && $fd >= 0 ? stat($o) : ();
+        my $file = @st ? "$st[0]:$st[1]" : '';
+        my $quiet = defined $O::BEGIN_output;
+        my $is_out = (!$quiet and $fd == 1) || $file eq ($std_file{stdout} || '-');
+        my $is_err = $file eq ($std_file{stderr} || '-');
+        # Both to the same file, as in a terminal: not distinguishable.
+        $is_out = 0 if $is_out and $is_err and ($quiet or $fd == 2);
+        my $stdfd = $is_out ? 1 : $is_err ? 2 : -1;
+        if ($stdfd > 0 and ($fd >= 3 or $fd != $stdfd)) {
+          warn "Write BEGIN-block $fullname to FileHandle $iotype \&$fd as dup of $stdfd\n"
+            if $verbose;
+          $init->add(sprintf( "IoIFP(%s) = IoOFP(%s) = PerlIO_fdopen(PerlLIO_dup(%d), %s);",
+                              $sym, $sym, $stdfd, cstring($mode)));
+        } else {
+          warn "Warning: Write BEGIN-block $fullname to FileHandle $iotype \&$fd\n"
+            if $fd >= 3 or $verbose;
+          #$init->add( sprintf("IoIFP($sym) = IoOFP($sym) = PerlIO_openn(aTHX_ NULL,%s,%d,0,0,NULL,0,NULL);",
+          #		    cstring($mode), $fd));
+          $init->add(sprintf( "%sIoIFP(%s) = IoOFP(%s) = PerlIO_fdopen(%d, %s);%s",
+                              $fd<3?'':'/*', $sym, $sym, $fd, cstring($mode), $fd<3?'':'*/'));
+        }
       }
       elsif ($iotype =~ /[<#\+]/) {
         # skips warning if it's one of our PerlIO::scalar __DATA__ handles
@@ -8021,7 +8061,12 @@ _EOT8
     CopHINTHASH_set(&PL_compiling, NULL);
 #endif
 
-    return 0;
+    /* with the $? of the END blocks */
+#if (PERL_VERSION > 8) || ((PERL_VERSION == 8) && (PERL_SUBVERSION > 8))
+    return STATUS_EXIT;
+#else
+    return STATUS_NATIVE_EXPORT;
+#endif
 }
 _EOT9
 
@@ -8697,7 +8742,7 @@ sub output_local_destruct {
 sub output_global_destruct {
   if ( !$B::C::destruct ) {
     warn "fast_perl_destruct (-fno-destruct)\n" if $verbose;
-    print "    fast_perl_destruct( my_perl );\n";
+    print "    exitstatus = fast_perl_destruct( my_perl );\n";
   }
   else {
 
@@ -8779,10 +8824,12 @@ _EOT7
 #endif
   }
 _EOT7a
+    # as perlmain.c: the END blocks may set $? [GH #436]
+    my $exitstatus = $PERL56 ? "" : "exitstatus = ";
     if (defined $module and !$ITHREADS) {
-      print "    perl_destruct( NULL );\n";
+      print "    ${exitstatus}perl_destruct( NULL );\n";
     } else {
-      print "    perl_destruct( my_perl );\n";
+      print "    ${exitstatus}perl_destruct( my_perl );\n";
     }
   }
 }
@@ -10015,6 +10062,9 @@ sub compile {
       my @l = PerlIO::get_layers(*{"main::$h"});
       shift @l while @l and $l[0] =~ /^(unix|perlio|stdio)$/;
       $std_layers{lc $h} = join(" ", map { ":$_" } @l) if @l;
+      # the device and inode, to detect its dups. no inode on windows
+      my @st = stat(*{"main::$h"});
+      $std_file{lc $h} = "$st[0]:$st[1]" if @st and $st[1];
     }
   }
   $B::C::can_delete_pkg = 1;

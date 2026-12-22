@@ -58,6 +58,15 @@
           the libperl of ldopts with backslashes: "cannot find -lperl".
           The tests took every MSWin32 compiler for MSVC, gcc failed with
           -Od and -out:.
+        * C: more for Test::More (#436). Return the exit status of the END
+          blocks, END { $? = 3 } exited with 0. Restore the write handles
+          opened in BEGIN blocks as dups of STDOUT or STDERR, they were
+          left closed with fd >= 3. The globs of lexical filehandles with
+          the same name, open(my $out, ...) called several times as in
+          Test2::Util::clone_io, were saved as one glob.
+          Test2 still prints nothing, because Test2::Formatter::TAP
+          disables its write method with $^C. Load it before with
+          BEGIN { local $^C = 0; require Test2::Formatter::TAP }
 
 1.58_02 2026-12-20 rurban
         * C: the GV backref of a CV as weak backref, without the extra
