@@ -159,7 +159,8 @@ arguments and return values of the subs which are only called by their
 name. Lexicals which may be changed behind the back of the compiled
 code, e.g. tied, referenced, passed to a sub which modifies its
 arguments, or captured by a closure, are never typed. -Dy shows the
-inferred types in the C file.
+inferred types in the C file. Such a sub which only computes numbers,
+without a branch or loop, is called directly as a C function.
 
 Benchmarks of t/nbody.pl 500000 and t/spectralnorm.pl 1200, user CPU
 seconds, best of 3, compiled with cc_harness (gcc -O2), at a load
@@ -169,16 +170,18 @@ native arrays and the fixes for map and the cperl iter op.
                        perl   CC -O2  CC -O1  CC -O2,       CC -O2
                               before          -fno-type-infer
   cperl5.32.0-nt
-    nbody              4.70   panic   1.03    1.04          0.084
-    spectral-norm      4.57   panic   2.59    2.57          2.08
+    nbody              4.82   panic   1.06    1.17          0.040
+    spectral-norm      5.09   panic   2.78    2.78          2.34
   perl5.44.0-nt
-    nbody              3.60   1.86    1.61    1.57          0.082
-    spectral-norm      4.04   panic   2.58    2.59          2.01
+    nbody              3.66   1.86    1.61    1.65          0.043
+    spectral-norm      4.91   panic   2.66    2.55          2.09
 
-nbody with -O2 is 44-56x faster than perl and 12-20x faster than -O1:
-its seven arrays are native C arrays, and its typed lexicals and
-temporaries are only C variables, without any store to their SVs.
-spectral-norm is 2.0-2.2x faster than perl.
+nbody with -O2 is 85-120x faster than perl and 26-37x faster than -O1:
+its seven arrays are native C arrays, its typed lexicals and
+temporaries are only C variables, without any store to their SVs, and
+its three subs are C functions which are called directly.
+spectral-norm is 2.2-2.3x faster than perl. perl5.44.0-nt is built
+without LTO since this run, the "before" column is from its LTO build.
 t/cc_bench.t tests both with smaller sizes.
 
 If your program uses classes which define methods (or other subs which

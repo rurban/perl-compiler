@@ -13,7 +13,7 @@
           lexical arrays of numbers, set in BEGIN and accessed only as
           elements with a constant index, which keep one element type.
           They are compiled to static C arrays of NV or IV. With the
-          changes below nbody is 12-20x faster than with -O1, and 44-56x
+          changes below nbody is 26-37x faster than with -O1, and 85-120x
           faster than perl.
         * CC -O2: interprocedural types. The types of the arguments and of
           the return value of a sub, which is only called by its name, are
