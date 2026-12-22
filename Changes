@@ -12,8 +12,9 @@
         * CC -O2: native arrays. A whole-program analysis proves the
           lexical arrays of numbers, set in BEGIN and accessed only as
           elements with a constant index, which keep one element type.
-          They are compiled to static C arrays of NV or IV. nbody 2.3-3.1x
-          faster than with -O1, 6.5-9.8x faster than perl.
+          They are compiled to static C arrays of NV or IV. With the
+          changes below nbody is 12-20x faster than with -O1, and 44-56x
+          faster than perl.
         * CC -O2: interprocedural types. The types of the arguments and of
           the return value of a sub, which is only called by its name, are
           inferred from all its calls: my $dt = $_[0], my ($a, $b) = @_,

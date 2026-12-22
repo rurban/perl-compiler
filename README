@@ -154,10 +154,12 @@ test suite.
 With -O2 (-ftype-infer, since perl 5.18) the types need not be declared.
 A flow analysis as in the Stalin Scheme compiler infers the int and num
 lexicals of each sub, and a whole-program analysis the lexical arrays
-of numbers, which are compiled to static C arrays. Lexicals which may be
-changed behind the back of the compiled code, e.g. tied, referenced,
-passed to a sub or captured by a closure, are never typed. -Dy shows
-the inferred types in the C file.
+of numbers, which are compiled to static C arrays, and the types of the
+arguments and return values of the subs which are only called by their
+name. Lexicals which may be changed behind the back of the compiled
+code, e.g. tied, referenced, passed to a sub which modifies its
+arguments, or captured by a closure, are never typed. -Dy shows the
+inferred types in the C file.
 
 Benchmarks of t/nbody.pl 500000 and t/spectralnorm.pl 1200, user CPU
 seconds, best of 3, compiled with cc_harness (gcc -O2), at a load
@@ -167,15 +169,16 @@ native arrays and the fixes for map and the cperl iter op.
                        perl   CC -O2  CC -O1  CC -O2,       CC -O2
                               before          -fno-type-infer
   cperl5.32.0-nt
-    nbody              4.81   panic   1.11    1.12          0.49
-    spectral-norm      4.66   panic   2.85    2.78          2.55
+    nbody              4.70   panic   1.03    1.04          0.084
+    spectral-norm      4.57   panic   2.59    2.57          2.08
   perl5.44.0-nt
-    nbody              3.62   1.86    1.75    1.71          0.56
-    spectral-norm      4.09   panic   2.83    2.76          2.60
+    nbody              3.60   1.86    1.61    1.57          0.082
+    spectral-norm      4.04   panic   2.58    2.59          2.01
 
-nbody with -O2 is 6.5-9.8x faster than perl and 2.3-3.1x faster than
--O1, with its seven arrays as native C arrays. spectral-norm calls a sub
-in its inner loop, whose arguments and result are not inferred yet.
+nbody with -O2 is 44-56x faster than perl and 12-20x faster than -O1:
+its seven arrays are native C arrays, and its typed lexicals and
+temporaries are only C variables, without any store to their SVs.
+spectral-norm is 2.0-2.2x faster than perl.
 t/cc_bench.t tests both with smaller sizes.
 
 If your program uses classes which define methods (or other subs which
