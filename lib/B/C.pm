@@ -5701,7 +5701,8 @@ sub B::GV::save {
                    $svflags, $debug{flags} ? "(".$gv->flagspv.")" : "",
                    $gv->FILE, $gp
                   )) if $debug{gv};
-      $init->add("$sym = ".gv_fetchpvn($name, $notqual, "SVt_PVGV").";");
+      # GV_ADD: the alias may not exist yet, e.g. *English::ARG = *_ (lib/English.t)
+      $init->add("$sym = ".gv_fetchpvn($name, $gvadd, "SVt_PVGV").";");
       $init->add( sprintf("GvGP_set(%s, %s);", $sym, $gptable{0+$gp}) );
       $is_empty = 1;
     }
