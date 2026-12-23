@@ -1345,6 +1345,32 @@ and no SV is created for an iteration. The context of the loop is the one
 of a C<while> loop, for C<next>, C<last> and C<redo>, the ends of the
 range are checked as by perl. C<-Dy> prints such a variable with C<C loop>.
 
+C<for ($from .. $to)> over C<$_> with numbers as ends keeps the loop of
+perl, which saves and restores C<$_>, and the SV of C<$_>, as any called
+sub, a tied value or a reference may see or change it. But the range is
+in two C variables, and the iteration is inlined: it sets the integer of
+the SV, or creates a new one if anything else holds it, as C<pp_iter>.
+
+    $sum += eval_A($i, $_) * $_[$_] for 0 .. $#_;
+
+    lab_iter:
+	if (ncur2 > nend2) goto lab_leaveloop;
+	cc_iter_defsv(aTHX_ ncur2);
+	if (ncur2 == IV_MAX) nend2 = IV_MIN; else ncur2++;
+	ncall1 = direct1_eval_A(aTHX_ SvIV(PL_curpad[1]), SvIV(DEFSV));
+	PL_op = (OP*)&unopaux_list[0];
+	argelem1 = cc_args_elem(aTHX_ cc_args_index(aTHX_ GvSVn(PL_defgv)));
+	rnv0 = SvNV(argelem1);
+	lnv0 = ncall1;
+	d4_tmp = lnv0 * rnv0;
+
+An argument as rvalue with one index, C<$_[$i]>, C<$_[$_]> or C<$_[3]>,
+is fetched inline as by C<pp_multideref>, also if C<@_> is tied or the
+index is beyond its end, negative, undefined or a reference. So the other
+values of its expression stay in their C variables, without an SV on the
+perl stack. For the same reason the expression of a C<for> statement
+modifier does not start a new basic block.
+
     for my $j (0 .. $#xs) { $sum += $xs[$j] }
 
     nix8 = native1_n - 1;
@@ -1392,6 +1418,7 @@ my ( %flow_ts,         # $$op => type set of its scalar result
      %flow_listassign, # $$aassign => [ [ pad indices ], [ value ops ] ] of my (...) = (...)
      %flow_claim,      # $$padsv => 1 for the lexicals of these
      %flow_iter,       # $$enteriter => [ the ends of its integer range ]
+     %flow_defiter,    # the same for a loop over $_
      @flow_itervar,    # pad index => 1 for the variable of a foreach
      @flow_iterends,   # pad index => the ends of the range of for my $i (...)
      %flow_range,      # $$gvsv => [ the ends of the integer range of its $_ ]
@@ -1412,10 +1439,15 @@ my %native_op;
 my %native_pending;    # $$op => the element an assignment operator stores into
 my %native_grow;       # C type => 1 with its function to extend an array
 my %native_pp = map { $_ => 1 } qw(pp_multideref pp_padav pp_av2arylen pp_repeat pp_push pp_aassign);
+my %args_elem;         # $$multideref => [ kind, value ] of the index of $_[$i] as rvalue
+# cperl has MDEREF_INDEX_uoob as 0x40
+my ( $MDEREF_last, $MDEREF_shift ) = $Config{usecperl} ? ( 0x80, 8 ) : ( 0x40, 7 );
+my $args_tmps = 0;
 # for my $i ($from .. $to) with a typed variable as C loop, see flow_cloop:
 # $$enteriter => { ix, ctypes of its ends, iter, and, mark, cur, end }, also
 # by its iter and its pushmark
 my ( %cloop, %cloop_iter, %cloop_mark );
+my $cloop_def = 0;     # with the function for a loop over $_
 my $native_tmps = 0;
 my ( $native_done, $native_changed );
 my @padvalues;         # the pad values of the function being compiled
@@ -1820,6 +1852,25 @@ sub flow_undef_unread {
 sub flow_multideref {
   my $op      = shift;
   my @items   = $op->aux_list($flow_curcv);
+  # $_[$i], $_[$_] or $_[const] as rvalue: MDEREF_AV_gvav_aelem with one
+  # index, without local, exists or delete. See args_element.
+  if (     @items == 3
+       and !ref $items[0]
+       and ( $items[0] & ( $MDEREF_last | 0xf ) ) == ( $MDEREF_last | 6 )
+       and ref $items[1] eq 'B::GV'
+       and $items[1]->NAME eq '_'
+       and $items[1]->STASH->NAME eq 'main'
+       and !( $op->flags & ( OPf_MOD | OPf_REF ) )
+       and !( $op->private & 0xf8 )
+       and !grep( { $_->name ne 'null' or $_->flags & OPf_KIDS } @{ $flow_kids{$$op} || [] } ) ) {
+    my $kind = $items[0] & 0x30;    # MDEREF_INDEX_MASK
+    my $index = $kind == 0x10 && !ref $items[2] ? [ const => $items[2] ]
+              : $kind == 0x20 && !ref $items[2] ? [ padsv => $items[2] ]
+              : $kind == 0x30 && ref $items[2] eq 'B::GV' && $items[2]->NAME eq '_'
+                && $items[2]->STASH->NAME eq 'main' ? ['defsv']
+              :                                       undef;
+    $args_elem{$$op} = $index if $index;
+  }
   my $actions = shift @items;
   while ( defined $actions ) {
     my $action = $actions & 0xf;    # MDEREF_ACTION_MASK
@@ -1840,8 +1891,8 @@ sub flow_multideref {
     }
     return if !( $actions & 0x30 );    # MDEREF_INDEX_none
     shift @items;                      # const, padsv or gvsv index
-    return if $actions & 0x40;         # MDEREF_FLAG_last
-    $actions >>= 7;                    # MDEREF_SHIFT
+    return if $actions & $MDEREF_last;
+    $actions >>= $MDEREF_shift;
   }
   $flow_unknown = 1;
 }
@@ -2291,6 +2342,7 @@ sub flow_patterns {
       my $loop = $flow_parent{$$op};
       my $body = $loop && flow_leaf( $flow_kids{$$loop}->[1] );
       next unless $body and $body->can('other');
+      $flow_defiter{$$op} = $ends;
       my $first = $flow_kids{$$body}->[0];
       push @binders, [ $body->other, $ends ]
         if $body->name =~ /^iter/ or ( $body->name eq 'and' and $first and $first->name eq 'iter' );
@@ -2332,7 +2384,7 @@ sub flow_solve {
   ( %flow_ts, %flow_parent, %flow_kids, %flow_queued, %flow_unread ) = ();
   ( @flow_var, @flow_users, @flow_ops, @flow_stack ) = ();
   %flow_native_users = ();
-  ( %flow_listassign, %flow_claim, %flow_iter, %flow_range ) = ();
+  ( %flow_listassign, %flow_claim, %flow_iter, %flow_range, %flow_defiter ) = ();
   ( @flow_itervar, @flow_iterends ) = ();
   $flow_unknown = $flow_goto = 0;
   $flow_curcv   = $cv;
@@ -4886,11 +4938,17 @@ EOT
 # compiled to a C loop with the variable as IV, if its ends are numbers: no
 # SV is created for each iteration. The loop context is the one of a while
 # loop, for next, last and redo.
+#
+# for ($from .. $to) over $_ keeps the loop context of perl, which saves and
+# restores $_, and its SV, which anything called may see. But its range is
+# in C variables, and pp_iter is inlined.
 sub flow_cloop {
   my $op = shift;    # enteriter
   my $ix   = $op->targ;
-  my $ends = $ix && $flow_iterends[$ix] or return;
-  return if $flow_goto or !( $op->flags & OPf_STACKED ) or $op->private != OPpLVAL_INTRO;
+  my $def  = !$ix && $flow_defiter{$$op};
+  my $ends = $def || ( $ix && $flow_iterends[$ix] ) or return;
+  return if $flow_goto or !( $op->flags & OPf_STACKED );
+  return if $op->private != ( $def ? B::OPpITER_DEF() : OPpLVAL_INTRO );
   my @ctypes = map { direct_ctype( flow_ts($_)->members ) } @$ends;
   return if grep { !$_ } @ctypes;
   my $iter = $op->next;
@@ -4905,7 +4963,7 @@ sub flow_cloop {
   return unless $mark and $mark->name eq 'pushmark';
   my $id = ++$native_tmps;
   return { ix => $ix, ctypes => \@ctypes, iter => $iter, and => $and, mark => $mark,
-           cur => "ncur$id", end => "nend$id" };
+           cur => "ncur$id", end => "nend$id", def => $def ? 1 : 0 };
 }
 
 sub flow_analysis {
@@ -4937,6 +4995,11 @@ sub flow_analysis {
   my @cloop;
   foreach my $op ( grep { $_->name eq 'enteriter' } @flow_ops ) {
     my $loop = flow_cloop($op) or next;
+    if ( $loop->{def} ) {    # the mark and the ends are for pp_enteriter
+      $cloop{$$op} = $cloop_iter{ ${ $loop->{iter} } } = $loop;
+      debug "flow type \$_: C loop\n" if $debug{types};
+      next;
+    }
     $cloop[ $loop->{ix} ] = [ $op, $loop ];
   }
   my @types;
@@ -5397,6 +5460,15 @@ sub cloop_enter {
     declare( "IV", $cur );
     declare( "IV", $end );
   }
+  if ( $loop->{def} ) {
+    # pp_enteriter with the range as CXt_LOOP_LAZYIV: its ends are numbers
+    default_pp($op);
+    runtime(
+      "cx = &cxstack[cxstack_ix];",
+      "$cur = cx->blk_loop.state_u.lazyiv.cur;",
+      "$end = cx->blk_loop.state_u.lazyiv.end;" );
+    return $op->next;
+  }
   $curcop->write_back if $curcop;
   foreach my $i ( 1, 0 ) {    # the last end is on top
     my $var = $i ? $end : $cur;
@@ -5436,6 +5508,35 @@ sub cloop_iter {
   write_back_stack();
   unshift( @bblock_todo, $next );
   save_or_restore_lexical_state($$next);
+  if ( $loop->{def} ) {
+    # As pp_iter: the SV of $_ is reused, if nothing else holds it
+    $decl->add(<<'EOT') unless $cloop_def++;
+
+/* The next integer of a range as $_, as pp_iter with CXt_LOOP_LAZYIV */
+PERL_STATIC_INLINE void
+cc_iter_defsv(pTHX_ IV cur)
+{
+    SV * const oldsv = GvSV(PL_defgv);
+    if (LIKELY(oldsv && SvREFCNT(oldsv) == 1 && !SvMAGICAL(oldsv))) {
+	if (LIKELY((SvFLAGS(oldsv) & (SVTYPEMASK|SVf_THINKFIRST|SVf_IVisUV)) == SVt_IV)) {
+	    SvFLAGS(oldsv) |= (SVf_IOK|SVp_IOK);
+	    SvIV_set(oldsv, cur);
+	}
+	else
+	    sv_setiv(oldsv, cur);
+    }
+    else {
+	GvSV(PL_defgv) = newSViv(cur);
+	SvREFCNT_dec(oldsv);
+    }
+}
+EOT
+    runtime(
+      sprintf( "if (%s > %s) goto %s;", $cur, $end, label($next) ),
+      "cc_iter_defsv(aTHX_ $cur);",
+      "if ($cur == IV_MAX) $end = IV_MIN; else $cur++;" );
+    return $logop->other;
+  }
   runtime(
     sprintf( "if (%s > %s) goto %s;", $cur, $end, label($next) ),
     "$lex->{iv} = $cur;",
@@ -6002,7 +6103,7 @@ sub pp_aelemfast {
     }
     $av = "GvAV($gvsym)";
   }
-  my $ix   = $op->private;
+  my $ix   = $] >= 5.016 ? native_index($op) : $op->private;    # $_[-1]: the key is an I8
   my $lval = $op->flags & OPf_MOD;
   my $vivify = !$rmg ? autovivification() : 1; # no need to call if $rmg
   debug "aelemfast: vivify=$vivify, rmg=$rmg, lval=$lval, -fautovivify=$opt_autovivify -faelem=$opt_aelem\n" if $debug{pad};
@@ -6125,7 +6226,11 @@ sub native_pop {
 # $lex[$i], $lex[$_] or $lex[const] of a native array
 sub pp_multideref {
   my $op = shift;
-  my $r  = native_role($op) or return default_pp($op);
+  my $r  = native_role($op);
+  unless ($r) {
+    my $index = %args_elem && $flow_types && $args_elem{$$op} or return default_pp($op);
+    return args_element( $op, @$index );
+  }
   my ( $kind, $arg ) = @{ $r->{index} };
   my $index = $kind eq 'const' ? $arg : $kind eq 'padsv' ? $pad[$arg]->as_int : "SvIV(DEFSV)";
   return native_element( $op, $r, $index );
@@ -6191,6 +6296,63 @@ sub pp_aassign {
              map { "$sym\[$_] = $values[$_];" } 0 .. $#values );
   }
   runtime("if (${sym}_n > 0) Zero(${sym}_u, ${sym}_n, char);") if $n->{holes};
+  return $op->next;
+}
+
+# $_[$i], $_[$_] and $_[const] as rvalue, see flow_multideref: The element
+# of @_ as pp_multideref does, but inlined. So the other values of the
+# expression stay in their C variables, and need no SV on the perl stack.
+sub args_element {
+  my ( $op, $kind, $arg ) = @_;
+  $decl->add(<<'EOT') unless $args_tmps;
+
+/* The index of an array element, as pp_multideref with PL_op */
+static IV
+cc_args_index(pTHX_ SV *elemsv)
+{
+    if (UNLIKELY(SvROK(elemsv) && !SvGAMAGIC(elemsv) && ckWARN(WARN_MISC)))
+	Perl_warner(aTHX_ packWARN(WARN_MISC),
+		    "Use of reference \"%" SVf "\" as array index", SVfARG(elemsv));
+    PL_multideref_pc = cUNOP_AUXx(PL_op)->op_aux + 2;
+    return SvIV(elemsv);
+}
+
+/* $_[elem] as rvalue, as pp_multideref */
+static SV *
+cc_args_elem(pTHX_ IV elem)
+{
+    AV * const av = GvAVn(PL_defgv);
+    SV **svp;
+    SV *sv;
+    if (LIKELY(!SvRMAGICAL(av) && elem >= 0 && elem <= AvFILLp(av))) {
+	sv = AvARRAY(av)[elem];
+	return sv ? sv : &PL_sv_undef;
+    }
+    svp = av_fetch(av, elem, 0);
+    sv = svp ? *svp : &PL_sv_undef;
+    if (SvRMAGICAL(av) && SvGMAGICAL(sv))
+	mg_get(sv);
+    return sv;
+}
+EOT
+  my $var = "argelem" . ++$args_tmps;
+  declare( "SV", "*$var" );
+  my $index;
+  if ( $kind eq 'const' ) {
+    $index = $arg;
+  }
+  elsif ( $kind eq 'padsv' and $pad[$arg]->{type} == T_INT ) {
+    $index = $pad[$arg]->as_int;
+  }
+  else {    # any SV: may be a reference or undef, with a warning of this op
+    my $sv = $kind eq 'padsv' ? $pad[$arg]->as_sv : "GvSVn(PL_defgv)";
+    $curcop->write_back if $curcop;
+    loadop($op);
+    $index = "cc_args_index(aTHX_ $sv)";
+  }
+  runtime("$var = cc_args_elem(aTHX_ $index);");
+  $know_op = 0;
+  push @stack, B::Stackobj::Aelem->element($var);
   return $op->next;
 }
 
@@ -7539,7 +7701,7 @@ sub compile_op {
   }
   no strict 'refs';
   # the ops which are only compiled here for a native array
-  if ( defined(&$ppname) and ( %native_op or !$native_pp{$ppname} ) ) {
+  if ( defined(&$ppname) and ( %native_op or %args_elem or !$native_pp{$ppname} ) ) {
     $know_op = 0;
     return &$ppname($op);
   }
@@ -7590,6 +7752,7 @@ sub cc {
   if ( $debug{timings} ) {
     warn sprintf( "Basic block analysis at %s\n", timing_info );
   }
+  local $B::Bblock::expr_roots = $opt_type_infer;
   $leaders = find_leaders( $root, $start );
   my @leaders = keys %$leaders;
   if ( $#leaders > -1 ) {

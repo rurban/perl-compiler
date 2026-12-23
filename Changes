@@ -66,6 +66,14 @@
           assignments, and a for (;;) loop in the body of a loop.
         * CC -O2: for my $i ($from .. $to) over integers is a C loop, if $i
           is only read: $i is an IV, no SV is created for each iteration.
+        * CC -O2: for ($from .. $to) over $_ with numbers iterates in C,
+          with the loop context and the SV for $_ of perl. $_[$i] and
+          $_[$_] as rvalue are inlined, and the expression of a for
+          statement modifier is not split into two basic blocks.
+          spectral-norm is 3x faster with it.
+        * CC: fixed $_[-1] and $pkg[-1], which were $_[255].
+        * CC -O2: fixed the analysis of $x->[0][1] with cperl, which has
+          other bits for the last index of a multideref.
         * CC -O2: no store of the value of a statement, which the next
           statement drops, at the end of a basic block.
         * CC -O2: fixed a direct call with an untyped lexical as argument,

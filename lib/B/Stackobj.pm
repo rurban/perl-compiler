@@ -522,6 +522,19 @@ sub B::Stackobj::Aelem::new {
   return $obj;
 }
 
+# The element as SV in a C variable
+sub B::Stackobj::Aelem::element {
+  my ( $class, $sv ) = @_;
+  return bless {
+    type  => T_UNKNOWN,
+    flags => VALID_INT | VALID_NUM | VALID_SV,
+    iv    => "SvIV($sv)",
+    nv    => "SvNV($sv)",
+    sv    => $sv,
+    lvalue => 0,
+  }, $class;
+}
+
 sub B::Stackobj::Aelem::set_int {
   my ( $obj, $expr, $unsigned ) = @_;
   runtime( ( $unsigned ? "sv_setuv" : "sv_setiv" ) . "($obj->{sv}, " . B::Stackobj::int_expr($expr) . ");" );

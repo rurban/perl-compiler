@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 17;
+plan tests => 19;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -534,3 +534,52 @@ my $r = g($shared);
 print "$r\n";
 EOF
 ctest(17, '^7abc$', "CC,-O2", $base, $named, "lexical modified by a named sub");
+
+# $_[$i], $_[$_] and $_[const] are inlined: with an undefined index or a
+# reference as index, beyond the arguments, from the end, with strings and
+# with a tied argument.
+my $argelems = <<'EOF';
+use strict; use warnings;
+$SIG{__WARN__} = sub { my $w = $_[0]; $w =~ s/\(0x[0-9a-f]+\)/(0x)/; $w =~ s/ at .*//s; print "W: $w\n" };
+sub dotp { my $s = 0; $s += $_[$_] * $_[$_ + 0] for 0 .. $#_; $s }
+sub at { my $i = $_[0]; my $j = $i + 1; $_[$j] }
+sub third { my $k = 3; my $x = $_[$k]; defined $x ? $x : "u" }
+sub neg { $_[-1] . $_[0] }
+sub idx { my $r = $_[0]; my $e = $_[$r]; $e }
+sub strs { my $t = ""; $t .= $_[$_] for 1, 0; $t }
+sub mul { my $n = 0; for my $i (0 .. $#_) { $n += $_[$i] * 2 } $n }
+{ package T; sub TIESCALAR { bless [0] } sub FETCH { ++$_[0][0] } }
+tie my $t, 'T';
+my @r = (1);
+print join(" ", dotp(1.5, 2, 3), at(0, "a", "b"), at(1, "a", "b"), third(1, 2), third(1, 2, 3, 4), neg("x", "y"),
+  idx(0, 5), strs("p", "q"), mul(1, 2.5, "3"), dotp($t), dotp()), "\n";
+print defined idx(undef, 5) ? "d" : "u", "\n";
+print idx(\@r, 6) // "u", "\n";
+EOF
+ctest(18, '^'.quotemeta("15.25 a b u 4 yx 0 qp 13 2 0\nW: Use of uninitialized value \$r in array element\nu\nW: Use of reference \"ARRAY(0x)\" as array index\nu").'$',
+      "CC,-O2", $base, $argelems, "elements of \@_");
+
+# for (1 .. $n) over $_: the loop context of perl with a C iteration. $_ is
+# seen by a called sub, modified, referenced, captured, and restored.
+my $defloops = <<'EOF';
+use strict; no warnings;
+sub see { $_ * 2 }
+sub tot { my $s = 0; $s += $_ for 1 .. $_[0]; $s }
+sub nest { my $s = ""; for (1 .. 2) { my $o = $_; $s .= "$o$_" for 3 .. 4; $s .= $_ } $s }
+sub refs { my @r; push @r, \$_ for 1 .. 3; join ",", map { $$_ } @r }
+sub clos { my @c; for (1 .. 3) { my $v = \$_; push @c, sub { $$v } } join ",", map { $_->() } @c }
+sub modi { my $s = 0; for (1 .. 3) { $_ *= 2; $s += $_ } $s }
+sub ctl { my $s = ""; for (1 .. 9) { next if $_ == 2; last if $_ > 4; $s .= $_ } $s }
+sub call { my $s = 0; $s += see() for 1 .. 3; $s }
+sub strv { my $s = ""; for (2 .. 3) { $_ .= "x"; $s .= $_ } $s }
+sub ev { my $s = 0; for (1 .. 4) { eval { die "x\n" if $_ == 2; $s += $_ } } $s }
+sub empty { my $s = "e"; $s .= $_ for 5 .. $_[0]; $s }
+sub num { my $n = $_[0]; my $s = 0; $s += $_ for 0.5 + $n .. $n * 2; $s }
+sub ret { for (1 .. 5) { return $_ * 10 if $_ == 3 } 0 }
+sub big { my $c = 0; for (9223372036854775806 .. 9223372036854775807) { $c++ } $c }
+$_ = "keep";
+print join(" ", tot(100), nest(), refs(), clos(), modi(), ctl(), call(), strv(), ev(), empty(4), empty(6), num(2.5), ret(), big(), $_,
+  (eval { tot(1e30) } // ($@ =~ /^(.*) at /)[0])), "\n";
+EOF
+ctest(19, '^'.quotemeta("5050 1314123242 1,2,3 1,2,3 12 134 12 2x3x 8 e e56 12 30 2 keep Range iterator outside integer range").'$',
+      "CC,-O2", $base, $defloops, "C iteration over \$_");
