@@ -46,7 +46,12 @@
 #if PERL_VERSION == 19 && (PERL_SUBVERSION > 2 && PERL_SUBVERSION <= 4)
 #define need_op_folded
 #endif
-#if !defined(USE_ITHREADS) || (PERL_VERSION >= 10 && PERL_VERSION < 20)
+/* the perl5 class feature, since 5.37.9 */
+#ifdef HvSTASH_IS_CLASS
+#define PERL_CLASS_FEATURE
+#endif
+#if !defined(USE_ITHREADS) || (PERL_VERSION >= 10 && PERL_VERSION < 20) \
+    || defined(PERL_CLASS_FEATURE)
 #define need_make_sv_object
 #endif
 #if PERL_VERSION >= 10 && PERL_VERSION < 20
@@ -70,6 +75,7 @@ typedef struct p5rx  *B__REGEXP;
 typedef COP  *B__COP;
 typedef OP   *B__OP;
 typedef HV   *B__HV;
+typedef SV   *B__OBJ;
 
 STATIC U32 a_hash = 0;
 
@@ -108,6 +114,9 @@ static const char* const svclassnames[] = {
     "B::CV",
     "B::FM",
     "B::IO",
+#ifdef PERL_CLASS_FEATURE
+    "B::OBJ",
+#endif
 };
 #endif
 
@@ -761,6 +770,20 @@ aux_items(o)
             mPUSHi(PTR2IV(aux));
             XSRETURN(2);
 #endif
+#ifdef PERL_CLASS_FEATURE
+        /* the number of (padix, fieldix) pairs, the max fieldix and the
+           pairs. mode 4: no op_aux, a method without fields. */
+        case OP_METHSTART:
+            if (!aux) {
+                mPUSHi(4);
+                XSRETURN(1);
+            }
+            count = 2 + 2 * (SSize_t)aux[0].uv;
+            break;
+        case OP_INITFIELD: /* the fieldix */
+            count = 1;
+            break;
+#endif
 #if PERL_VERSION >= 44
         /* 5.44 signatures: a struct op_multiparam_aux. mode 3: min_args,
            n_positional, n_named, slurpy, slurpy_padix, the param_padix
@@ -1017,6 +1040,120 @@ HvARRAY_utf8(hv)
 		PUSHs(make_sv_object(aTHX_ HeVAL(he)));
 	    }
 	}
+
+#endif
+
+#ifdef PERL_CLASS_FEATURE
+
+# The perl5 class feature, for both compilers: the class data of a
+# stash. The pointers as B objects, a B::SPECIAL if NULL.
+
+bool
+HvIS_CLASS(hv)
+	B::HV	hv
+    CODE:
+	RETVAL = cBOOL(HvSTASH_IS_CLASS(hv));
+    OUTPUT:
+	RETVAL
+
+void
+HvCLASS_superclass(hv)
+	B::HV	hv
+    ALIAS:
+	CLASS_initfields_cv = 1
+	CLASS_adjust_blocks = 2
+	CLASS_param_map = 3
+    PREINIT:
+	struct xpvhv_aux *aux;
+    PPCODE:
+	if (!HvSTASH_IS_CLASS(hv))
+	    croak("not a class");
+	aux = HvAUX(hv);
+	PUSHs(make_sv_object(aTHX_
+	    ix == 0 ? (SV*)aux->xhv_class_superclass
+	  : ix == 1 ? (SV*)aux->xhv_class_initfields_cv
+	  : ix == 2 ? (SV*)aux->xhv_class_adjust_blocks
+	  :           (SV*)aux->xhv_class_param_map));
+
+# The padnames of the fields, empty without
+
+void
+HvCLASS_fields(hv)
+	B::HV	hv
+    PPCODE:
+	if (!HvSTASH_IS_CLASS(hv))
+	    croak("not a class");
+	if (HvAUX(hv)->xhv_class_fields) {
+	    SV *rv = sv_newmortal();
+	    sv_setiv(newSVrv(rv, "B::PADNAMELIST"),
+	             PTR2IV(HvAUX(hv)->xhv_class_fields));
+	    XPUSHs(rv);
+	}
+
+# next_fieldix is the number of fields of an object, with the inherited.
+# flags: HvCLASSf_SEALED, since 5.39.x
+
+UV
+HvCLASS_next_fieldix(hv)
+	B::HV	hv
+    ALIAS:
+	CLASS_flags = 1
+    CODE:
+	if (!HvSTASH_IS_CLASS(hv))
+	    croak("not a class");
+	if (ix == 0)
+	    RETVAL = HvAUX(hv)->xhv_class_next_fieldix;
+	else
+#ifdef HvCLASSf_SEALED
+	    RETVAL = HvAUX(hv)->xhv_class_flags;
+#else
+	    RETVAL = 0;
+#endif
+    OUTPUT:
+	RETVAL
+
+MODULE = B	PACKAGE = B::PADNAME	PREFIX = Padname
+
+# The struct padname_fieldinfo of a field: fieldix, fieldstash, paramname
+# (B objects), def_if_undef | def_if_false << 1, and the refcount of the
+# struct, which is shared with the outer padnames of the methods.
+# The defop is owned by the initfields CV. Empty if not a field.
+
+void
+PadnameFIELDINFO(padn)
+	B::PADNAME	padn
+    PREINIT:
+	struct padname_fieldinfo *info;
+    PPCODE:
+	if (PadnameIsFIELD(padn) && (info = PadnameFIELDINFO(padn))) {
+	    EXTEND(SP, 5);
+	    mPUSHu(info->fieldix);
+	    PUSHs(make_sv_object(aTHX_ (SV*)info->fieldstash));
+	    PUSHs(make_sv_object(aTHX_ info->paramname));
+	    mPUSHi((info->def_if_undef ? 1 : 0) | (info->def_if_false ? 2 : 0));
+	    mPUSHu(info->refcount);
+	}
+
+MODULE = B	PACKAGE = B::OBJ	PREFIX = Object
+
+# The fields of an object, a B::SPECIAL for a NULL field of an aborted
+# constructor.
+
+IV
+ObjectMAXFIELD(sv)
+	B::OBJ	sv
+
+void
+ObjectFIELDS(sv)
+	B::OBJ	sv
+    PREINIT:
+	SSize_t i;
+    PPCODE:
+	EXTEND(SP, ObjectMAXFIELD(sv) + 1);
+	for (i = 0; i <= ObjectMAXFIELD(sv); i++)
+	    PUSHs(make_sv_object(aTHX_ ObjectFIELDS(sv)[i]));
+
+MODULE = B	PACKAGE = B::HV		PREFIX = Hv
 
 #endif
 
