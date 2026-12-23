@@ -403,12 +403,15 @@ sub B::GV::ix {
         $name = $gv->STASH->NAME . "::"
           . ( B::class($gv) eq 'B::SPECIAL' ? '_' : $gv->NAME );
       }
+      # bless \*G, "Class"
+      my $stashix = $PERL510 && $gv->FLAGS & 0x00100000 ? $gv->SvSTASH->ix : 0;
       nice "[GV $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
       asm "gv_fetchpvx", cstring $name;
       asm "stsv", $tix if $PERL56;
       $svtab{$$gv} = $varix = $ix = $tix++;
       asm "sv_flags",  $gv->FLAGS, as_hex($gv->FLAGS);
+      asm "xmg_stash", $stashix if $stashix;
       asm "sv_refcnt", $gv->REFCNT;
       asm "xgv_flags", $gv->GvFLAGS, as_hex($gv->GvFLAGS);
 
@@ -470,6 +473,8 @@ sub B::GV::ix {
       if ($PERL510 and $gv->FLAGS & 0x40000000) { # SVpbm_VALID
         my $bm = bless $gv, "B::BM";
         $bm->bsave($ix); # also saves magic
+      } elsif (ref $gv eq "B::PVLV") { # isa B::GV: \substr, \pos, \vec
+        $gv->bsave($ix);
       } else {
         $gv->B::PVMG::bsave($ix);
       }
@@ -503,6 +508,9 @@ sub B::HV::ix {
     else {
       nice "[HV $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
+      # sv_magic sets the magic flags. With them hv_store would call the set
+      # magic of an empty chain, or the one of %^H for the HV of hintseval.
+      $flags &= ~0x00e00000 if $PERL510;
       asm "newsvx", $flags, $debug{Comment} ? sv_flags($hv) : '';
       asm "stsv", $tix if $PERL56;
       $svtab{$$hv} = $varix = $ix = $tix++;
@@ -528,7 +536,9 @@ sub B::HV::ix {
       if ($name) { # a closed stash, as of a cperl class: after its GVs
         push @readonly_stashes, [$ix, $hv->FLAGS];
       } else {
-        asm "sv_flags", $hv->FLAGS, as_hex($hv->FLAGS);
+        # not SVf_OOK: the loaded HV has no aux struct
+        my $hvflags = $hv->FLAGS & ~0x02000000;
+        asm "sv_flags", $hvflags, as_hex($hvflags);
       }
     }
     $ix;
@@ -719,13 +729,18 @@ sub B::PVMG::domagic($$) {
   nice1 '-' . B::class($sv) . '-', asm "ldsv", $varix = $ix unless $ix == $varix;
   # sv_magic croaks on readonly SVs, e.g. the vstring of use v5.36
   my $flags = $sv->FLAGS;
+  $flags &= ~0x02000000 if ref $sv eq "B::HV";    # no aux struct: not SVf_OOK
   my $ro = $flags & SVf_READONLY;
   asm "sv_flags", $flags & ~(SVf_READONLY|SVf_PROTECT), as_hex($flags) if $ro;
   for (@mglist) {
     asm "sv_magic", ord($_->TYPE), cstring $_->TYPE;
     asm "mg_obj",   shift @mgix;
     my $length = $_->LENGTH;
-    if ( $length == B::HEf_SVKEY and !$PERL56) {
+    if ( $_->TYPE eq 'g' and !$PERL56 ) {    # pos: the offset is its length, no name
+      asm "mg_len",   $length    if $length;
+      asm "mg_flags", $_->FLAGS  if $_->FLAGS;
+    }
+    elsif ( $length == B::HEf_SVKEY and !$PERL56) {
       asm "mg_namex", shift @namix;
     }
     elsif ($length) {
@@ -767,12 +782,22 @@ sub B::REGEXP::bsave($$) {
 
 sub B::PVLV::bsave($$) {
   my ( $sv, $ix ) = @_;
-  my $targix = $sv->TARG->ix;
+  my $type = $sv->TYPE;
+  # The element of a tied hash or array: with T its target is a HE, which
+  # is not stored. As t the target is the LV itself, as sv_dup does it.
+  my $tied = ( $type eq "t" or $type eq "T" );
+  my $targix = 0;
+  unless ($tied) {
+    my $targ = $sv->TARG;
+    $targix = $targ->ix if $$targ and ref $targ ne "B::SPECIAL";
+  }
   $sv->B::PVMG::bsave($ix);
-  asm "xlv_targ",    $targix unless $PERL56; # XXX really? xlv_targ IS defined
+  asm "ldsv", $varix = $ix unless $ix == $varix;
+  $targix = $ix if $tied;
+  asm "xlv_targ",    $targix if $targix and !$PERL56;
   asm "xlv_targoff", $sv->TARGOFF;
   asm "xlv_targlen", $sv->TARGLEN;
-  asm "xlv_type",    $sv->TYPE;
+  asm "xlv_type",    $tied ? "t" : $type;
 }
 
 sub B::BM::bsave($$) {

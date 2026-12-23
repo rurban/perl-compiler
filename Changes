@@ -19,6 +19,14 @@
         * Bytecode: fixed BEGIN { $r = \&name } with "Can't locate object
           method NAME via package B::IV", the gv op holds a reference
           since 5.22. No formfeed instruction for $^L since 5.18.
+        * Bytecode: a reference to an lvalue made at compile-time, \substr,
+          \vec, \pos, or the element of a tied aggregate, keeps its target,
+          offset and length: a PVLV was saved as glob. The offset of pos
+          is saved with the new mg_len instruction.
+        * Bytecode: fixed eval "" under use feature or use warnings FATAL
+          with a crash in hv_copy_hints_hv or "panic: magic_killbackrefs":
+          the %^H of the hintseval op was loaded with SVf_OOK and with its
+          set magic. A blessed glob keeps its class.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

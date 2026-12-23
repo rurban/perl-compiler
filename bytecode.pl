@@ -1156,3 +1156,5 @@ __END__
 # A qr object made at compile-time: compiles the preceding newpv with these
 # compflags into the REGEXP
 0   22	pregcomp_sv	bstate->u.bs_sv				U32		x
+# the offset of pos
+0   8	mg_len		SvMAGIC(bstate->u.bs_sv)->mg_len		IV
