@@ -1158,7 +1158,6 @@ __END__
 0   22	pregcomp_sv	bstate->u.bs_sv				U32		x
 # the offset of pos
 0   8	mg_len		SvMAGIC(bstate->u.bs_sv)->mg_len		IV
-||||||| parent of b625dbc5 (Bytecode: perl5 class feature: classes, fields, methods and objects)
 # The perl5 class feature. xhv_class_new makes the stash a class with
 # its constructor (arg: next_fieldix, bit 31: sealed), xhv_class_sv sets by
 # type the superclass (a stash), the initfields CV, the ADJUST blocks AV
