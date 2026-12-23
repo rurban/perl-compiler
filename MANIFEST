@@ -889,6 +889,8 @@ t/perlcc_m.t
 t/perldoc.t
 t/pg.pl
 t/qr_loaded_module.pm
+t/programs.t
+t/programs.txt
 t/regex-dna.pl
 t/release-testing.sh
 t/signatures.t

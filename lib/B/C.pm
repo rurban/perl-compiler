@@ -1201,6 +1201,12 @@ sub save_pv_or_rv {
       or ($fullname and ($fullname =~ m/ :pad/
                          or ($fullname =~ m/^DynaLoader/ and $pv =~ m/^boot_/)));
     $static = 0 if $static and $pv =~ /::bootstrap$/;
+    # Since 5.35.4 a static buffer has no COW flag anymore, see below. Then
+    # a writable string may not be static: s///, tr, chop, chomp, vec and
+    # substr as lvalue write into the buffer without any check for
+    # SvLEN 0, into read-only memory. our $s; BEGIN { $s = "abc" } chop $s;
+    $static = 0
+      if $static and $] >= 5.035004 and $iscow and !( $flags & SVf_READONLY ) and !$shared_hek;
     $static = 0 if $static and $] > 5.017 and ref($sv) eq 'B::PVMG'; # 242: e.g. $1
     $static = 0 if $static and $B::C::const_strings and $fullname and
       ($fullname =~ /^warnings::(Dead)?Bits/ or $fullname =~ /::AUTOLOAD$/);
@@ -3687,6 +3693,15 @@ sub B::PVLV::save {
     }
   } elsif ($tmp_pvsym eq 'NULL' and $pvsym =~ /^hek/) {
     $init->add( sprintf("%s.sv_u.svu_pv = %s.hek_key;", $s, $pvsym ));
+  }
+  # The target of \substr, \vec or \pos made at compile-time. Not with the
+  # element of a tied aggregate, whose target is no SV.
+  if ( $PERL514 and $sv->TYPE !~ /^[tT]$/ ) {
+    my $targ = $sv->TARG;
+    if ( $$targ and ref $targ ne 'B::SPECIAL' ) {
+      my $targsym = $targ->save;
+      $init->add( sprintf( "LvTARG(&%s) = (SV*)%s;", $s, $targsym ) );
+    }
   }
   $sv->save_magic($fullname);
   savesym( $sv, "&".$s );
@@ -8906,7 +8921,10 @@ _EOT15
       print sprintf(qq{    PL_ors = %s; PL_orslen = %u; /* \$\\ */\n}, cstring($\), length $\) if $\;
     } else {
       print sprintf(qq{    sv_setpv_mg(GvSVn(PL_ofsgv), %s); /* \$, */\n}, cstring($,)) if $,;
-      print sprintf(qq{    sv_setpv_mg(get_svs("\\\\", GV_ADD|GV_NOTQUAL), %s); /* \$\\ */\n}, cstring($\)) if $\; #ORS
+      # O localizes $\ here, and keeps its value. Not $, and $".
+      my $ors = defined $O::savebackslash ? $O::savebackslash : $\;
+      print sprintf(qq{    sv_setpv_mg(get_svs("\\\\", GV_ADD|GV_NOTQUAL), %s); /* \$\\ */\n}, cstring($ors))
+        if defined $ors and length $ors;
     }
     print sprintf(qq{    sv_setpv_mg(get_svs("/", GV_NOTQUAL), %s);\n}, cstring($/)) if $/ ne "\n"; #RS
     print         qq{    sv_setiv_mg(get_svs("|", GV_ADD|GV_NOTQUAL), $|);\n} if $|; #OUTPUT_AUTOFLUSH
@@ -10395,7 +10413,10 @@ sub save_sig {
   $init->no_split;
   my @save_sig;
   foreach my $k ( sort keys %SIG ) {
-    next unless ref $SIG{$k};
+    # also BEGIN { $SIG{USR2} = "IGNORE" } or the name of a handler. Not
+    # the FPE which perl ignores by itself.
+    next unless defined $SIG{$k} and $SIG{$k} ne 'DEFAULT';
+    next if $k eq 'FPE' and $SIG{$k} eq 'IGNORE';
     my $cvref = svref_2object( \$SIG{$k} );
     next if ref($cvref) eq 'B::CV' and $cvref->FILE =~ m|B/C\.pm$|; # ignore B::C SIG warn handler
     push @save_sig, [$k, $cvref];

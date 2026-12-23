@@ -72,6 +72,16 @@
           the C file, which did not compile then.
         * C: fixed a crash at exit in destruct_main with a static string
           which was freed and reused.
+        * C: since perl 5.35.4 a writable string made at compile-time has
+          no static buffer anymore. our $s; BEGIN { $s = "abc" } chop $s;
+          crashed, as s///, tr, chomp, vec and substr as lvalue, which wrote
+          into the read-only buffer: it has no COW flag since 1.58_03.
+        * C: the string values of %SIG set at compile-time are kept, as
+          BEGIN { $SIG{USR2} = "IGNORE" }, and $\ set at compile-time, which
+          O localizes. \substr, \vec and \pos made at compile-time keep
+          their target.
+        * t/programs.t: 48 one-line programs of ordinary usage, compared
+          with perl for B::C -O0, -O3 and B::Bytecode.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
