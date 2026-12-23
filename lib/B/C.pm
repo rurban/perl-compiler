@@ -471,6 +471,10 @@ my $nullop_count         = 0;
 my $unresolved_count     = 0;
 # options and optimizations shared with B::CC
 our ($module, $init_name, %savINC, %curINC, $mainfile, @static_free);
+# -m: packages and files of the module. Without -m: packages of the already
+# loaded perlcc -m compiled modules. All others are extern.
+my (%module_pkg, %extern_pkg, $extern_slot);
+my %startINC = %INC;
 our ($use_av_undef_speedup, $use_svpop_speedup) = (1, 1);
 our ($optimize_ppaddr, $optimize_warn_sv, $use_perl_script_name,
     $save_data_fh, $save_sig, $optimize_cop, $av_init, $av_init2, $ro_inc, $destruct,
@@ -4691,6 +4695,20 @@ sub B::CV::save {
     warn sprintf( "CV 0x%x already saved as $sym\n", $$cv ) if $$cv and $debug{cv};
     return $sym;
   }
+  if (%extern_pkg and !$cv->is_named) {
+    # The END blocks of a perlcc -m compiled module are registered by its boot
+    my $gv = $cv->GV;
+    if ($$gv and ref($gv) ne 'B::SPECIAL' and ref($gv->STASH) ne 'B::SPECIAL'
+        and exists $extern_pkg{$gv->STASH->NAME} and is_phase_name($gv->NAME))
+    {
+      warn sprintf( "Skip extern %s::%s\n", $gv->STASH->NAME, $gv->NAME ) if $debug{cv};
+      return '0';
+    }
+  }
+  if (my $extern = extern_name($cv, '&')) {
+    warn sprintf( "CV 0x%x %s is extern\n", $$cv, $extern ) if $debug{cv};
+    return get_cv($extern, "GV_ADD");
+  }
   my $gv = $cv->is_named ? undef : $cv->GV;
   my ( $cvname, $cvstashname, $fullname, $isutf8 );
   $fullname = '';
@@ -5606,7 +5624,8 @@ sub B::GV::save {
     $gv = force_heavy($package); # defer to run-time autoload, or compile it in?
     $sym = savesym( $gv, $sym ); # override new gv ptr to sym
   }
-  if ( !$is_empty ) {
+  my $is_extern = ($module or %extern_pkg) && $package ne '__ANON__' && is_extern_pkg($package);
+  if ( !$is_empty and !$is_extern ) {
     my $egv = $gv->EGV;
     unless (ref($egv) eq 'B::SPECIAL' or ref($egv->STASH) eq 'B::SPECIAL') {
       my $estash = $egv->STASH->NAME;
@@ -5645,6 +5664,12 @@ sub B::GV::save {
       # return $sym;
       $is_coresym++;
     }
+  }
+  if ($is_extern) { # only by name
+    warn "  GV $sym *$fullname is extern\n" if $debug{gv};
+    $init->add("$sym = ".gv_fetchpvn($name, $notqual ? "$notqual|GV_ADD" : "GV_ADD", "SVt_PVGV").";")
+      unless $is_coresym;
+    return $sym;
   }
   if ($fullname =~ /^main::std(in|out|err)$/) { # same as uppercase above
     $init->add(qq[$sym = gv_fetchpv($cname, $notqual, SVt_PVGV);]);
@@ -5809,6 +5834,18 @@ sub B::GV::save {
   # avoid overly dynamic POSIX redefinition warnings: GH #335, #345
   if ($PERL522 and $fullname =~ /^POSIX::M/) {
     $savefields &= ~Save_CV;
+  }
+  if ($savefields and ($module or %extern_pkg) and $fullname =~ /^[\w:]+$/) {
+    # imported subs and variables
+    for ([Save_SV, '$', $gv->SV], [Save_AV, '@', $gv->AV], [Save_HV, '%', $gv->HV],
+         [Save_CV, '&', $gv->CV]) {
+      my ($bit, $sigil, $obj) = @$_;
+      next unless $savefields & $bit;
+      my $orig = extern_name($obj, $sigil);
+      next if !$orig or $orig eq $fullname;
+      alias_extern($sym, $fullname, $sigil, $orig);
+      $savefields &= ~$bit;
+    }
   }
   my $gvsv;
   if ($savefields) {
@@ -6600,7 +6637,7 @@ sub B::HV::save {
       # turns it off again without overloads. No compile-time Gv_AMG, which
       # crashes with a not yet cloned lexical sub as method (#409).
       $init2->add( sprintf("mro_%s_changed_in(%s);  /* %s */",
-                           $HIDDEN_SYMS ? "method" : "isa", $sym, $name));
+                           ($HIDDEN_SYMS or defined $module) ? "method" : "isa", $sym, $name));
     }
     # Add aliases if namecount > 1 (GH #331)
     # There was no B API for the count or multiple enames, so I added one.
@@ -7665,6 +7702,8 @@ EXTERN_C void boot_DynaLoader (pTHX_ CV* cv);
 #  define BC_INIT_NOOPT
 #endif
 
+_EOT4
+  print <<'_EOT4' unless defined $module;
 static void xs_init (pTHX);
 static void dl_init (pTHX);
 _EOT4
@@ -7705,6 +7744,8 @@ _EOT
 #define XS_DynaLoader_boot_DynaLoader boot_DynaLoader
 EXTERN_C void boot_DynaLoader (pTHX_ CV* cv);
 
+_EOT4
+  print <<'_EOT4' unless defined $module;
 static void xs_init (pTHX);
 static void dl_init (pTHX);
 
@@ -7720,8 +7761,8 @@ static int fast_perl_destruct( PerlInterpreter *my_perl );
 static void my_curse( pTHX_ SV* const sv );
 _EOT4
   } else {
-    if (defined $module and !$ITHREADS) {
-      print "EXTERN_C void destruct_$name( );\n";
+    if (defined $module) {
+      print "static void destruct_$name(pTHX);\n";
     } else {
       print "EXTERN_C void destruct_$name( PerlInterpreter *my_perl );\n";
     }
@@ -8093,11 +8134,15 @@ sub save_destruct {
   # XXX This fails in S_doeval SAVEFREEOP(PL_eval_root): test 15
   # if ( $PERL510 and (@B::C::static_free or $free->index > -1))
   if ( $B::C::destruct ) {
-    print "
-EXTERN_C void destruct_${name} ( PerlInterpreter *my_perl ) {
-";
-    print <<'_EOT7';
+    # The local destruction of a module is called as the last END block
+    print defined $module ? "
+static void destruct_${name} (pTHX) {
     dVAR;
+" : "
+EXTERN_C void destruct_${name} ( PerlInterpreter *my_perl ) {
+    dVAR;
+";
+    print <<'_EOT7' unless defined $module;
 
     /* Run the END blocks now, perl_destruct() would run them too late,
        after our static objects below are made readonly. [#436] */
@@ -8114,9 +8159,8 @@ EXTERN_C void destruct_${name} ( PerlInterpreter *my_perl ) {
         }
         JMPENV_POP;
     }
-
-    /* set all our static pv and hek to &PL_sv_undef for perl_destruct() */
 _EOT7
+    print "\n    /* set all our static pv and hek to &PL_sv_undef for perl_destruct() */\n";
 
     #for (0 .. $hek_index-1) {
     #  # TODO: non-static only, seperate data structures please
@@ -8719,8 +8763,8 @@ sub output_init {
 EOT
 
   print "    perl_init1(aTHX);\n" if $init1->index >= 0;
-  # XXX maybe we need dl_init for a module, esp. when it's XS loading.
-  print "    dl_init(aTHX);\n";
+  # the XS dependencies of a module are loaded by its require's
+  print "    dl_init(aTHX);\n" unless defined $module;
   print "    perl_init2(aTHX);\n" if $init2->index >= 0;
 }
 
@@ -8731,11 +8775,7 @@ sub output_local_destruct {
     print "    ".$s."\n";
   }
   if ( $B::C::destruct ) {
-    if (defined $module and !$ITHREADS) {
-      print "    destruct_$name( NULL );\n";
-    } else {
-      print "    destruct_$name( my_perl );\n";
-    }
+    print defined $module ? "    destruct_$name(aTHX);\n" : "    destruct_$name( my_perl );\n";
   }
 }
 
@@ -8875,6 +8915,7 @@ sub B::GV::savecv {
   # e.g. this is 'Getopt' and we need to save 'Getopt::Long'
   #
   return if ( $package ne 'main' and !$include_package{$package} );
+  return if !$module and exists $extern_pkg{$package};
   return if ( $package eq 'main' and
 	      $name =~ /^([^\w].*|_\<.*|INC|ARGV|SIG|ENV|BEGIN|main::|!)$/ );
 
@@ -8996,7 +9037,7 @@ sub mark_package {
   my $package = shift;
   my $force = shift;
   $force = 0 if $] < 5.010;
-  return if $module or skip_pkg($package); # or $package =~ /^B::C(C?)::/;
+  return if $module or skip_pkg($package) or exists $extern_pkg{$package};
   if ( !$include_package{$package} or $force ) {
     no strict 'refs';
     warn "mark_package($package, $force)\n" if $verbose and $debug{pkg};
@@ -9121,6 +9162,288 @@ sub skip_pkg {
   return 0;
 }
 
+# With -m: is this package defined in the compiled module file?
+sub is_module_pkg {
+  my $package = shift;
+  return 1 if $package eq $module;
+  return 0 if $package eq 'main' or $package eq '__ANON__';
+  return $module_pkg{$package} if exists $module_pkg{$package};
+  my $file = $mainfile || $0;
+  no strict 'refs';
+  $module_pkg{$package} = 0;
+  for my $sym (sort keys %{$package.'::'}) {
+    next if $sym =~ /::$/ or ref(\${$package.'::'}{$sym}) ne 'GLOB'
+      or !defined &{$package.'::'.$sym};
+    my $cv = svref_2object(\&{$package.'::'.$sym});
+    next if !$cv->isa('B::CV') or $cv->XSUB or !$cv->FILE or $cv->FILE ne $file;
+    my $stash = $cv->STASH;
+    if (ref($stash) eq 'B::HV' and $stash->NAME eq $package) {
+      $module_pkg{$package} = 1;
+      last;
+    }
+  }
+  return $module_pkg{$package};
+}
+
+# With -m: all packages defined in the compiled module file
+sub module_packages {
+  my ($symref, $prefix, $seen, $result) = @_;
+  no strict 'refs';
+  ($symref, $prefix, $seen, $result) = (\%main::, '', {}, [$module]) unless $symref;
+  return @$result if $seen->{0+$symref}++;
+  for my $sym (sort keys %$symref) {
+    next if $sym !~ /::$/ or $sym eq 'main::' or $sym eq '<none>::';
+    my $package = $prefix . substr($sym, 0, -2);
+    next if $package =~ /^B::C::/;
+    push @$result, $package if $package ne $module and is_module_pkg($package);
+    module_packages(\%{$prefix.$sym}, $prefix.$sym, $seen, $result);
+  }
+  return @$result;
+}
+
+# With -m: the files to require before the module is initialized.
+# The use and require statements of the module file, and all what they loaded.
+sub module_deps {
+  my $file = $mainfile || $0;
+  my (@deps, %seen);
+  my $find;
+  $find = sub {
+    my $op = shift;
+    return unless $$op;
+    if ($op->name eq 'require' and $op->flags & B::OPf_KIDS()) {
+      my $kid = $op->first;
+      if ($kid->name eq 'const' and $kid->can('sv')) {
+        my $sv = $kid->sv;
+        if (ref($sv) ne 'B::SPECIAL' and $sv->can('PV') and $sv->FLAGS & SVf_POK) {
+          my $pv = $sv->PV;
+          push @deps, $pv if defined $pv and $pv =~ /\.pm$/ and !$seen{$pv}++;
+        }
+      }
+    }
+    if ($op->flags & B::OPf_KIDS()) {
+      for (my $kid = $op->first; $$kid; $kid = $kid->sibling) {
+        $find->($kid);
+      }
+    }
+  };
+  my $begin_av = B::begin_av();
+  if ($begin_av->isa('B::AV')) {
+    for my $cv ($begin_av->ARRAY) {
+      next if !$cv->isa('B::CV') or $cv->XSUB or !$cv->FILE or $cv->FILE ne $file;
+      $find->($cv->ROOT);
+    }
+  }
+  undef $find;
+  for my $inc (sort keys %INC) {
+    push @deps, $inc if !exists $startINC{$inc} and $inc =~ /\.pm$/ and !$seen{$inc}++;
+  }
+  my $self = inc_packname($module);
+  return grep { $_ ne $self } @deps;
+}
+
+# With -m: the END blocks of the module file
+sub module_end_cvs {
+  my $file = $mainfile || $0;
+  my $end_av = end_av;
+  return () unless $end_av->isa('B::AV');
+  my @cvs;
+  for my $cv ($end_av->ARRAY) {
+    next if !$cv->isa('B::CV') or $cv->XSUB or !$cv->FILE or $cv->FILE ne $file;
+    push @cvs, $cv->save('END');
+  }
+  return @cvs;
+}
+
+# With -m: the bootstrap function boot_$cmodule of the shared library,
+# which defines the packages and runs the body of the module. Also used by B::CC.
+#   $start:   C expression for the first op of the module body
+#   $curpad:  C expression for the pad AV of the module body
+#   $runops:  C statement to run the module body
+sub output_module_boot {
+  my ($cmodule, $start, $curpad, $runops, $deps, $end_cvs) = @_;
+  $runops = "CALLRUNOPS(aTHX);" unless $runops;
+  print <<"EOT";
+
+/* perl_destruct with PERL_DESTRUCT_LEVEL would decrement our immortal static
+   svs forever. Called after sv_clean_objs, the DESTROY methods are done. */
+static void destruct_atexit_$cmodule(pTHX_ void *ptr)
+{
+    unsigned int i;
+    PERL_UNUSED_ARG(ptr);
+    for (i = 1; i < sizeof(sv_list)/sizeof(SV); i++) {
+        if (SvREFCNT(&sv_list[i]) > 0x3fffffff)
+            SvFLAGS(&sv_list[i]) = SVTYPEMASK;
+    }
+}
+EOT
+  if ( $B::C::destruct ) {
+    print <<"EOT";
+
+static void destruct_xs_$cmodule(pTHX_ CV* cv)
+{
+    dVAR; dXSARGS;
+    PERL_UNUSED_VAR(items);
+EOT
+    print "    $_\n" for @{ $init->[-1]{pre_destruct} };
+    print <<"EOT";
+    destruct_$cmodule(aTHX);
+    XSRETURN_EMPTY;
+}
+EOT
+  }
+  print <<"EOT";
+
+XS(boot_$cmodule)
+{
+    dVAR; dXSARGS;
+    HV *pcc;
+    PERL_UNUSED_VAR(items);
+
+    /* the dependencies */
+EOT
+  for my $dep (@$deps) {
+    my $cdep = cstring($dep);
+    print "    require_pv($cdep);\n",
+          "    if (SvTRUE(ERRSV)) croak_sv(ERRSV);\n";
+  }
+  print <<'EOT';
+    SPAGAIN;
+
+    ENTER;
+    SAVETMPS;
+    SAVECOMPPAD();
+    SAVEVPTR(PL_op);
+    SAVEVPTR(PL_curcop);
+
+EOT
+  output_init();
+  print "\n    /* which packages are compiled here */\n",
+        "    pcc = get_hv(\"B::C::Pcc::packages\", GV_ADD);\n";
+  for my $p (sort grep { $include_package{$_} and is_module_pkg($_) } keys %include_package) {
+    my ($cname, $cur, $utf8) = strlen_flags($p);
+    printf "    (void)hv_store(pcc, %s, %s%d, newSVpv(%s, 0), 0);\n",
+      $cname, $utf8 ? "-" : "", $cur, cstring($module);
+  }
+  print "    Perl_call_atexit(aTHX_ destruct_atexit_$cmodule, NULL);\n";
+  print "    if (!PL_endav) PL_endav = newAV();\n";
+  if ( $B::C::destruct ) {
+    print "    /* the local destruction as the very last END block */\n",
+          "    av_push(PL_endav, SvREFCNT_inc_simple_NN((SV*)newXS(\"B::C::Pcc::destruct_$cmodule\",\n",
+          "            destruct_xs_$cmodule, __FILE__)));\n";
+  }
+  for my $cv (reverse @$end_cvs) {
+    print "    av_unshift(PL_endav, 1);\n",
+          "    av_store(PL_endav, 0, SvREFCNT_inc_simple_NN((SV*)$cv));\n";
+  }
+  print <<"EOT";
+
+    /* run the module body */
+    PL_comppad = $curpad;
+    PL_curpad = AvARRAY(PL_comppad);
+    PL_op = $start;
+    PUTBACK;
+    if (PL_op) {
+        $runops
+    }
+
+    FREETMPS;
+    LEAVE;
+    XSRETURN_YES;
+}
+EOT
+}
+
+# Extern packages are compiled elsewhere, we only refer to its symbols by name.
+# With -m all other packages. Without -m the perlcc -m compiled modules.
+sub is_extern_pkg {
+  my $package = shift;
+  return $module ? !is_module_pkg($package) : exists $extern_pkg{$package};
+}
+
+# The SV, AV and HV addresses of all extern globs, to detect imported variables
+sub extern_slots {
+  my ($symref, $prefix, $seen) = @_;
+  no strict 'refs';
+  return if $seen->{0+$symref}++;
+  my $package = substr($prefix, 0, -2);
+  my $extern = !length($package) || ($package !~ /^B::C::/ && is_extern_pkg($package));
+  for my $sym (sort keys %$symref) {
+    if ($sym =~ /::$/) {
+      next if $sym eq 'main::' or $sym eq '<none>::';
+      extern_slots(\%{$prefix.$sym}, $prefix.$sym, $seen);
+    }
+    elsif ($extern and length($package) and $sym =~ /^\w+$/
+           and ref(\$symref->{$sym}) eq 'GLOB')
+    {
+      my $gv = svref_2object(\$symref->{$sym});
+      next unless $gv->isa('B::GV') and $gv->isGV_with_GP;
+      for (['$', $gv->SV], ['@', $gv->AV], ['%', $gv->HV]) {
+        my ($sigil, $obj) = @$_;
+        $extern_slot->{$sigil}{$$obj} = $prefix.$sym if $$obj;
+      }
+    }
+  }
+}
+
+# The name of an extern sub or variable, which we must not save by value
+sub extern_name {
+  my ($obj, $sigil) = @_;
+  return undef unless $module or %extern_pkg;
+  return undef unless $$obj;
+  if ($sigil eq '&') {
+    return undef unless ref($obj) eq 'B::CV';
+    my ($stash, $name);
+    if ($obj->is_named) {
+      my $fullname = $obj->NAME_HEK;
+      return undef unless defined $fullname and $fullname =~ /^(.*)::(.*?)$/;
+      ($stash, $name) = ($1, $2);
+    } else {
+      my $gv = $obj->GV;
+      return undef if !$$gv or ref($gv) eq 'B::SPECIAL' or ref($gv->STASH) eq 'B::SPECIAL';
+      ($stash, $name) = ($gv->STASH->NAME, $gv->NAME);
+    }
+    return undef if $name !~ /^\w+$/ or $name eq '__ANON__' or is_phase_name($name)
+      or !is_extern_pkg($stash);
+    # sub Other::name {} in the module file
+    return undef if $module and !$obj->XSUB and $obj->FILE and $obj->FILE eq ($mainfile || $0);
+    return $stash.'::'.$name;
+  }
+  if (!$extern_slot) {
+    $extern_slot = {};
+    extern_slots(\%main::, '', {});
+  }
+  return $extern_slot->{$sigil}{$$obj};
+}
+
+# The INIT and END blocks of the perlcc -m compiled modules were skipped
+sub extern_phase_avs {
+  # one line each, the init section may be split after any line
+  return map {
+    "if ($_) { SV **a = AvARRAY($_); SSize_t i, j = 0;"
+    ." for (i = 0; i <= AvFILLp($_); i++) if (a[i]) a[j++] = a[i];"
+    ." AvFILLp($_) = j - 1; }"
+  } qw(PL_initav PL_endav);
+}
+
+# Let a glob slot of ours point to the extern sub or variable
+sub alias_extern {
+  my ($sym, $fullname, $sigil, $orig) = @_;
+  warn "Extern $sigil$fullname => $sigil$orig\n" if $debug{gv} or $debug{pkg};
+  if (!$module) { # after the require of the compiled module
+    $init2->add_eval("*$fullname = \\\\$sigil$orig;");
+  }
+  elsif ($sigil eq '&') {
+    $init->add(sprintf("GvCV_set(%s, (CV*)SvREFCNT_inc_simple(%s));", $sym, get_cv($orig, "GV_ADD")));
+  }
+  else {
+    my ($slot, $get) = $sigil eq '$' ? ('GvSV', 'get_sv')
+                     : $sigil eq '@' ? ('GvAV', 'get_av') : ('GvHV', 'get_hv');
+    $init->add(sprintf("%s(%s) = %sSvREFCNT_inc_simple(%s(%s, GV_ADD));", $slot, $sym,
+                       $sigil eq '$' ? '' : $sigil eq '@' ? '(AV*)' : '(HV*)',
+                       $get, cstring($orig)));
+  }
+}
+
 # Do not delete/ignore packages which were brought in from the script,
 # i.e. not defined in B::C or O. Just to be on the safe side.
 sub can_delete {
@@ -9199,10 +9522,13 @@ sub should_save {
       }
     }
   }
-  if ($module and $package ne $module) {
+  if ($module) {
+    warn "Skip $package not in $mainfile\n" if $debug{pkg} and !is_module_pkg($package);
+    return $include_package{$package} = is_module_pkg($package);
+  }
+  if (exists $extern_pkg{$package}) { # perlcc -m compiled
     $include_package{$package} = 0;
-    warn "Skip $package not in $mainfile\n" if $debug{pkg};
-    return 0;
+    return 1;
   }
   # add overloaded but otherwise empty packages (#172)
   if ($savINC{'overload.pm'} and exists ${$package.'::'}{OVERLOAD} and exists ${$package.'::'}{'()'}) {
@@ -9398,6 +9724,15 @@ sub save_unused_subs {
   # XXX TODO better strategy for compile-time added and required packages:
   # loop savecv and check pkg cache for new pkgs.
   # if so loop again with those new pkgs only, until the list of new pkgs is empty
+  if ($module) { # only the packages of the module file. All others are extern
+    for my $p (module_packages()) {
+      warn "Saving module package $p\n" if $verbose;
+      $include_package{$p} = 1;
+      walksymtable( \%{$p.'::'}, "savecv", sub { 0 }, $p.'::' );
+    }
+    %debug = %sav_debug if $sav_debug{unused};
+    return;
+  }
   descend_marked_unused();
   walkpackages( \%{$main}, \&should_save, $main eq 'main::' ? undef : $main );
   warn "Saving unused subs in $main" . ($sav_debug{unused} ? " (silent)\n" : "\n")
@@ -9735,7 +10070,22 @@ sub descend_marked_unused {
     .join(" ",sort keys %include_package)."\n" if $debug{pkg};
 }
 
+# The packages of the loaded perlcc -m compiled modules are not saved, they
+# are loaded at run-time again. Their boot function registers the packages.
+sub init_extern_pkgs {
+  no warnings 'once';
+  return if defined $module or !%B::C::Pcc::packages;
+  %extern_pkg = %B::C::Pcc::packages;
+  my %seen;
+  for my $m (sort values %extern_pkg) {
+    next if $seen{$m}++ or $m !~ /^[\w:]+$/;
+    warn "compiled module $m is loaded at run-time\n" if $verbose;
+    $init2->add_eval(sprintf("delete \$INC{'%s'}; require %s;", inc_packname($m), $m));
+  }
+}
+
 sub save_main {
+  init_extern_pkgs();
 
   warn "Starting compile\n" if $verbose;
   warn "Walking tree\n"     if $verbose;
@@ -9855,17 +10205,21 @@ sub save_main_rest {
   save_unused_subs();
   $init->add("/* done extras */");
 
-  # startpoints: XXX TODO push BEGIN/END blocks to modules code.
+  # startpoints. It is too late for the INIT blocks of a module
   warn "Writing init_av\n" if $debug{av};
-  my $init_av = init_av->save('INIT');
-  my $end_av;
+  my $init_av = defined($module) ? undef : init_av->save('INIT');
+  my ($end_av, @end_cvs);
   {
     # >=5.10 need to defer nullifying of all vars in END, not only new ones.
     local ($B::C::pv_copy_on_grow, $B::C::const_strings);
     $in_endav = 1;
     warn "Writing end_av\n" if $debug{av};
     $init->add("/* END block */");
-    $end_av = end_av->save('END');
+    if (defined $module) {
+      @end_cvs = module_end_cvs();
+    } else {
+      $end_av = end_av->save('END');
+    }
     $in_endav = 0;
   }
   if ( !defined($module) ) {
@@ -9880,6 +10234,7 @@ sub save_main_rest {
     $init->add(index($end_av,'(AV*)')>=0
                ? "PL_endav = $end_av;"
                : "PL_endav = (AV*)$end_av;");
+    $init->add(extern_phase_avs()) if %extern_pkg;
 
     save_context();
     # #31: restore compile-time layers on the std handles, e.g. use open qw(:std :utf8)
@@ -9898,6 +10253,17 @@ sub save_main_rest {
              '    SvANY(&sv_list[0]) = (void *)PL_sv_arenaroot;',
              'PL_sv_arenaroot = &sv_list[0];');
 
+  my ($curpad_sym, $start, @deps);
+  if ( defined($module) ) {
+    warn "curpad syms:\n" if $verbose;
+    $init->add("/* curpad syms */");
+    $curpad_sym = ( comppadlist->ARRAY )[1]->save('curpad_syms');
+    $curpad_sym = "(AV*)$curpad_sym" if index($curpad_sym, '(AV*)') < 0;
+    $start = ${ main_start() } ? objsym(main_start) : undef;
+    $start = defined($start) ? "(OP*)$start" : "NULL";
+    @deps  = module_deps();
+    warn "module dependencies: @deps\n" if $verbose;
+  }
   save_pending_next();
   return if $check;
   warn "Writing output\n" if $verbose;
@@ -9918,62 +10284,7 @@ sub save_main_rest {
 
   if ( defined($module) ) {
     save_destruct($cmodule);
-
-    my $start = "&op_list[0]";
-    warn "curpad syms:\n" if $verbose;
-    $init->add("/* curpad syms */");
-    my $curpad_sym = ( comppadlist->ARRAY )[1]->save;
-
-    print <<"EOT";
-
-XS(boot_$cmodule)
-{
-    int exitstatus;
-    dXSARGS;
-    dVAR;
-EOT
-    print <<'EOT' if $PERL510 and ($ITHREADS or $MULTI);
-  {
-    MY_CXT_INIT;
-    dMY_CXT;
-EOT
-    print <<'EOT';
-
-    ENTER;
-    SAVETMPS;
-    SAVEVPTR(PL_curpad);
-    SAVEVPTR(PL_op);
-
-EOT
-
-    output_init();
-
-    print <<"EOT";
-
-    PL_curpad = AvARRAY($curpad_sym);
-    PL_comppad = $curpad_sym;
-    PL_op = $start;
-EOT
-
-    print $DEBUGGING
-      ? "    Perl_runops_debug(aTHX);\n"
-      : "    Perl_runops_standard(aTHX);\n";
-    output_local_destruct($cmodule);
-
-    print <<'EOT';
-
-    FREETMPS;
-    LEAVE;
-    ST(0) = &PL_sv_yes;
-    XSRETURN(1);
-EOT
-    print <<"EOT" if $PERL510 and ($ITHREADS or $MULTI);
-  }
-EOT
-    print <<'EOT';
-}
-EOT
-
+    output_module_boot($cmodule, $start, $curpad_sym, undef, \@deps, \@end_cvs);
   } else {
     output_main_rest();
     output_main();
