@@ -55,6 +55,23 @@
           magical punctuation variables keep their magic: kill 0, $$ died
           with "Can't kill a non-numeric process ID". Not kept are $, and
           $", which O localizes.
+        * C: a compiled test with Test::More or Test2 prints its TAP and
+          exits with its status. Test2::Formatter::TAP has an empty write
+          with -c, as with -MO=C, so it is loaded again without $^C, and
+          the program starts with a new Test2 instance and its plan.
+        * C: fixed Encode in compiled programs, only utf8 was known:
+          encode("latin1", ...) or ":encoding(latin1)" died with "Unknown
+          encoding". Encode::onBOOT defines the XS encodings again at init.
+        * C: a qr object keeps its class, ref($qr) was REGEXP and not
+          Regexp: the head of the new regexp was copied over its flags.
+          Encode::Alias found no alias with it, as "UTF-8".
+        * C: a const sub which its glob does not hold anymore is not
+          installed by name: "Constant subroutine CAN_FORK redefined".
+        * C: the output of the compiling perl after the C file is written,
+          as of the DESTROY of an object made in a BEGIN block, went into
+          the C file, which did not compile then.
+        * C: fixed a crash at exit in destruct_main with a static string
+          which was freed and reused.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

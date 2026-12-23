@@ -1285,7 +1285,8 @@ sub save_pv_or_rv {
 	$len = $cur+1;
         if ($shared_hek) {
           if ($savesym eq "emptystring") {
-            $free->add("    SvLEN_set(&$s, 0);");
+            # it may be freed or reused as any other SV meanwhile
+            $free->add("    if (SvTYPE(&$s) >= SVt_PV && SvTYPE(&$s) <= SVt_PVMG) SvLEN_set(&$s, 0);");
             $len = 0 if $PERL518;
           } else {
             $len = 0;
@@ -4103,8 +4104,13 @@ sub B::REGEXP::save {
                  # need pv and extflags
                  sprintf("  REGEXP *re = CALLREGCOMP(sv, 0x%x);", $pmflags),
                  # replace sv_any->XPV with struct regexp or pv.
+                 # With the head of the new regexp, but with the flags and
+                 # the refcount of ours: a qr object is blessed, ref($qr)
+                 # was REGEXP, not Regexp.
                  ((!$rx_or_pv and $sv->FLAGS & SVt_PVLV)
-                  ? "  Copy(re, &sv_list[$ix], sizeof(REGEXP), char);"
+                  ? sprintf("  Copy(re, &sv_list[$ix], sizeof(REGEXP), char);\n\t"
+                           ."  SvFLAGS(&sv_list[$ix]) = 0x%x;\n\t"
+                           ."  SvREFCNT(&sv_list[$ix]) = $u32fmt;", $sv->FLAGS, $sv->REFCNT)
                   : "  struct regexp *rx = (struct regexp *)SvANY(re);\n\t"
                   . ($] < 5.017006
                      ? "  SvANY(&sv_list[$ix]) = rx;"
@@ -5068,8 +5074,11 @@ sub B::CV::save {
                   $sv, ref $sv) if $debug{cv};
     # warn sprintf( "%s::%s\n", $cvstashname, $cvname) if $debug{sub};
     # lexical const subs (my sub c () {1}) have no GV: create an anon const CV. #409
-    my $stsym = ($gv and $$gv) ? $gv->STASH->save : 'NULL';
-    my $name  = ($gv and $$gv) ? cstring($cvname) : 'NULL';
+    # Nor a const sub which its glob does not hold anymore: newCONSTSUB would
+    # redefine the new one. (Test2::Util::CAN_FORK)
+    my $named = ( $gv and $$gv and ${ $gv->CV } == $$cv );
+    my $stsym = $named ? $gv->STASH->save : 'NULL';
+    my $name  = $named ? cstring($cvname) : 'NULL';
     if ($] >= 5.016) { # need to check 'Encode::XS' constant encodings
       # warn "$sv CONSTSUB $name";
       if ((ref($sv) eq 'B::IV' or ref($sv) eq 'B::PVMG') and $sv->FLAGS & SVf_ROK) {
@@ -10291,8 +10300,35 @@ sub init_extern_pkgs {
   }
 }
 
+# Test2::Formatter::TAP replaces its write by an empty sub with -c, and
+# with -MO=C: a compiled test printed nothing. Load it again without $^C,
+# and let the program start with a fresh Test2 instance, with the plan of
+# its use Test::More tests => $n.
+sub fix_test2 {
+  return unless $^C and $INC{'Test2/Formatter/TAP.pm'} and $INC{'Test2/API.pm'};
+  {
+    local $^C = 0;
+    local $SIG{__WARN__} = sub { };
+    my $file = delete $INC{'Test2/Formatter/TAP.pm'};
+    $INC{'Test2/Formatter/TAP.pm'} = $file unless eval { require Test2::Formatter::TAP; 1 };
+  }
+  return unless defined &Test2::API::test2_post_preload_reset;
+  warn "Test2 loaded: reset of its state at init\n" if $verbose;
+  $init2->add_eval( join ' ',
+    q[eval { my $stack = Test2::API::test2_stack(); my $root = @$stack ? $stack->[0] : undef;],
+    q[if ($root and $root->{pid}) { my $plan = $root->{_plan};],
+    q[for my $h (@$stack) { my $i = delete $h->{ipc}; delete $i->{pid} if ref $i }],
+    q[Test2::API::test2_post_preload_reset(); $stack->clear;],
+    q[delete $Test::Builder::Test->{Orig_Handles} if $Test::Builder::Test;],
+    q[Test2::API::test2_load();],
+    q[if (defined $plan and $plan eq 'NO PLAN') { $stack->top->plan('NO PLAN') }],
+    q[elsif (defined $plan and $plan !~ /[^0-9]/ and $plan > 0) {],
+    q[my $ctx = Test2::API::context(); $ctx->plan($plan); $ctx->release } } };] );
+}
+
 sub save_main {
   init_extern_pkgs();
+  fix_test2();
 
   warn "Starting compile\n" if $verbose;
   warn "Walking tree\n"     if $verbose;
@@ -10301,6 +10337,16 @@ sub save_main {
   set_curcv B::main_cv;
   seek( STDOUT, 0, 0 );    #exclude print statements in BEGIN{} into output
   binmode( STDOUT, ':utf8' ) unless $PERL56;
+  # Encode.pm defines its XS encodings when it is loaded: with onBOOT, which
+  # calls define_encoding for each by name. Both again at init, the XS
+  # objects are not saved. Without it only utf8 was known: encode("latin1",
+  # ...) died with "Unknown encoding".
+  if ( $INC{'Encode.pm'} and defined &Encode::define_encoding and defined &Encode::onBOOT ) {
+    no strict 'refs';
+    mark_package( 'Encode', 1 );
+    svref_2object( \*{'Encode::define_encoding'} )->save;
+    $init2->add_eval('Encode::onBOOT() if defined &Encode::onBOOT;');
+  }
 
   $verbose
     ? walkoptree_slow( main_root, "save" )
@@ -10497,6 +10543,13 @@ sub save_main_rest {
     output_main_rest();
     output_main();
   }
+  # The C file is complete. It is STDOUT with -o: not for the output of
+  # the compiling perl thereafter, as of a DESTROY of an object made in a
+  # BEGIN block, or of an END block.
+  if ( $outfile and $outfile ne "perlcc" and defined $B::C::REALSTDOUT ) {
+    close STDOUT;
+    open( STDOUT, ">&", $B::C::REALSTDOUT );
+  }
 }
 
 sub init_sections {
@@ -10670,6 +10723,7 @@ OPTION:
       if ($check) {
 	warn "Warning: -o argument ignored with -c\n";
       } else {
+	open( $B::C::REALSTDOUT, ">&", \*STDOUT ) unless defined $B::C::REALSTDOUT;
 	open( STDOUT, ">", $arg ) or return "$arg: $!\n";
       }
     }
