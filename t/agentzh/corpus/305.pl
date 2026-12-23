@@ -1,0 +1,1 @@
+sub T305::TIESCALAR { bless {} } our ($p, $q, $r, $s); BEGIN { $p = "s"; bless \$p, "P305"; $p = \undef; $q = "x"; $q = \!!1; tie $r, "T305"; untie $r; $r = \*STDOUT; $s = "y"; $s = \*STDERR } print ref($p), " ", ref($q), " ", ref($r), " ", ref($s), " ", ${$q} ? 1 : 0, " ", defined(${$p}) ? 1 : 0, "\n";

@@ -1,0 +1,1 @@
+our %h; BEGIN { keys(%h) = 512; $h{a} = 1 } BEGIN { require Hash::Util } my $r = defined &Hash::Util::bucket_ratio ? Hash::Util::bucket_ratio(%h) : scalar(%h); $r =~ s{^\d+/}{}; print $r >= 512 ? "ok" : "no $r", "\n";

@@ -1,0 +1,1 @@
+use Scalar::Util "weaken"; our $g; sub foo {1} BEGIN { $g = \*{"foo"}; weaken $g } my $w = \&{"foo"}; weaken $w; for my $i (1) { } { no warnings; *{"foo"} = sub {2}; } print defined $w ? "kept" : "freed", " ", foo(), "\n";

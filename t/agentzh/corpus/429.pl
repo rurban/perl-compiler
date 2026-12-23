@@ -1,0 +1,1 @@
+use Fcntl (); my $r; BEGIN { $r = \&Fcntl::S_ISDIR; delete $main::{"Fcntl::"} } no strict "refs"; print defined &{"Fcntl::S_ISREG"} ? 1 : 0, defined &$r ? 1 : 0, defined &{"Fcntl::O_RDONLY"} ? 1 : 0, "\n";

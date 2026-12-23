@@ -1,0 +1,1 @@
+package T; sub TIEHASH { bless {}, shift } sub FETCH { "t" } sub STORE {} sub FIRSTKEY { "q" } sub NEXTKEY { undef } package main; BEGIN { %main::sk = (q => 1, r => 2); tie %main::sk, "T" } print "$main::sk{q} ", join(",", keys %main::sk), "\n"; untie %main::sk; print join(",", map "$_=$main::sk{$_}", sort keys %main::sk), "\n";

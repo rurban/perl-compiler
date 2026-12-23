@@ -1,0 +1,1 @@
+use feature "signatures"; no warnings "experimental::signatures"; sub f ($x) { eval q{ use warnings FATAL => "experimental::args_array_with_signatures"; my @c = @_; 1 } ? q{lost} : q{sigflag} } sub g { eval q{ use warnings FATAL => "experimental::args_array_with_signatures"; my @c = @_; 1 } ? q{plain} : q{oops} } print f(7), g(7);

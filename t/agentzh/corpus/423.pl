@@ -1,0 +1,1 @@
+use List::Util (); BEGIN { no strict "refs"; *Bar::m = \&{"List::Util::max"}; delete $List::Util::{max} } no strict "refs"; print Bar::m(3, 1), defined &{"List::Util::max"} ? 1 : 0, exists $List::Util::{max} ? 1 : 0, "\n";

@@ -1,0 +1,1 @@
+use List::Util (); use Sub::Util (); BEGIN { *Baz::s = Sub::Util::set_subname("Gone::mx", \&List::Util::sum); delete $main::{"Gone::"}; delete $main::{"List::"} } print Baz::s(1, 2), " ", Sub::Util::subname(\&Baz::s), "\n";

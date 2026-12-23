@@ -1,0 +1,1 @@
+use Fcntl (); use Sub::Util (); BEGIN { *Baz::s = Sub::Util::set_subname("Gone::mx", \&Fcntl::S_ISREG); delete $main::{"Gone::"}; delete $main::{"Fcntl::"} } print Baz::s(0100000) ? 1 : 0, " ", Sub::Util::subname(\&Baz::s), "\n";

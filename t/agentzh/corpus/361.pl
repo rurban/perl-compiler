@@ -1,0 +1,1 @@
+package Foo; sub f { (caller(0))[3] } package main; sub m1 { (caller(0))[3] } our ($r, $s); my $g; BEGIN { $g = \*Foo::f; $r = \&Foo::f; delete $Foo::{f}; $s = \&m1; delete $main::{m1} } print $r->(), " ", $s->(), "\n";

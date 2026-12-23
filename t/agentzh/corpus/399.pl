@@ -1,0 +1,1 @@
+use constant K => 5; sub L () { 6 } use POSIX (); BEGIN { *utf8::zz = \&K; *utf8::zy = \&L; *utf8::zx = \&POSIX::EINTR } print defined &utf8::zz ? 1 : 0, defined &utf8::zy ? 1 : 0, defined &utf8::zx ? 1 : 0, "\n";

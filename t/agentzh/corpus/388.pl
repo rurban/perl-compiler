@@ -1,0 +1,1 @@
+package Foo; sub f { (caller(0))[3] } sub g { (caller(0))[3] } package main; our ($gh, $r, $rf); BEGIN { $gh = \*Foo::g; $r = \&Foo::g; $rf = \&Foo::f; delete $Foo::{f}; delete $main::{"Foo::"} } print $r->(), " ", $rf->(), " ", *{$gh}{PACKAGE}, " ", *{$gh}{NAME}, "\n";

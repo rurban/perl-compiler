@@ -1,0 +1,1 @@
+use strict;use feature "say";my $r=eval q{say q() if 0;1};print "fon:",($r?"ok":"no");{no feature "say";$r=eval q{say q() if 0;1};print " foff:",($r?"no":"ok")}$r=eval q{$nope=1;1};print " son:",($r?"no":"ok");{no strict "vars";$r=eval q{$nope2=2;1};print " soff:",($r?"ok":"no")}

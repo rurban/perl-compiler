@@ -1153,3 +1153,6 @@ __END__
 
 # cperl #14: my int @a, the SVpav_NATIVE_* type
 0   32	av_native	bstate->u.bs_sv				U32		x
+# A qr object made at compile-time: compiles the preceding newpv with these
+# compflags into the REGEXP
+0   22	pregcomp_sv	bstate->u.bs_sv				U32		x

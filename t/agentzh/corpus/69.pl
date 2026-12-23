@@ -1,0 +1,1 @@
+use feature "signatures"; no warnings "experimental::signatures"; sub a2 ($x, $y = 1) { $x + $y } sub sl ($x, @r) { $x } eval { a2() }; print q{few} if $@ =~ /Too few arguments/; eval { a2(1,2,3) }; print q{many} if $@ =~ /Too many arguments/; eval { sl() }; print q{fews} if $@ =~ /Too few arguments/; print a2(20,21);

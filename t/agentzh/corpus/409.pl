@@ -1,0 +1,1 @@
+use List::Util (); BEGIN { *Bar::m = \&List::Util::max; delete $main::{"List::"} } package List::Util; sub mine { "m" } package main; print Bar::m(1, 3, 2), " ", List::Util->mine, " ", (defined &List::Util::max ? 1 : 0), (List::Util->can("sum") ? 1 : 0), (defined &List::Util::bootstrap ? 1 : 0), "\n";

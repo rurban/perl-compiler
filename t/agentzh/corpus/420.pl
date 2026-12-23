@@ -1,0 +1,1 @@
+my $z = 0; Carp::croak("x") if $z; my $r = $z ? \&IO::Handle::flush : 0; IO::Handle::flush(*STDOUT) if $z; print defined &Carp::croak ? 1 : 0, exists $INC{"Carp.pm"} ? 1 : 0, defined &IO::Handle::flush ? 1 : 0, exists $INC{"IO/Handle.pm"} ? 1 : 0, "\n";

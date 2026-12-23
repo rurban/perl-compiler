@@ -1,0 +1,1 @@
+use POSIX (); BEGIN { *FileHandle::autoflush = \&POSIX::floor; eval q{*FileHandle::zy = \&POSIX::ceil; 1} or die $@ } print defined &FileHandle::autoflush ? 1 : 0, defined &FileHandle::zy ? 1 : 0, "\n";

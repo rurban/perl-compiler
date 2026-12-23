@@ -1,0 +1,1 @@
+print "t", ${^TAINT}, "\n";

@@ -3,6 +3,15 @@
 	The Perl compiler was in CORE from alpha4 until Perl 5.9.4
 	and worked quite fine with Perl 5.6 and 5.8.
 
+1.58_04
+        * t/agentzh: the test programs of agentzh's B-C-1.57_01-20261221
+          fork which fail with 1.58_03 on perl 5.44 or cperl 5.32, 287 of
+          his 489 blocks, with the still failing backends as TODO.
+          t/agentzh/bytecode.t runs them with B::Bytecode.
+        * Bytecode: a qr object made at compile-time, BEGIN { $re = qr/x/ },
+          is compiled again by the ByteLoader. It crashed in the first
+          match. New pregcomp_sv instruction.
+
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
           compiler infers the int and num lexicals of each sub from the

@@ -453,6 +453,25 @@ static int bget_swab = 0;
         ? CALLREGCOMP(aTHX_ arg, arg + bstate->bs_pv.cur, ((PMOP*)o)) : 0
 #endif
 
+/* A REGEXP created at compile-time, as with BEGIN { $re = qr/x/ }: nothing
+   of a compiled regexp survives the process, so compile its pattern again
+   into the SV, which may be blessed and referenced already. */
+#if PERL_VERSION >= 22
+#define BSET_pregcomp_sv(sv, arg)					\
+    STMT_START {							\
+	if (bstate->bs_pv.pv) {						\
+	    SV * const bl_pat = newSVpvn_flags(bstate->bs_pv.pv,	\
+		bstate->bs_pv.cur, SVs_TEMP | ((arg) & 0x80000000 ? SVf_UTF8 : 0)); \
+	    REGEXP * const bl_rx = CALLREGCOMP(bl_pat, (U32)(arg) & 0x7fffffff); \
+	    SvFLAGS(sv) &= ~((U32)(SVf_THINKFIRST|SVf_OOK));		\
+	    sv_setsv(sv, (SV*)bl_rx);					\
+	    ReREFCNT_dec(bl_rx);					\
+	}								\
+    } STMT_END
+#else
+#define BSET_pregcomp_sv(sv, arg) NOOP
+#endif
+
 #define BSET_newsv(sv, arg)				\
 	    switch(arg) {				\
 	    case SVt_PVAV:				\

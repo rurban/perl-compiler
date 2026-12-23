@@ -1,0 +1,1 @@
+use POSIX (); our ( $o, $live ); BEGIN { $live = "keep"; my $e = "A" x 8 . "X" . "\0" x 7 . pack( "J", 0 + \$live ); substr( $e, 0, 8, "" ); substr( $e, 1 ) = ""; chop $e; $o = bless \$e, "POSIX::SigSet" } $$o .= "z"; print ref($o), " ", length($$o), " ", $$o, "\n";

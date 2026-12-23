@@ -739,6 +739,24 @@ sub B::PVMG::bsave($$) {
   $sv->domagic($ix) if $PERL56 ? MAGICAL56($sv) : $sv->MAGICAL;
 }
 
+# A qr object made at compile-time, BEGIN { $re = qr/x/i }. It is compiled
+# again by the loader, the body of a REGEXP is nothing to store.
+sub B::REGEXP::bsave($$) {
+  my ( $sv, $ix ) = @_;
+  return $sv->B::PVMG::bsave($ix) unless $PERL522 and $sv->can('compflags');
+  my $stashix = $sv->SvSTASH->ix;
+  # bit 31, not used by the RXf_PMf flags: an utf8 pattern
+  my $flags = $sv->compflags & 0x7fffffff;
+  $flags |= 0x80000000 if $sv->FLAGS & B::SVf_UTF8();
+  $sv->B::NULL::bsave($ix);
+  asm "ldsv", $varix = $ix unless $ix == $varix;
+  # the stash before the compile, which may die
+  asm "xmg_stash", $stashix if $stashix;
+  asm "newpv", pvstring $sv->precomp;
+  asm "pregcomp_sv", $flags;
+  $sv->domagic($ix) if $sv->MAGICAL;
+}
+
 sub B::PVLV::bsave($$) {
   my ( $sv, $ix ) = @_;
   my $targix = $sv->TARG->ix;

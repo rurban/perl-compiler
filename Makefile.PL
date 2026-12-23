@@ -210,6 +210,7 @@ WriteMakefile(
     'AUTHOR'   => 'Reini Urban <rurban@cpan.org>, '
                 . 'Malcolm Beattie (retired)',
     'ABSTRACT' => 'Perl compiler',
+    'test'     => { TESTS => 't/*.t t/agentzh/*.t' },
     'LICENSE'  => 'perl',
     # was in core until 5.9.5, need to update it there
     (($] < 5.010 || $Config{usecperl}) ?

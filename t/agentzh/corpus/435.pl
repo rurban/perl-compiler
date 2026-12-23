@@ -1,0 +1,1 @@
+package T; sub TIEARRAY { bless {}, shift } sub FETCH { "t" } sub FETCHSIZE { 1 } sub STORE {} package main; BEGIN { @main::sa = (1, 2, 3); tie @main::sa, "T" } print "$main::sa[0] ", scalar(@main::sa), "\n"; untie @main::sa; print join(",", @main::sa), "\n";

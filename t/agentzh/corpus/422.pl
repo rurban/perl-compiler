@@ -1,0 +1,1 @@
+use List::Util (); use File::Basename (); BEGIN { no warnings; delete $List::Util::{min}; no strict "refs"; *{"List::Util::min"} = *File::Basename::basename } no strict "refs"; print &{"List::Util::min"}("/a/b"), \&{"List::Util::min"} == \&File::Basename::basename ? 1 : 0, List::Util::max(1, 3, 2), "\n";
