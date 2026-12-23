@@ -7846,15 +7846,18 @@ sub cc_obj {
 }
 
 sub cc_main {
+  # with -m all other packages are extern
+  B::C::module($module) if $module;
+  B::C::init_extern_pkgs();
   my @comppadlist = comppadlist->ARRAY;
   my $curpad_nam  = $comppadlist[0]->save('curpad_name');
   my $curpad_sym  = $comppadlist[1]->save('curpad_syms');;
-  my $init_av     = init_av->save('INIT');
+  # It is too late for the INIT blocks of a module
+  my $init_av     = defined($module) ? undef : init_av->save('INIT');
   set_curcv B::main_cv;
   my $start = cc_recurse( "pp_main", main_root, main_start, @comppadlist );
 
   # Do save_unused_subs before saving inc_hv
-  B::C::module($module) if $module;
   save_unused_subs();
 
   my $warner = $SIG{__WARN__};
@@ -7899,11 +7902,17 @@ sub cc_main {
     $init->add( sprintf( "GvAV(%s) = s\\_%x;",
 			 $inc_gv->save('main::INC'), $inc_av ) );
   }
+  my (@deps, @end_cvs);
   {
     # >=5.10 needs to defer nullifying of all vars in END, not only new ones.
     local ($B::C::const_strings);
     $B::C::in_endav = 1;
-    $end_av  = end_av->save('END');
+    if ( defined($module) ) {
+      @end_cvs = B::C::module_end_cvs();
+      @deps    = B::C::module_deps();
+    } else {
+      $end_av  = end_av->save('END');
+    }
   }
   cc_recurse();
   # A dynamic next/last/redo continues in the run-loop at a loop of another
@@ -7946,7 +7955,8 @@ sub cc_main {
       "GvHV(PL_incgv) = $inc_hv;",
       "GvAV(PL_incgv) = $inc_av;",
       "PL_initav = (AV*)$init_av;",
-      "PL_endav = (AV*)$end_av;");
+      "PL_endav = (AV*)$end_av;",
+      B::C::extern_phase_avs());
     if ($] < 5.017) {
       my $amagic_generate = B::amagic_generation;
       $init->add("PL_amagic_generation = $amagic_generate;");
@@ -7956,38 +7966,21 @@ sub cc_main {
   seek( STDOUT, 0, 0 );   #prevent print statements from BEGIN{} into the output
   fixup_ppaddr();
   print "/* using B::CC $B::CC::VERSION backend */\n";
-  output_boilerplate();
+  my $cmodule = defined($module) ? $module : 'main';
+  $cmodule =~ s/::/__/g;
+  output_boilerplate($cmodule);
   print "\n";
   output_all("perl_init");
   output_runtime();
   print "\n";
-  output_main_rest();
 
   if ( defined($module) ) {
-    my $cmodule = $module ||= 'main';
-    $cmodule =~ s/::/__/g;
-    print <<"EOT";
-
-#include "XSUB.h"
-XS(boot_$cmodule)
-{
-    dVAR;
-    dXSARGS;
-    perl_init();
-    ENTER;
-    SAVETMPS;
-    SAVEVPTR(PL_curpad);
-    SAVEVPTR(PL_op);
-    PL_curpad = AvARRAY($curpad_sym);
-    PL_op = $start;
-    pp_main(aTHX);
-    FREETMPS;
-    LEAVE;
-    ST(0) = &PL_sv_yes;
-    XSRETURN(1);
-}
-EOT
+    # as with B::C, the run-loop enters pp_main via the ppaddr of $start
+    $curpad_sym = "(AV*)$curpad_sym" if index($curpad_sym, '(AV*)') < 0;
+    B::C::save_destruct($cmodule);
+    B::C::output_module_boot($cmodule, "(OP*)$start", $curpad_sym, undef, \@deps, \@end_cvs);
   } else {
+    output_main_rest();
     output_main();
   }
   if ( $debug{timings} ) {
@@ -8165,6 +8158,8 @@ OPTION:
     warn "Warning: ignoring -finline-ops, the pp functions are not exported\n";
     $inline_ops = 0;
   }
+  # A -m module is loaded by any perl, which hides its pp functions since 5.37.1
+  $inline_ops = 0 if defined $module and $] >= 5.037001;
   $strict++ if !$strict and $Config{ccflags} !~ m/-DDEBUGGING/;
   if ($opt_omit_taint) {
     $opt_taint = 0;
@@ -8226,6 +8221,7 @@ OPTION:
 sub compile {
   my @options = @_;
   @options = import(@options);
+  B::C::start_inc();
 
   init_sections();
   $init = B::C::Section->get("init");
