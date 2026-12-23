@@ -409,7 +409,7 @@ for (@data) {
 	}
     }
     # warn "unsupported $idx\t$ver\t$insn\n" if $unsupp;
-    if (!$unsupp or ($] >= 5.007 and $insn !~ /pad|cop_seq|xcv_name_hek|unop_aux|xhv_aux|xhv_field/)) {
+    if (!$unsupp or ($] >= 5.007 and $insn !~ /pad|cop_seq|xcv_name_hek|unop_aux|xhv_aux|xhv_field|xhv_class|xobj_/)) {
 	$insn_name[$insn_num] = $insn;
 	push @insndata, [$insn_num, $unsupp, $insn, $lvalue, $rvalcast, $argtype, $flags];
 	# Find the next unused instruction number
@@ -1158,3 +1158,18 @@ __END__
 0   22	pregcomp_sv	bstate->u.bs_sv				U32		x
 # the offset of pos
 0   8	mg_len		SvMAGIC(bstate->u.bs_sv)->mg_len		IV
+||||||| parent of b625dbc5 (Bytecode: perl5 class feature: classes, fields, methods and objects)
+# The perl5 class feature. xhv_class_new makes the stash a class with
+# its constructor (arg: next_fieldix, bit 31: sealed), xhv_class_sv sets by
+# type the superclass (a stash), the initfields CV, the ADJUST blocks AV
+# or the param map HV. padn_fieldinfo adds the fieldinfo to a field name
+# (arg: fieldix, bit 30: def_if_undef, bit 31: def_if_false), padn_field_sv
+# sets its fieldstash or paramname. xobj_new allocates the fields of an
+# object, xobj_field sets the next.
+0   37.009	xhv_class_new	bstate->u.bs_sv				U32		x
+0   37.009	xhv_class_sv	bstate->u.bs_sv				svindex		x
+0   37.009	xhv_class_fields bstate->u.bs_sv			svindex		x
+0   37.009	padn_fieldinfo	bstate->u.bs_padn			U32		x
+0   37.009	padn_field_sv	bstate->u.bs_padn			svindex		x
+0   37.009	xobj_new	bstate->u.bs_sv				U32		x
+0   37.009	xobj_field	bstate->u.bs_sv				svindex		x

@@ -532,6 +532,7 @@ sub B::HV::ix {
       $hv->domagic($ix) if $PERL510 and $hv->MAGICAL;
     }
     asm "sv_refcnt", $hv->REFCNT if $hv->REFCNT != 1;
+    $hv->save_p5class($ix) if $name and $hv->can('IS_CLASS') and $hv->IS_CLASS;
     if ($hv->FLAGS & SVf_READONLY) {
       if ($name) { # a closed stash, as of a cperl class: after its GVs
         push @readonly_stashes, [$ix, $hv->FLAGS];
@@ -573,6 +574,27 @@ sub B::HV::save_class {
       asm "xhv_fieldinfo_sv", $_->[1] if $_->[1];
     }
   }
+}
+
+# The perl5 class feature, since 5.37.9: the constructor, initfields CV,
+# ADJUST blocks, param map and fields of a class of the compiled files.
+# Other classes are created by their require.
+sub B::HV::save_p5class {
+  my ( $hv, $ix ) = @_;
+  my $init = $hv->CLASS_initfields_cv;
+  return unless $$init and $files{ $init->FILE };
+  nice "-CLASS-",
+    asm "ldsv", $varix = $ix unless $ix == $varix;
+  # the class with its constructor first, a BEGIN block may need it
+  asm "xhv_class_new", $hv->CLASS_next_fieldix
+    | ($hv->CLASS_flags & 1 ? 0x80000000 : 0); # HvCLASSf_SEALED
+  my @svix = map { $$_ ? $_->ix : () } $hv->CLASS_superclass, $init,
+    $hv->CLASS_adjust_blocks, $hv->CLASS_param_map;
+  my ($fields) = $hv->CLASS_fields;
+  my $fieldsix = $fields ? $fields->ix : 0;
+  asm "ldsv", $varix = $ix unless $ix == $varix;
+  asm "xhv_class_sv", $_ for @svix;
+  asm "xhv_class_fields", $fieldsix if $fieldsix;
 }
 
 sub B::NULL::ix {
@@ -760,6 +782,20 @@ sub B::PVMG::bsave($$) {
   asm "xmg_stash", $stashix if $stashix;
   # XXX added SV->MAGICAL to 5.6 for compat
   $sv->domagic($ix) if $PERL56 ? MAGICAL56($sv) : $sv->MAGICAL;
+}
+
+# An object of a perl5 class, with its fields. It has no PV, IV and NV.
+sub B::OBJ::bsave($$) {
+  my ( $sv, $ix ) = @_;
+  my @fields = map { $$_ ? $_->ix : 0 } $sv->FIELDS;
+  my $stashix = $sv->SvSTASH->ix;
+  $sv->B::NULL::bsave($ix);
+  asm "xmg_stash", $stashix;
+  $sv->domagic($ix) if $sv->MAGICAL;
+  return unless @fields;
+  asm "ldsv", $varix = $ix unless $ix == $varix;
+  asm "xobj_new", scalar @fields;
+  asm "xobj_field", $_ for @fields;
 }
 
 # A qr object made at compile-time, BEGIN { $re = qr/x/i }. It is compiled
@@ -1007,6 +1043,9 @@ sub B::PADNAME::bsave {
   my ( $pn, $ix ) = @_;
   my $stashix = $pn->OURSTASH->ix;
   my $typeix = $pn->TYPE->ix;
+  # a field of a perl5 class: fieldix, fieldstash, paramname, def flags
+  my @field = $pn->can('FIELDINFO') ? $pn->FIELDINFO : ();
+  my @fieldix = map { $$_ ? $_->ix : () } @field ? @field[1,2] : ();
   nice "-PADNAME-",
     asm "ldsv", $varix = $ix unless $ix == $varix;
   # the name is already set by newpadnx
@@ -1018,6 +1057,10 @@ sub B::PADNAME::bsave {
   asm "padn_seq_high", $pn->COP_SEQ_RANGE_HIGH;
   asm "padn_refcnt", $pn->REFCNT if $pn->REFCNT != 1;
   #asm "padn_len", $pn->LEN if $pn->LEN;
+  if (@field) {
+    asm "padn_fieldinfo", $field[0] | $field[3] << 30;
+    asm "padn_field_sv", $_ for @fieldix;
+  }
 }
 
 # since 5.22
@@ -1179,9 +1222,10 @@ sub B::UNOP_AUX::bsave {
   $op->B::OP::bsave($ix);
   asm "op_first", $firstix;
   if ($mode < 0) {
-    die "Unsupported UNOP_AUX op $name"
-      . ($name =~ /^(methstart|initfield)$/ ? " of the perl5 class feature" : "")
-      . "\n";
+    die "Unsupported UNOP_AUX op $name\n";
+  }
+  elsif ($mode == 4) { # methstart without fields
+    return;
   }
   elsif ($mode == 2) { # argelem
     asm "unop_aux_ptr", $items[0];

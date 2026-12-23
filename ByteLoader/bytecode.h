@@ -1052,6 +1052,89 @@ static U32 bc_no_cop_features;
   } STMT_END
 #endif
 
+/* The perl5 class feature, since 5.37.9 */
+#ifdef HvSTASH_IS_CLASS
+XS_EXTERNAL(injected_constructor); /* class.c */
+/* As class_setup_stash, without the compiler state. The pointers of the
+   class and the fields are not counted, their refcounts are stored with
+   these. */
+#define BSET_xhv_class_new(hv, arg)  STMT_START {                       \
+    HV * const stash = (HV*)(hv);                                       \
+    if (!HvSTASH_IS_CLASS(stash)) {                                     \
+        struct xpvhv_aux * const aux = HvAUX(stash);                    \
+        SV * const name = Perl_newSVpvf(aTHX_ "%" HEKf "::new",         \
+                                        HEKfARG(HvNAME_HEK(stash)));    \
+        CV * const cv = newXS_flags(SvPV_nolen(name), injected_constructor, \
+                                    "class.c", NULL, SvUTF8(name));     \
+        SvREFCNT_dec_NN(name);                                          \
+        BSET_class_new_stash(cv, stash);                                \
+        aux->xhv_class_superclass    = NULL;                            \
+        aux->xhv_class_initfields_cv = NULL;                            \
+        aux->xhv_class_adjust_blocks = NULL;                            \
+        aux->xhv_class_fields        = NULL;                            \
+        aux->xhv_class_next_fieldix  = (arg) & 0x7fffffff;              \
+        aux->xhv_class_param_map     = NULL;                            \
+        aux->xhv_class_suspended_initfields_compcv = NULL;              \
+        BSET_class_sealed(aux, arg);                                    \
+        aux->xhv_aux_flags |= HvAUXf_IS_CLASS;                          \
+    }                                                                   \
+  } STMT_END
+#if PERL_VERSION > 41 || (PERL_VERSION == 41 && PERL_SUBVERSION >= 1)
+#define BSET_class_new_stash(cv, stash)  CvSTASH_set(cv, stash)
+#else
+#define BSET_class_new_stash(cv, stash)                                 \
+    CvXSUBANY(cv).any_sv = (SV*)stash; CvREFCOUNTED_ANYSV_on(cv)
+#endif
+#ifdef HvCLASSf_SEALED
+#define BSET_class_sealed(aux, arg)                                     \
+    aux->xhv_class_flags = ((arg) & 0x80000000) ? HvCLASSf_SEALED : 0;  \
+    aux->xhv_class_subclasses_pending_seal = NULL
+#else
+#define BSET_class_sealed(aux, arg)  NOOP
+#endif
+#define BSET_xhv_class_sv(hv, arg)  STMT_START {                        \
+    struct xpvhv_aux * const aux = HvAUX((HV*)(hv));                    \
+    switch (SvTYPE(arg)) {                                              \
+    case SVt_PVCV: aux->xhv_class_initfields_cv = (CV*)(arg); break;    \
+    case SVt_PVAV: aux->xhv_class_adjust_blocks = (AV*)(arg); break;    \
+    default:                                                            \
+        if (HvNAME_get((HV*)(arg)))                                     \
+            aux->xhv_class_superclass = (HV*)(arg);                     \
+        else                                                            \
+            aux->xhv_class_param_map = (HV*)(arg);                      \
+    }                                                                   \
+  } STMT_END
+#define BSET_xhv_class_fields(hv, arg)                                  \
+    HvAUX((HV*)(hv))->xhv_class_fields = (PADNAMELIST*)(arg)
+/* Not shared with the outer names of the methods: each has its own
+   fieldinfo, the outer ones count their fieldstash and paramname. */
+#define BSET_padn_fieldinfo(pn, arg)  STMT_START {                      \
+    struct padname_fieldinfo *info;                                     \
+    Newxz(info, 1, struct padname_fieldinfo);                           \
+    info->refcount = 1;                                                 \
+    info->fieldix = (arg) & 0x3fffffff;                                 \
+    if ((arg) & 0x40000000) info->def_if_undef = true;                  \
+    if ((arg) & 0x80000000) info->def_if_false = true;                  \
+    PadnameFIELDINFO(pn) = info;                                        \
+  } STMT_END
+#define BSET_padn_field_sv(pn, arg)  STMT_START {                       \
+    struct padname_fieldinfo * const info = PadnameFIELDINFO(pn);       \
+    if (PadnameOUTER(pn))                                               \
+        SvREFCNT_inc_simple_void_NN(arg);                               \
+    if (SvTYPE(arg) == SVt_PVHV)                                        \
+        info->fieldstash = (HV*)(arg);                                  \
+    else                                                                \
+        info->paramname = (arg);                                        \
+  } STMT_END
+/* sv_clear frees the fields array */
+#define BSET_xobj_new(sv, arg)  STMT_START {                            \
+    Newxz(ObjectFIELDS(sv), arg, SV*);                                  \
+    ObjectMAXFIELD(sv) = -1;                                            \
+  } STMT_END
+#define BSET_xobj_field(sv, arg)                                        \
+    ObjectFIELDS(sv)[++ObjectMAXFIELD(sv)] = (arg)
+#endif
+
 #ifndef _OP_SIBPARENT_FIELDNAME
 #  define _OP_SIBPARENT_FIELDNAME op_sibling
 #endif
