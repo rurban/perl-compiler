@@ -154,14 +154,20 @@ test suite.
 With -O2 (-ftype-infer, since perl 5.18) the types need not be declared.
 A flow analysis as in the Stalin Scheme compiler infers the int and num
 lexicals of each sub, and a whole-program analysis the lexical arrays
-of numbers, which are compiled to static C arrays, and the types of the
+of numbers, which are compiled to C arrays, and the types of the
 arguments and return values of the subs which are only called by their
 name. Lexicals which may be changed behind the back of the compiled
 code, e.g. tied, referenced, passed to a sub which modifies its
 arguments, or captured by a closure, are never typed. -Dy shows the
 inferred types in the C file. Such a sub which only computes numbers,
-also with integers, branches and loops, is called directly as a C
-function.
+also with integers, branches, loops and recursion, is called directly
+as a C function, with a variant for each combination of integer and
+number arguments of its calls. The C arrays may be filled at run-time,
+with push and list assignments, and accessed with any index, which is
+checked unless it is proven to be in the array, as in
+for my $i (0 .. $#a) { $s += $a[$i] }. Such a loop over a range is a C
+loop without an SV for $i. The lexical arrays of a sub are C arrays too,
+with a new one for each call.
 
 Benchmarks of t/nbody.pl 500000 and t/spectralnorm.pl 1200, user CPU
 seconds, best of 5 (perl: of 3), compiled with cc_harness (gcc -O2), at
@@ -173,20 +179,69 @@ fixes for map and the cperl iter op.
                        perl   CC -O2  CC -O1  CC -O2,       CC -O2
                               before          -fno-type-infer
   cperl5.32.0
-    nbody              3.69   panic   1.09    1.06          0.038
-    spectral-norm      4.46   panic   2.54    2.49          0.80
+    nbody              3.70   panic   1.07    1.08          0.041
+    spectral-norm      4.52   panic   2.57    2.65          0.78
   perl5.44.0
-    nbody              3.52   1.85    1.51    1.54          0.039
-    spectral-norm      4.34   panic   2.44    2.47          0.80
+    nbody              3.50   1.81    1.55    1.53          0.042
+    spectral-norm      4.40   panic   2.48    2.54          0.81
 
-nbody with -O2 is 90-97x faster than perl and 29-39x faster than -O1:
+nbody with -O2 is 83-90x faster than perl and 26-37x faster than -O1:
 its seven arrays are native C arrays, its typed lexicals and
 temporaries are only C variables, without any store to their SVs, and
 its three subs are C functions which are called directly.
-spectral-norm is 5.4-5.6x faster than perl and 3.1-3.2x faster than -O1:
+spectral-norm is 5.4-5.8x faster than perl and 3.1-3.3x faster than -O1:
 eval_A, with use integer, is a C function with IV arguments, called
 with the $_ and the lexical of the two loops over a range.
 t/cc_bench.t tests both with smaller sizes.
+
+Both use neither a recursive sub nor an array which is filled at
+run-time: nbody is unrolled by hand to constant indices, and
+spectral-norm loops over $_ and @_. Three small programs for these, with
+their size as argument, "previous" is CC -O2 of B::C 5b862dae:
+
+  sub fib { my $n = $_[0]; return $n if $n < 2;
+            return fib($n - 1) + fib($n - 2) }
+  print fib(@ARGV ? $ARGV[0] : 20), "\n";
+
+  my $n = @ARGV ? $ARGV[0] + 0 : 1000;        # sieve
+  my $count = 0;
+  my @flags = (1) x ($n + 1);
+  for my $i (2 .. $n) {
+    next unless $flags[$i];
+    for (my $k = $i + $i; $k <= $n; $k += $i) { $flags[$k] = 0 }
+    $count++;
+  }
+  print "$count\n";
+
+  sub sieve {                                  # sieve as sub
+    my $n = $_[0];
+    my $count = 0;
+    my @flags = (1) x ($n + 1);
+    for my $i (2 .. $n) {
+      next unless $flags[$i];
+      for (my $k = $i + $i; $k <= $n; $k += $i) { $flags[$k] = 0 }
+      $count++;
+    }
+    $count;
+  }
+  my $n = @ARGV ? $ARGV[0] + 0 : 1000;
+  print sieve($n), "\n";
+
+                           perl   CC -O2     CC -O2
+                                  previous
+  cperl5.32.0
+    fib 32                 1.24   1.07       0.005
+    sieve 3000000          1.61   1.17       0.19
+    sieve as sub 3000000   1.34   1.11       0.096
+  perl5.44.0
+    fib 32                 1.26   0.89       0.005
+    sieve 3000000          1.46   1.13       0.19
+    sieve as sub 3000000   1.47   1.16       0.11
+
+fib is a C function which calls itself, 0.005 seconds is mostly the
+start of the program. @flags is a C array of IV, and the outer loop a C
+loop: the sieve is 7.6-8.5x faster than perl. As a sub it is one C
+function with its own array, and 13-14x faster than perl.
 
 If your program uses classes which define methods (or other subs which
 are not exported and not apparently used until runtime) then you'll

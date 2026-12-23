@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 8;
+plan tests => 17;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -129,9 +129,9 @@ SKIP: {
 ctest(4, '^'.quotemeta($decls_out).'$', "CC,-O2", $base, $decls,
       "declarations assigned before a read");
 
-# Native arrays of numbers, and the arrays which may not be native: passed
-# as sub argument, with $#len, with a variable index, captured by a closure
-# which stores a string, and with a reference to an element.
+# Native arrays of numbers, also with $#len and with a variable index, and
+# the arrays which may not be native: passed as sub argument, captured by a
+# closure which stores a string, and with a reference to an element.
 my $natives = <<'EOF';
 my (@n, @i, @arg, @len, @var, @clo, @ref);
 BEGIN { @n = (0, 1.5, 2.5); @i = (1, 2, 3); @arg = (1.5, 2); @len = (1.5, 2); @var = (1.5, 2); @clo = (1.5, 2); @ref = (1.5, 2) }
@@ -300,3 +300,237 @@ EOF
 chomp $control_out;
 ctest(8, '^'.quotemeta($control_out).'$', "CC,-O2", $base,
       $control, "direct subs with branches, loops and integers");
+
+# Recursive direct subs, also two which call each other. Not with a call as
+# argument of a call, which is a list, or with a string as return value,
+# and then not its callers.
+my $recursive = <<'EOF';
+sub rfib { my $n = shift; my $r = 0; $r = $n < 2 ? $n : rfib($n - 1) + rfib($n - 2); $r }
+sub fact { my $n = $_[0]; return 1 if $n <= 1; return $n * fact($n - 1) }
+sub even { my $n = $_[0]; return 1 if $n == 0; return odd($n - 1) }
+sub odd { my $n = $_[0]; return 0 if $n == 0; return even($n - 1) }
+sub gcd { use integer; my $a = $_[0]; my $b = $_[1]; return $a if $b == 0; return gcd($b, $a % $b) }
+sub ack { my ($m, $n) = @_; return $n + 1 if $m == 0; return ack($m - 1, 1) if $n == 0; return ack($m - 1, ack($m, $n - 1)) }
+sub bad { my $n = $_[0]; return "s" if $n == 0; return bad($n - 1) }
+sub callsbad { my $n = $_[0]; my $x = 0; $x = $n + 1; bad(1); return $x }
+sub isq { use integer; my $n = $_[0]; return 0 if $n < 0; return $n / ($n - 3) + isq($n - 1) }
+print join(" ", rfib(20), fact(10), even(10), odd(7), gcd(48, 18), ack(2, 3), bad(2), callsbad(2)), " ",
+  (eval { isq(5) } // ($@ =~ /^(.*) at .* line (\d+)\.$/ ? "$1 $2" : $@)), "\n";
+EOF
+ctest(9, '^'.quotemeta("6765 3628800 1 1 6 9 s 3 Illegal division by zero 9").'$', "CC,-O2", $base,
+      $recursive, "recursive direct subs");
+
+# A sub called with integers, numbers and strings has a variant for each
+# combination of IV and NV arguments. A call with a string uses none.
+my $variants = <<'EOF';
+use strict;
+sub sq { my $x = $_[0]; $x * $x }
+sub half { my $x = $_[0]; $x / 2 }
+sub imod { use integer; my $a = $_[0]; my $b = $_[1]; $a % $b + $a / $b }
+sub pick { my $c = $_[0]; my $v = $_[1]; return $v if $c > 0; return $v + 1 }
+sub twice { my $x = $_[0]; sq($x) + sq($x) }
+sub fib { my $n = $_[0]; return $n if $n < 2; return fib($n - 1) + fib($n - 2) }
+sub big { use integer; my $n = $_[0]; $n * 3 + 1 }
+my $s = "7";
+my $i = 3; my $f = 1.5;
+my $a = sq($i); my $b = sq($f); my $c = sq($s); my $d = sq("abc" x 0);
+my $e = half(9); my $g = half("12");
+my $h = imod(17, 5); my $k = imod($s, 2);
+my $p = pick(1, 2); my $q = pick(0, 2.5); my $r = pick(1, "str");
+my $t = twice(3); my $u = twice(1.5);
+print "$a $b $c $d $e $g $h $k $p $q $r $t $u ", fib(15), " ", fib("10"), " ",
+  big(3074457345618258602), " ", big(2.5), "\n";
+EOF
+ctest(10, '^'.quotemeta("9 2.25 49 0 4.5 6 5 4 2 3.5 str 18 4.5 610 55 9223372036854775807 7").'$', "CC,-O2", $base,
+      $variants, "variants of a direct sub for its argument types");
+
+# Native arrays which are filled at run-time, by push and list assignments,
+# with any index, $#array and their size. An element outside of the array
+# is undef, as the ones between after a store beyond its end.
+my $dynamic = <<'EOF';
+use strict; no warnings;
+my (@xs, @ys, @cnt, @fix, @h, @p, @q); my $n = 5; my $i = 1;
+BEGIN { @fix = (1.5, 2.5, 3.5) }
+my @zs = (1.5, 2, $n);
+@ys = (0) x $n;
+push @xs, 1.5, $n;
+$xs[$i] = $ys[$i] + 1; $xs[$i + 1] += 2; $xs[$i]++; $xs[2] = 3;
+my $l = $#xs; my $c = @xs;
+my $s = 0;
+for my $j (0 .. $#xs) { $s += $xs[$j] }
+$s += $zs[$_] for 0 .. $#zs;
+$cnt[$_ % 3]++ for 1 .. 10;
+my $u = $xs[10]; my $neg = $xs[-1];
+my $f = 0; $f += $fix[$_] for 0 .. 2; $f += $fix[$i] + $fix[7];
+print "$l $c $s ", (defined $u ? "d" : "u"), " $neg ", scalar(@zs), " $cnt[0] $cnt[1] $cnt[2] $f $ys[4] $xs[1]",
+  ($i < @xs ? " lt" : ""), "\n";
+$i = 4; $h[$i] = 1.5;                       # with the undefined elements 0 .. 3
+my $d = join ",", map { defined $h[$_] ? $h[$_] : "u" } 0 .. $#h;
+$s = 0; $s += $h[$_] for 0 .. $#h;
+$h[1] += 2; $h[2]++;
+my $x = $h[0]; my $y = $h[9]; my $z = $h[-1];
+push @p, 1, 2; push @p, 3.5;
+my $e = join ",", map { defined $p[$_] ? $p[$_] : "u" } 0 .. 4;
+@q = (7) x 3; $q[$_] += $_ for 0 .. $#q;
+my $pushed = push @q, 1;
+sub tot { my $t = 0; for my $j (0 .. $#p) { $t += $p[$j] } $t }
+sub get { my $k = $_[0]; $p[$k] * 2 }
+print "$d|$s|", (defined $x ? "d" : "u"), (defined $y ? "d" : "u"), "|$z|$h[1] $h[2]|$e|$q[0] $q[2] $q[3]|$pushed|",
+  tot(), "|", get(1), " ", get(7), "|$#h $#p $#q ", scalar(@h), "|",
+  (eval { $h[-9] = 1; 1 } ? "ok" : $@ =~ /^(.*) at .* line (\d+)\.$/ ? "$1 $2" : $@), "\n";
+EOF
+my $dynamic_out = <<'EOF';
+2 3 15 u 3 3 3 4 3 10 0 2 lt
+u,u,u,u,1.5|1.5|uu|1.5|2 1|1,2,3.5,u,u|7 9 1|4|6.5|4 0|4 2 3 5|Modification of non-creatable array value attempted, subscript -9 30
+EOF
+chomp $dynamic_out;
+ctest(11, '^'.quotemeta($dynamic_out).'$', "CC,-O2", $base,
+      $dynamic, "native arrays filled at run-time");
+
+# An index is only proven to be in its array with a loop variable which no
+# other code modifies, and an array which is not made shorter. No native
+# arrays: with a string, an element modified by its alias, filled by a sub
+# argument, as lexical of a sub or of a block which is run twice.
+my $unproven = <<'EOF';
+use strict; no warnings;
+my (@a, @s, @m, @sh, @arg, @both, @ys, @ints);
+our $out = "";
+sub inc { $_[0]++ }
+sub rd { my $v = $_[0]; $v * 2 }
+sub fill { push @m, $_[0]; scalar @m }
+sub loc { my @l; push @l, $_[0]; push @l, 2; $l[0] + $#l }
+push @a, 1.5, 2.5, 3.5;
+for my $i (0 .. $#a) { my $f = sub { $i = 7 }; $f->() if $i == 1; $out .= defined $a[$i] ? "d" : "u" }
+push @sh, 1, 2, 3;
+for my $i (0 .. $#sh) { @sh = (9) if $i == 0; $out .= defined $sh[$i] ? "d" : "u" }
+push @s, 1.5; push @s, "x"; $out .= " $s[1]" . ($s[0] + 1);
+push @arg, 1, 2; my $k = 1; inc($arg[$k]); inc($arg[5]); $out .= " $arg[1]," . scalar(@arg);
+fill(1.5); fill(2); $out .= " " . ($m[1] + $#m) . " " . loc(4) . " " . loc(5) . " ";
+for my $r (1 .. 2) { my @t; push @t, $r; my @u = ($r, $r); $out .= scalar(@t) . scalar(@u) }
+push @both, 1.5, 2.5; push @ys, 4;
+my $t = 0;
+for my $i (0 .. $#both) { $t += rd($both[$i]) + $both[$i] * $ys[$i] }
+push @ints, 3, 4, 5;
+my ($n, $last, $neg) = (scalar(@ints), $#ints, $ints[-1]);
+my $sum = 0; $sum += $ints[$_] for 0 .. $#ints;
+my $j = 0; while ($j < @ints) { $ints[$j] = $ints[$j] * 2; $j++ }
+print "$out $t $n $last $neg $sum $ints[0] $ints[2] ", (defined $ints[3] ? "d" : "u"), "\n";
+EOF
+ctest(12, '^'.quotemeta("dudduu x2.5 3,6 3 5 6 1212 14 3 2 5 12 6 10 u").'$', "CC,-O2", $base,
+      $unproven, "checked indices, and arrays which are not native");
+
+# for my $i ($from .. $to) as C loop: with next, last, redo, labels, an
+# eval, and the range errors of perl. Not with a variable which is assigned
+# to or captured, or with a range of strings.
+my $cloops = <<'EOF';
+use strict;
+our @log;
+sub note { push @log, join(",", @_); scalar @log }
+sub sum { my $n = shift; my $s = 0; for my $i (1 .. $n) { $s += $i } $s }
+sub ctl { my $s = 0; for my $i (0 .. 9) { next if $i == 2; last if $i == 7; if ($i == 4 and !$s) { $s = 100; redo } $s += $i } $s }
+sub nest { my $c = 0; for my $i (0 .. 3) { for my $j ($i + 1 .. 3) { $c += $i * 10 + $j } } $c }
+sub str { my $o = ""; for my $i (1 .. 3) { $o .= "<$i>"; note($i) } $o }
+sub flt { my $s = 0; for my $i (1.5 .. 3.9) { $s += $i } $s }
+sub empty { my $s = 0; my $hi = 1; for my $i (5 .. $hi) { $s++ } $s }
+sub ret { for my $i (1 .. 10) { return $i * 2 if $i * $i > 20 } -1 }
+sub lab { my $c = 0; OUTER: for my $i (1 .. 4) { for my $j (1 .. 4) { next OUTER if $j > $i; last OUTER if $i == 4; $c += $j } } $c }
+sub evl { my $s = 0; for my $i (1 .. 5) { eval { die "x\n" if $i == 3; $s += $i }; } $s }
+sub mod { my $s = 0; for my $i (1 .. 3) { $i = $i * 2; $s += $i } $s }
+sub strrange { my $o = ""; for my $c ('a' .. 'c') { $o .= $c } $o }
+sub clos { my @f; for my $i (1 .. 3) { push @f, sub { $i } } join ",", map { $_->() } @f }
+sub big { my $s = 0; for my $i (9223372036854775805 .. 9223372036854775807) { $s++ } $s }
+sub lv { my ($a, $b) = (1, 3); my $s = 0; for my $i ($a .. $b) { my $t = $i * 0.5; $s += $t } $s }
+print sum(100), " ", ctl(), " ", nest(), " ", str(), " ", flt(), " ", empty(), " ", ret(), " ", lab(), "\n";
+print evl(), " ", mod(), " ", strrange(), " ", clos(), " ", big(), " ", lv(), " @log\n";
+my $t = 0; for my $k (1 .. 4) { $t += $k * $k } print "$t\n";
+print eval { my $x = 0; for my $i (1 .. 1e30) { $x++ } $x } // ($@ =~ /^(.*) at .* line (\d+)\.$/ ? "$1 $2" : $@), "\n";
+EOF
+my $cloops_out = <<'EOF';
+5050 19 54 <1><2><3> 6 0 10 10
+12 12 abc 1,2,3 3 3 1 2 3
+30
+Range iterator outside integer range 21
+EOF
+chomp $cloops_out;
+ctest(13, '^'.quotemeta($cloops_out).'$', "CC,-O2", $base,
+      $cloops, "foreach over a range as C loop");
+
+# After a ?: the following ops are compiled once for each of its branches,
+# up to the next leader of a basic block: a C loop, and a store into an
+# element whose assignment operator is such a leader.
+my $branches = <<'EOF';
+my $x = 0; my $i = 2; my (@a, @b);
+my $n = @ARGV ? $ARGV[0] + 0 : 4;
+$a[$i] += ($x || 5);
+$a[$i + 1] = $x ? 1 : 2.5;
+push @b, 1.5, 2.5;
+my $s = 0;
+for my $j (0 .. $n) { $s += $j; $b[$j] += ($j || 0.5) }
+print "$a[2] $a[3] $s $b[0] $b[4] ", scalar(@b), "\n";
+EOF
+ctest(14, '^'.quotemeta("5 2.5 10 2 4 5").'$', "CC,-O2", $base,
+      $branches, "C loop and native store after a ?:");
+
+# The lexical arrays of a sub are native with a new array for each call, of
+# a recursive sub too, and for each run of the block with the declaration,
+# also with an eval. Not if a closure captures it, in a sort block, as
+# return value, with a string, with a conditional declaration, or in a
+# closure, whose prototype has no pad values.
+my $locals = <<'EOF';
+use strict; no warnings;
+our $out = "";
+sub sieve { my $n = $_[0]; my $count = 0; my @flags = (1) x ($n + 1);
+  for my $i (2 .. $n) { next unless $flags[$i]; for (my $k = $i + $i; $k <= $n; $k += $i) { $flags[$k] = 0 } $count++ }
+  $count }
+sub sums { my @a; my (@b, $x); push @a, $_[0], 2.5; push @b, 1; $x = 0;
+  for my $i (0 .. $#a) { $x += $a[$i] * 2 } $b[3] = 7; "$x " . scalar(@b) . (defined $b[1] ? "d" : "u") . $#a }
+sub rec { my $d = $_[0]; my @s; push @s, $d; my $r = $d > 0 ? rec($d - 1) : 0; $r + $s[0] + @s }
+sub blocks { my $t = 0; for my $r (1 .. 3) { my @e; push @e, $r; push @e, $r * 2 if $r > 1; $t += @e + $e[-1] } $t }
+sub tryit { my @v = (1.5, 2.5); my $s = 0; for my $i (0 .. 3) { eval { push @v, $i; die "x\n" if $i == 2; $s += $v[$i] }; } "$s " . scalar(@v) }
+sub clo { my @c; push @c, 1.5; my $f = sub { push @c, "s"; scalar @c }; $f->() . "$c[1]" }
+sub srt { my @k; push @k, 3, 1, 2; my @o = sort { $k[$a] <=> $k[$b] } 0 .. 2; "@o" }
+sub ret { my @r; push @r, 1, 2; return @r }
+sub strs { my @w; push @w, "a"; push @w, 2; "$w[0]$w[1]" }
+sub cond { my $c = $_[0]; my @z = (4, 5) if $c; push @z, 1; scalar @z }
+sub early { my @q; push @q, 9; return $q[0] + 1 if $_[0]; push @q, 2; $q[0] + $q[1] }
+print join(" ", sieve(100), sieve(30), sums(1.5), rec(4), blocks(), tryit(), clo(), srt(), scalar(my @l = ret()), strs(), cond(1), cond(0), early(1), early(0)), "\n";
+my $mk = sub { my $k = $_[0]; sub { my (@b, $t); push @b, $k, 1.5; $t = 0; $t += $b[$_] for 0 .. $#b; $t } };
+my $f = $mk->(3); my $g = $mk->(4);
+print $f->(), " ", $g->(), " ", $f->(), "\n";
+EOF
+ctest(15, '^'.quotemeta("25 10 8 4u1 15 16 5 6 2s 1 2 0 2 a2 3 1 10 11\n4.5 5.5 4.5").'$', "CC,-O2", $base,
+      $locals, "native arrays which are local to a sub");
+
+# Direct subs with their own native arrays: each call has its arrays, a
+# declaration in a loop a new empty one.
+my $dlocals = <<'EOF';
+use strict; no warnings;
+sub sieve { my $n = $_[0]; my $count = 0; my @flags = (1) x ($n + 1);
+  for my $i (2 .. $n) { next unless $flags[$i]; for (my $k = $i + $i; $k <= $n; $k += $i) { $flags[$k] = 0 } $count++ }
+  $count }
+sub dot { my $n = $_[0]; my (@x, @y); my $s = 0.0;
+  for my $i (0 .. $n) { push @x, $i * 0.5; push @y, $i + 1 }
+  for my $i (0 .. $#x) { $s += $x[$i] * $y[$i] }
+  $s }
+sub rsum { my $d = $_[0]; my @s; push @s, $d, $d * 2; return $s[0] if $d < 1; return $s[1] + rsum($d - 1) + @s }
+sub lits { my $a = $_[0]; my @v = ($a, 2.5, $a * 2); $v[1] += 1; $v[5] = 4; my $t = 0; for my $i (0 .. $#v) { $t += $v[$i] } $t + @v }
+sub reuse { my $n = $_[0]; my $t = 0; for my $r (1 .. $n) { my @e; push @e, $r; push @e, $r * 2 if $r > 1; $t += @e + $e[0] } $t }
+sub oob { my $i = $_[0]; my @a = (1.5, 2.5); $a[$i] * 2 }
+sub neg { my $i = $_[0]; my @a = (1.5, 2.5); $a[$i] = 1; $a[0] }
+print join(" ", sieve(100), sieve(1000), dot(4), rsum(5), lits(1.5), reuse(4), oob(1), oob(7),
+  (eval { neg(-5) } // ($@ =~ /^(.*) at .* line (\d+)\.$/ ? "$1 $2" : $@))), "\n";
+EOF
+ctest(16, '^'.quotemeta("25 168 20 40 18 17 5 0 Modification of non-creatable array value attempted, subscript -5 13").'$', "CC,-O2", $base,
+      $dlocals, "direct subs with native arrays");
+
+# A lexical of the main program which a named sub modifies has any type
+my $named = <<'EOF';
+my $shared = 0;
+sub bump { $shared = "7abc" }
+sub g { my $v = $_[0]; $v }
+$shared = $shared + 1.5;
+bump();
+my $r = g($shared);
+print "$r\n";
+EOF
+ctest(17, '^7abc$', "CC,-O2", $base, $named, "lexical modified by a named sub");
