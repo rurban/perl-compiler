@@ -11,6 +11,14 @@
         * Bytecode: a qr object made at compile-time, BEGIN { $re = qr/x/ },
           is compiled again by the ByteLoader. It crashed in the first
           match. New pregcomp_sv instruction.
+        * Bytecode: fixed $4, $& and the other capture variables, which
+          lost their magic when the program was walked with them: $4 was
+          undef after a match.
+        * Bytecode: *alias = \&XS::sub at compile-time is kept, the alias
+          was undefined.
+        * Bytecode: fixed BEGIN { $r = \&name } with "Can't locate object
+          method NAME via package B::IV", the gv op holds a reference
+          since 5.22. No formfeed instruction for $^L since 5.18.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

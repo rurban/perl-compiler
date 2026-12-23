@@ -416,7 +416,8 @@ sub B::GV::ix {
       asm "load_glob", $ix if $name eq "CORE::GLOBAL::glob";
       return $ix
         unless $desired || desired $gv;
-      $svix = $gv->SV->ix;
+      # the magical $1, $& ... are created by gv_fetchpvx
+      $svix = $name =~ /^main::(?:\d+|[&`'+])$/ ? 0 : $gv->SV->ix;
       my $av = $gv->AV;
       # the magical @+, @- and @{^CAPTURE} are created by gv_fetchpvx
       $avix = ($$av and $av->MAGICAL and grep { $_->TYPE eq 'D' } $av->MAGIC)
@@ -427,6 +428,13 @@ sub B::GV::ix {
       my $cv = $gv->CV;
       # a freed CV is a B::NULL
       $cvix = $$cv && $cv->can('FILE') && defined $files{ $cv->FILE } ? $cv->ix : 0;
+      # *alias = \&XS::sub; The CV is only a stub with the GV of the XSUB,
+      # which pp_entersub calls, when its module is loaded.
+      if ( !$cvix and $$cv and $cv->can('XSUB') and $cv->XSUB and !$cv->CONST ) {
+        my $cvgv = $cv->GV;
+        my $orig = eval { $cvgv->STASH->NAME . "::" . $cvgv->NAME };
+        $cvix = $cv->ix if defined $orig and $orig ne $name and $orig !~ /^__ANON__::/;
+      }
       my $form = $gv->FORM;
       $formix = $$form && $form->can('FILE') && defined $files{ $form->FILE } ? $form->ix : 0;
 
@@ -444,7 +452,7 @@ sub B::GV::ix {
       asm "gp_form",  $formix if $formix;
       asm "gp_file",  pvix $gv->FILE;
       asm "gp_line",  $gv->LINE if $gv->LINE;
-      asm "formfeed", $svix if $name eq "main::\cL";
+      asm "formfeed", $svix if $name eq "main::\cL" and $] < 5.018;
     }
     else {
       nice "[GV $tix]";
@@ -1585,8 +1593,10 @@ sub save_begin {
             my $gv = B::class($op) eq 'SVOP'
                   ? $op->gv
                   : ( ( $_->PADLIST->ARRAY )[1]->ARRAY )[ $op->padix ];
-	    nice1 '<gv '.$gv->NAME.'>' if $$gv;
-            asm "incav", inc_gv->AV->ix if $$gv and $gv->NAME eq 'INC'; 
+	    # since 5.22 a gv op may hold a reference to its sub instead
+	    next unless $$gv and $gv->isa("B::GV");
+	    nice1 '<gv '.$gv->NAME.'>';
+            asm "incav", inc_gv->AV->ix if $gv->NAME eq 'INC';
 	  }
 	  # 2. use|require
 	  if (!$includeall) {
