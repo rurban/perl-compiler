@@ -80,9 +80,13 @@ walker detects it.
 =item B<-mModulename>
 
 Instead of generating source for a runnable executable, generate
-source for an XSUB module. The boot_Modulename function (which
-DynaLoader can look for) does the appropriate initialisation and runs
-the main part of the Perl source that is being compiled.
+source for a shared library. The boot_Modulename function does the
+appropriate initialisation and runs the main part of the Perl source
+that is being compiled. Only the packages of the module file are
+compiled, all others are extern. See L<B::C/OPTIONS> and C<perlcc -m>.
+
+Since perl 5.38 the pp functions cannot be called directly from a
+shared library, the pp calls are not inlined then.
 
 =item B<-nInitname>
 

@@ -10605,17 +10605,33 @@ Check and abort.
 
 Compiles and prints only warnings, but does not emit C code.
 
-=item B<-m>I<Packagename> I<(NYI)>
+=item B<-m>I<Packagename>
 
-Prepare to compile a module with all dependent code to a single shared
-library rather than to standalone program.
+Compile a module to the source of a shared library, rather than to a
+standalone program. This option should be used via C<perlcc -m>, which
+also creates the shared library and the F<.pm> to load it.
 
-Currently this just means that the code for initialising C<main_start>,
-C<main_root> and C<curpad> are omitted.
-The F<.pm> stub to bootstrap the shared lib is not generated.
-This option should be used via C<perlcc -m>.
+Only the packages which are defined in the module file are saved, with
+the state they have after the compilation of the file, as for a program.
+All other packages are extern. Their subs and variables, also the
+imported ones, are only referenced by name.
 
-Not yet implemented.
+The library exports the XS function C<boot_Packagename>, with C<::>
+replaced by C<__>. It loads the dependencies, i.e. all files which were
+loaded by the module file at compile-time, defines the packages, adds the
+END blocks of the module, and runs the main part of the module file.
+INIT blocks of the module are ignored, as with a run-time C<require>.
+The names of the compiled packages are stored in
+C<%B::C::Pcc::packages>.
+
+When a program is compiled, and such compiled modules were loaded at
+compile-time, their packages are not compiled into the program. The
+program loads them at run-time via C<require> from C<@INC>. See
+L<buildcc>.
+
+Limitations: With C<PERL_DESTRUCT_LEVEL=2> a perl which loaded a compiled
+module warns about unbalanced string table refcounts.
+Not yet tested with threads and on Windows.
 
 =item B<-n>I<init_name>
 

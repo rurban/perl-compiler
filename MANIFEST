@@ -161,6 +161,7 @@ t/TestBC.pm
 t/asmdata.t
 t/assembler.t
 t/bblock.t
+t/buildcc.t
 t/bytecode.t
 t/c.t
 t/c_allow_opts.t
@@ -306,6 +307,7 @@ t/nbody.pl
 t/nowarn.pl
 t/o.t
 t/perlall-modules.sh
+t/perlcc_m.t
 t/perldoc.t
 t/pg.pl
 t/qr_loaded_module.pm
