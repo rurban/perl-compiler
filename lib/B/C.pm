@@ -474,7 +474,7 @@ our ($module, $init_name, %savINC, %curINC, $mainfile, @static_free);
 # -m: packages and files of the module. Without -m: packages of the already
 # loaded perlcc -m compiled modules. All others are extern.
 my (%module_pkg, %extern_pkg, $extern_slot);
-my %startINC = %INC;
+my %startINC;
 our ($use_av_undef_speedup, $use_svpop_speedup) = (1, 1);
 our ($optimize_ppaddr, $optimize_warn_sv, $use_perl_script_name,
     $save_data_fh, $save_sig, $optimize_cop, $av_init, $av_init2, $ro_inc, $destruct,
@@ -9201,6 +9201,9 @@ sub module_packages {
   return @$result;
 }
 
+# All what is loaded later is loaded by the compiled file
+sub start_inc { %startINC = %INC }
+
 # With -m: the files to require before the module is initialized.
 # The use and require statements of the module file, and all what they loaded.
 sub module_deps {
@@ -9417,6 +9420,7 @@ sub extern_name {
 
 # The INIT and END blocks of the perlcc -m compiled modules were skipped
 sub extern_phase_avs {
+  return () unless %extern_pkg;
   # one line each, the init section may be split after any line
   return map {
     "if ($_) { SV **a = AvARRAY($_); SSize_t i, j = 0;"
@@ -10234,7 +10238,7 @@ sub save_main_rest {
     $init->add(index($end_av,'(AV*)')>=0
                ? "PL_endav = $end_av;"
                : "PL_endav = (AV*)$end_av;");
-    $init->add(extern_phase_avs()) if %extern_pkg;
+    $init->add(extern_phase_avs());
 
     save_context();
     # #31: restore compile-time layers on the std handles, e.g. use open qw(:std :utf8)
@@ -10363,6 +10367,7 @@ sub mark_skip {
 
 sub compile {
   my @options = @_;
+  start_inc();
   # Allow debugging in CHECK blocks without Od
   $DB::single = 1 if defined &DB::DB;
   my ( $option, $opt, $arg );
