@@ -3,7 +3,7 @@
 	The Perl compiler was in CORE from alpha4 until Perl 5.9.4
 	and worked quite fine with Perl 5.6 and 5.8.
 
-1.58_03 2026-12-20 rurban
+1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
           compiler infers the int and num lexicals of each sub from the
           type sets of all assigned values. -Dy prints the type sets.

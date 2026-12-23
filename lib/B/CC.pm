@@ -354,7 +354,7 @@ Add Flags info to the code.
 
 package B::CC;
 
-our $VERSION = '1.17_02';
+our $VERSION = '1.18';
 
 # Start registering the L<types> namespaces.
 use strict;

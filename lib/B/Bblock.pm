@@ -1,7 +1,7 @@
 # Maintained now in B::C by Reini Urban <rurban@cpan.org>
 package B::Bblock;
 
-our $VERSION = '1.05';
+our $VERSION = '1.06';
 
 use Exporter ();
 @ISA = "Exporter";
