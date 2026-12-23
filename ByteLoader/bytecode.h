@@ -1113,8 +1113,8 @@ XS_EXTERNAL(injected_constructor); /* class.c */
     Newxz(info, 1, struct padname_fieldinfo);                           \
     info->refcount = 1;                                                 \
     info->fieldix = (arg) & 0x3fffffff;                                 \
-    if ((arg) & 0x40000000) info->def_if_undef = true;                  \
-    if ((arg) & 0x80000000) info->def_if_false = true;                  \
+    if ((arg) & 0x40000000) info->def_if_undef = -1;                  \
+    if ((arg) & 0x80000000) info->def_if_false = -1;                  \
     PadnameFIELDINFO(pn) = info;                                        \
   } STMT_END
 #define BSET_padn_field_sv(pn, arg)  STMT_START {                       \
