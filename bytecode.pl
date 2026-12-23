@@ -1158,6 +1158,10 @@ __END__
 0   22	pregcomp_sv	bstate->u.bs_sv				U32		x
 # the offset of pos
 0   8	mg_len		SvMAGIC(bstate->u.bs_sv)->mg_len		IV
+# weakens the reference, which was loaded as strong one
+0   10	rv_weaken	bstate->u.bs_sv				none		x
+# assigns to the scalar of the GV, with set magic: $|, $/, $,
+0   10	gv_sv_assign	bstate->u.bs_sv				svindex		x
 # The perl5 class feature. xhv_class_new makes the stash a class with
 # its constructor (arg: next_fieldix, bit 31: sealed), xhv_class_sv sets by
 # type the superclass (a stash), the initfields CV, the ADJUST blocks AV

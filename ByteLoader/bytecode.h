@@ -488,6 +488,16 @@ static int bget_swab = 0;
 #define BSET_pregcomp_sv(sv, arg) NOOP
 #endif
 
+#define BSET_gv_sv_assign(sv, arg)	sv_setsv_mg(GvSVn((GV*)sv), arg)
+
+/* The refcount of the referent is the saved one, without its weak refs */
+#define BSET_rv_weaken(sv)	STMT_START {			\
+	if (SvROK(sv) && !SvWEAKREF(sv)) {			\
+	    SvREFCNT_inc_simple_void_NN(SvRV(sv));		\
+	    sv_rvweaken(sv);					\
+	}							\
+    } STMT_END
+
 #define BSET_newsv(sv, arg)				\
 	    switch(arg) {				\
 	    case SVt_PVAV:				\

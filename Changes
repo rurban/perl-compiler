@@ -44,6 +44,17 @@
         * Bytecode: a literal pattern with a code block, (?{ }) or (??{ }),
           is compiled by the ByteLoader as with use re "eval". It died
           with "Eval-group not allowed at runtime".
+        * Bytecode: weak references made at compile-time are loaded as
+          strong ones and weakened by the new rv_weaken instruction. They
+          crashed with "Attempt to free unreferenced scalar", or with
+          "panic: del_backref". A hash is loaded without SVf_OOK.
+        * Bytecode: the signal handlers set at compile-time, BEGIN {
+          $SIG{INT} = sub ... } and $SIG{__DIE__}, are kept, and $|, $/,
+          $\ and $; set at compile-time are assigned with their magic, by
+          the new gv_sv_assign instruction. $$, $0, $! and the other
+          magical punctuation variables keep their magic: kill 0, $$ died
+          with "Can't kill a non-numeric process ID". Not kept are $, and
+          $", which O localizes.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

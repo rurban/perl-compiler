@@ -419,8 +419,8 @@ sub B::GV::ix {
       asm "load_glob", $ix if $name eq "CORE::GLOBAL::glob";
       return $ix
         unless $desired || desired $gv;
-      # the magical $1, $& ... are created by gv_fetchpvx
-      $svix = $name =~ /^main::(?:\d+|[&`'+])$/ ? 0 : $gv->SV->ix;
+      # the magical $1, $&, $$, $0, $! ... are created by gv_fetchpvx
+      $svix = $name =~ /^main::(?:\d+|[^\w\@:\x00-\x1f])\z/ ? 0 : $gv->SV->ix;
       my $av = $gv->AV;
       # the magical @+, @- and @{^CAPTURE} are created by gv_fetchpvx
       $avix = ($$av and $av->MAGICAL and grep { $_->TYPE eq 'D' } $av->MAGIC)
@@ -510,7 +510,7 @@ sub B::HV::ix {
       B::Assembler::maxsvix($tix) if $debug{A};
       # sv_magic sets the magic flags. With them hv_store would call the set
       # magic of an empty chain, or the one of %^H for the HV of hintseval.
-      $flags &= ~0x00e00000 if $PERL510;
+      $flags &= ~0x02e00000 if $PERL510;    # nor SVf_OOK: no aux struct yet
       asm "newsvx", $flags, $debug{Comment} ? sv_flags($hv) : '';
       asm "stsv", $tix if $PERL56;
       $svtab{$$hv} = $varix = $ix = $tix++;
@@ -628,8 +628,13 @@ sub B::RV::bsave($$) {
   # RV with DEBUGGING already requires sv_flags before SvRV_set
   my $flags = $sv->FLAGS;
   $flags &= ~0x8000 if $flags & $SVt_PVGV and $PERL522; # no SVpgv_GP
+  # A weak reference is loaded as strong one, and weakened then: with the
+  # backref of its referent.
+  my $weak = $PERL510 && $flags & 0x80000000 && $flags & SVf_ROK;
+  $flags &= ~0x80000000 if $weak;
   asm "sv_flags", $flags, as_hex($flags);
   asm "xrv", $rvix;
+  asm "rv_weaken" if $weak and $rvix;
 }
 
 sub B::PV::bsave($$) {
@@ -744,7 +749,8 @@ sub B::PVMG::domagic($$) {
   nice1 '-MAGICAL-'; # no empty line before
   # Not the sv magic \0, and not the regdata D of @+ and @-, whose mg_obj
   # is no SV but the name. Their GVs create them.
-  my @mglist = grep { ord($_->TYPE) and $_->TYPE ne 'D' } $sv->MAGIC;
+  # Nor the backrefs <: rv_weaken adds them for each weak reference.
+  my @mglist = grep { ord($_->TYPE) and $_->TYPE ne 'D' and $_->TYPE ne '<' } $sv->MAGIC;
   my ( @mgix, @namix );
   for my $mg (@mglist) {
     push @mgix, $mg->OBJ->ix;
@@ -1885,8 +1891,40 @@ use ByteLoader '$ByteLoader::VERSION';
       walkoptree( main_root, "bsave" ) unless ref(main_root) eq "B::NULL";
     }
 
+    # The output and input variables set at compile-time, BEGIN { $| = 1 }.
+    # Assigned with their magic. Not $, and $", which O localizes without
+    # keeping their values, as it does for $\.
+    if ( $PERL510 ) {
+      no strict;
+      my %default = ( "|" => 0, "\\" => undef, "/" => "\n", ";" => "\034" );
+      for my $name ( sort keys %default ) {
+        my ( $val, $def ) = ( $name eq "\\" ? $O::savebackslash : ${"main::$name"}, $default{$name} );
+        next if !defined $val and !defined $def;
+        next if defined $val and defined $def and $val eq $def;
+        # one SV for each value: the ix is cached by address
+        push @B::Bytecode::special_values, \( my $copy = $val );
+        my $svix = B::svref_2object( $B::Bytecode::special_values[-1] )->ix;
+        my $gvix = B::svref_2object( \*{"main::$name"} )->ix;
+        asm "ldsv", $varix = $gvix unless $gvix == $varix;
+        asm "gv_sv_assign", $svix;
+      }
+    }
     asm "signal", cstring "__WARN__"    # XXX
       if !$PERL56 and warnhook->ix;
+    # The other handlers set at compile-time, BEGIN { $SIG{INT} = sub ... }
+    if ( !$PERL56 ) {
+      my $die = B::diehook();
+      if ( $$die and my $ix = $die->ix ) {
+        asm "ldsv", $varix = $ix unless $ix == $varix;
+        asm "signal", cstring "__DIE__";
+      }
+      for my $sig ( grep { !/^__/ and defined $SIG{$_} and $SIG{$_} ne "DEFAULT" } sort keys %SIG ) {
+        next if $sig eq "FPE" and $SIG{$sig} eq "IGNORE";    # of perl
+        my $ix = B::svref_2object( \$SIG{$sig} )->ix or next;
+        asm "ldsv", $varix = $ix unless $ix == $varix;
+        asm "signal", cstring $sig;
+      }
+    }
     save_init_end;
 
     unless ($module) {
