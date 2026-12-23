@@ -27,6 +27,9 @@
           with a crash in hv_copy_hints_hv or "panic: magic_killbackrefs":
           the %^H of the hintseval op was loaded with SVf_OOK and with its
           set magic. A blessed glob keeps its class.
+        * Bytecode: fixed lexical subs, my sub and state sub, without any
+          lexical. The call crashed in pp_entersub: the pad of the proto
+          was loaded empty, and its clone lost its @_.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

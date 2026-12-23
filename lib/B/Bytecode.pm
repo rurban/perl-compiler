@@ -910,9 +910,10 @@ sub B::PAD::bsave($$) {
   $av->B::NULL::bsave($ix);
   my $fill = scalar @array;
   asm "av_extend", $fill if @array;
-  if ($fill > 1 or $array[0]) {
-    asm "av_pushx", $_ for @array;
-  }
+  # Also the single empty slot 0 of a sub without lexicals: cv_clone_pad
+  # truncates the pad of a clone to the fill of the pad of its proto,
+  # and frees its @_.
+  asm "av_pushx", $_ for @array;
 }
 
 sub B::AV::bsave {

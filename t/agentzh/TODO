@@ -26,7 +26,7 @@
 149	bc,bc-cperl
 150	bc,bc-cperl,c,c-cperl
 151	c,c-cperl
-153	bc,c,c-cperl
+153	c,c-cperl
 154	c,c-cperl
 155	c,c-cperl
 156	bc,bc-cperl
@@ -34,8 +34,6 @@
 158	bc,bc-cperl,c,c-cperl
 159	c,c-cperl
 163	c,c-cperl
-164	bc,bc-cperl
-165	bc,bc-cperl
 166	c,c-cperl
 167	bc,bc-cperl,c,c-cperl
 168	bc,bc-cperl
@@ -86,7 +84,6 @@
 229	c,c-cperl
 232	c,c-cperl
 233	bc,bc-cperl,c,c-cperl
-234	bc,bc-cperl
 235	bc,bc-cperl
 237	bc,bc-cperl
 238	c,c-cperl
