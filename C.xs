@@ -1115,8 +1115,9 @@ HvCLASS_next_fieldix(hv)
 MODULE = B	PACKAGE = B::PADNAME	PREFIX = Padname
 
 # The struct padname_fieldinfo of a field: fieldix, fieldstash, paramname
-# (B objects), def_if_undef | def_if_false << 1, and the refcount of the
-# struct, which is shared with the outer padnames of the methods.
+# (B objects), def_if_undef | def_if_false << 1, the refcount and the
+# address of the struct, which is shared with the outer padnames of the
+# methods.
 # The defop is owned by the initfields CV. Empty if not a field.
 
 void
@@ -1126,12 +1127,13 @@ PadnameFIELDINFO(padn)
 	struct padname_fieldinfo *info;
     PPCODE:
 	if (PadnameIsFIELD(padn) && (info = PadnameFIELDINFO(padn))) {
-	    EXTEND(SP, 5);
+	    EXTEND(SP, 6);
 	    mPUSHu(info->fieldix);
 	    PUSHs(make_sv_object(aTHX_ (SV*)info->fieldstash));
 	    PUSHs(make_sv_object(aTHX_ info->paramname));
 	    mPUSHi((info->def_if_undef ? 1 : 0) | (info->def_if_false ? 2 : 0));
 	    mPUSHu(info->refcount);
+	    mPUSHu(PTR2UV(info));
 	}
 
 MODULE = B	PACKAGE = B::OBJ	PREFIX = Object

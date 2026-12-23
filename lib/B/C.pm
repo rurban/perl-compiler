@@ -714,7 +714,8 @@ my (
     $svsect,    $xpvsect,    $xpvavsect, $xpvhvsect, $xpvcvsect,
     $xpvivsect, $xpvuvsect,  $xpvnvsect, $xpvmgsect, $xpvlvsect,
     $xrvsect,   $xpvbmsect, $xpviosect,  $heksect,   $free,
-    $padlistsect, $padnamesect, $padnlsect, $init0, $init1, $init2
+    $padlistsect, $padnamesect, $padnlsect, $init0, $init1, $init2,
+    $xpvobjsect
    );
 my (%padnamesect, %avcowsect, %avcogsect, %std_layers, %std_file);
 my @padnamesect_sizes = (8, 16, 24, 32, 40, 48, 56, 64);
@@ -932,7 +933,110 @@ sub savestash_flags {
     my $hv = svref_2object( \%{$name.'::'} );
     save_class_fields($hv, $sym) if $hv->can('CLASS') and $hv->CLASS;
   }
+  elsif ($] >= 5.037009 and $name and defined &B::HV::IS_CLASS) {
+    my $hv = stash_obj($name);
+    save_p5class($hv, $sym) if $hv and $hv->IS_CLASS;
+  }
   return $sym;
+}
+
+# The B::HV of an existing stash, without creating it
+sub stash_obj {
+  my $name = shift;
+  my $stash = \%main::;
+  for (split /::/, $name) {
+    my $gv = $stash->{$_.'::'};
+    return unless ref(\$gv) eq 'GLOB' and *$gv{HASH};
+    $stash = *$gv{HASH};
+  }
+  return svref_2object($stash);
+}
+
+# The perl5 class feature, since 5.37.9. The class with its constructor is
+# created with the stash, as with class_setup_stash. The CVs and fields of
+# the class are saved later by save_p5classes, not within other objects.
+my (@p5classes, $p5class_decl, %fieldinfo);
+sub save_p5class {
+  my ($hv, $sym) = @_;
+  $decl->add(split /\n/, <<'EOT'
+XS_EXTERNAL(injected_constructor); /* class.c */
+static void bc_class_new(pTHX_ HV *stash, PADOFFSET next_fieldix, U32 flags) {
+    struct xpvhv_aux * const aux = HvAUX(stash);
+    SV * const name = Perl_newSVpvf(aTHX_ "%" HEKf "::new", HEKfARG(HvNAME_HEK(stash)));
+    CV * const cv = newXS_flags(SvPV_nolen(name), injected_constructor, "class.c", NULL, SvUTF8(name));
+    SvREFCNT_dec_NN(name);
+#if PERL_VERSION > 41 || (PERL_VERSION == 41 && PERL_SUBVERSION >= 1)
+    CvSTASH_set(cv, stash);
+#else
+    CvXSUBANY(cv).any_sv = (SV*)stash;
+    CvREFCOUNTED_ANYSV_on(cv);
+#endif
+    aux->xhv_class_superclass = NULL;
+    aux->xhv_class_initfields_cv = NULL;
+    aux->xhv_class_adjust_blocks = NULL;
+    aux->xhv_class_fields = NULL;
+    aux->xhv_class_next_fieldix = next_fieldix;
+    aux->xhv_class_param_map = NULL;
+    aux->xhv_class_suspended_initfields_compcv = NULL;
+#ifdef HvCLASSf_SEALED
+    aux->xhv_class_flags = flags;
+    aux->xhv_class_subclasses_pending_seal = NULL;
+#else
+    PERL_UNUSED_ARG(flags);
+#endif
+    aux->xhv_aux_flags |= HvAUXf_IS_CLASS;
+}
+EOT
+    ) unless $p5class_decl++;
+  $init->add(sprintf("bc_class_new(aTHX_ %s, %u, %u);",
+                     $sym, $hv->CLASS_next_fieldix, $hv->CLASS_flags));
+  push @p5classes, [$hv, $sym];
+}
+
+# The superclass, initfields CV, ADJUST blocks, param map and fields of
+# the classes. A saved CV may add more classes.
+sub save_p5classes {
+  while (my $class = shift @p5classes) {
+    my ($hv, $sym) = @$class;
+    my $name = $hv->NAME;
+    my @init;
+    my $super = $hv->CLASS_superclass;
+    push @init, sprintf("aux->xhv_class_superclass = (HV*)SvREFCNT_inc_simple_NN(%s);",
+                        savestashpv($super->NAME)) if $$super;
+    for (['initfields_cv', 'CV'], ['adjust_blocks', 'AV'], ['param_map', 'HV']) {
+      my ($field, $type) = @$_;
+      my $getter = "CLASS_$field";
+      my $obj = $hv->$getter;
+      push @init, sprintf("aux->xhv_class_%s = (%s*)%s;", $field, $type,
+                          $obj->save("$name\::($field)")) if $$obj;
+    }
+    my ($fields) = $hv->CLASS_fields;
+    push @init, sprintf("aux->xhv_class_fields = (PADNAMELIST*)%s;",
+                        $fields->save("$name\::(fields)")) if $fields;
+    next unless @init;
+    $init->no_split;
+    $init->add("{", "\tstruct xpvhv_aux * const aux = HvAUX($sym);",
+               map("\t$_", @init), "}");
+    $init->split;
+  }
+}
+
+# The struct padname_fieldinfo of a field, shared with the outer names of
+# the methods. It is never freed. The defop is in the initfields CV.
+sub save_fieldinfo {
+  my ($pn, $fullname) = @_;
+  my ($fieldix, $stash, $param, $def, $refcnt, $addr) = $pn->FIELDINFO
+    or return 'NULL';
+  return $fieldinfo{$addr} if $fieldinfo{$addr};
+  my $sym = "fieldinfo" . scalar keys %fieldinfo;
+  $fieldinfo{$addr} = "&$sym";
+  $decl->add(sprintf("Static struct padname_fieldinfo %s = { %u, %u, NULL, NULL, NULL, %d, %d };",
+                     $sym, $refcnt + 1, $fieldix, $def & 1 ? -1 : 0, $def & 2 ? -1 : 0));
+  $init->add(sprintf("%s.fieldstash = %s;", $sym, savestashpv($stash->NAME)))
+    if $$stash;
+  $init->add(sprintf("%s.paramname = (SV*)%s;", $sym, $param->save($fullname)))
+    if $$param;
+  return "&$sym";
 }
 
 sub savestashpv {
@@ -2065,6 +2169,8 @@ sub B::UNOP_AUX::save {
     if $op->name eq 'multiconcat' and $op->can('aux_items');
   return $op->save_multiparam($level)
     if $op->name eq 'multiparam' and $op->can('aux_items');
+  return $op->save_classaux($level)
+    if $op->name =~ /^(?:methstart|initfield)$/ and $op->can('aux_items');
   my $cvref = B::main_cv;
   my @aux_list = $op->name eq 'multideref'
     ? $op->aux_list_thr # our own version. GH#283, GH#341
@@ -2308,6 +2414,32 @@ sub B::UNOP_AUX::save_multiparam {
   $unopauxsect->add(
     sprintf("%s, s\\_%x, (UNOP_AUX_item*)&mparam%d",
             $op->_save_common, ${ $op->first }, $ix));
+  $unopauxsect->debug( $op->name, $op->flagspv ) if $debug{flags};
+  $init->add( sprintf( "unopaux_list[%d].op_ppaddr = %s;", $ix, $op->ppaddr ) )
+    unless $B::C::optimize_ppaddr;
+  my $sym = savesym( $op, "(OP*)&unopaux_list[$ix]" );
+  push @B::C::static_free, $sym; # no PerlMemShared_free of the aux
+  do_labels ($op, $level+1, 'first');
+  $sym;
+}
+
+# The perl5 class feature. methstart: the number of fields, the max
+# fieldix and the (padix, fieldix) pairs, or no aux without fields.
+# initfield: the fieldix.
+sub B::UNOP_AUX::save_classaux {
+  my ( $op, $level ) = @_;
+  my ($mode, @items) = $op->aux_items; # see C.xs
+  my $ix = $unopauxsect->index + 1;
+  my $aux = "NULL";
+  if (@items) {
+    $aux = "classaux$ix";
+    $decl->add(sprintf("Static UNOP_AUX_item %s[] = { %s }; /* %s */", $aux,
+                       join(", ", map { aux_item("$aux\[$_]", 'uv', $items[$_]) }
+                                  0 .. $#items), $op->name));
+  }
+  $unopauxsect->comment("$opsect_common, first, aux");
+  $unopauxsect->add(
+    sprintf("%s, s\\_%x, %s", $op->_save_common, ${ $op->first }, $aux));
   $unopauxsect->debug( $op->name, $op->flagspv ) if $debug{flags};
   $init->add( sprintf( "unopaux_list[%d].op_ppaddr = %s;", $ix, $op->ppaddr ) )
     unless $B::C::optimize_ppaddr;
@@ -3864,8 +3996,9 @@ sub B::PADNAME::save {
   # 5.22 needs the buffer to be at the end, and the pv pointing to it.
   # We allocate a static buffer of different sizes.
   # v5.37.9: fields of the class feature have a padname_fieldinfo
-  #die "Unsupported perl5 class field $str in $fullname\n"
-  #  if $] >= 5.037009 and $flags & 0x20; # PADNAMEf_FIELD
+  my $fieldinfo = ($] >= 5.037009 and $flags & 0x20 # PADNAMEf_FIELD
+                   and $pn->can('FIELDINFO'))
+    ? save_fieldinfo($pn, $fullname) : 'NULL';
   $pnsect->comment( "pv, ourstash, type, ".($] >= 5.037009 ? "fieldinfo, " : "")
                     ."low, high, refcnt, gen, len, flags, str");
   # The name of an outer lexical is the buffer of its declaring padname, as
@@ -3882,7 +4015,7 @@ sub B::PADNAME::save {
         ($ix or $len or $PERL522) ? $pnstr : 'NULL',
         is_constant($sn) ? "(HV*)$sn" : 'Nullhv',
         is_constant($tn) ? "(HV*)$tn" : 'Nullhv',
-        $] >= 5.037009 ? "NULL, " : "",
+        $] >= 5.037009 ? "$fieldinfo, " : "",
         $pn->COP_SEQ_RANGE_LOW,
         $pn->COP_SEQ_RANGE_HIGH,
         $refcnt >= 1000 ? sprintf("0x%x", $refcnt) : "$refcnt /* +1 */",
@@ -4196,6 +4329,34 @@ sub B::PVMG::save {
     $init->add( sprintf("%s.sv_u.svu_pv = %s.hek_key;", $s, $pvsym ));
   }
   $sym = savesym( $sv, "&".$s );
+  $sv->save_magic($fullname);
+  return $sym;
+}
+
+# An object of a perl5 class. The fields are a malloced array.
+sub B::OBJ::save {
+  my ($sv, $fullname) = @_;
+  my $sym = objsym($sv);
+  return $sym if defined $sym;
+  $fullname = '' unless $fullname;
+  $xpvobjsect->comment("STASH, MAGIC, maxfield, iter_sv_at");
+  $xpvobjsect->add(sprintf("Nullhv, {0}, %d, 0", $sv->MAXFIELD));
+  $svsect->add(sprintf("&xpvobj_list[%d], $u32fmt, 0x%x, {0}",
+                       $xpvobjsect->index, $sv->REFCNT, $sv->FLAGS));
+  $svsect->debug( $fullname, $sv->flagspv ) if $debug{flags};
+  my $s = "sv_list[".$svsect->index."]";
+  $sym = savesym( $sv, "&".$s );
+  my @fields = $sv->FIELDS;
+  if (@fields) {
+    my $i = 0;
+    my @init = map { sprintf("\tf[%d] = (SV*)%s;", $i++,
+                             $$_ ? $_->save("$fullname field") : 'NULL') } @fields;
+    $init->no_split;
+    $init->add("{", "\tSV **f;",
+               sprintf("\tNewx(f, %d, SV*);", scalar @fields),
+               @init, "\tObjectFIELDS($sym) = f;", "}");
+    $init->split;
+  }
   $sv->save_magic($fullname);
   return $sym;
 }
@@ -4855,6 +5016,12 @@ sub B::CV::save {
     warn $fullname."\n" if $debug{sub};
     if (my $acc = class_accessor($egv->STASH, $cvname, $cv)) {
       return $acc;
+    }
+    # the constructor of a perl5 class, created with its stash
+    if ($cvname eq 'new' and $cv->FILE eq 'class.c'
+        and $egv->STASH->can('IS_CLASS') and $egv->STASH->IS_CLASS) {
+      savestashpv($stashname);
+      return get_cv($fullname, 0);
     }
     if (my $acc = cxsa_accessor($fullname, $cv)) {
       return $acc;
@@ -7154,7 +7321,7 @@ sub output_all {
      $methopsect, $unopauxsect,
      $xpvsect,    $xpvavsect,  $xpvhvsect, $xpvcvsect, $padlistsect,
      $padnlsect,  $xpvivsect,  $xpvuvsect, $xpvnvsect, $xpvmgsect,   $xpvlvsect,
-     $xrvsect,    $xpvbmsect,  $xpviosect, $svsect,    $padnamesect,
+     $xrvsect,    $xpvbmsect,  $xpviosect, $xpvobjsect, $svsect, $padnamesect,
     );
   if ($PERL522) {
     pop @sections;
@@ -10304,6 +10471,7 @@ sub save_main_rest {
     @deps  = module_deps();
     warn "module dependencies: @deps\n" if $verbose;
   }
+  save_p5classes() if @p5classes;
   save_pending_next();
   return if $check;
   warn "Writing output\n" if $verbose;
@@ -10365,6 +10533,7 @@ sub init_sections {
     xrv    => \$xrvsect,
     xpvbm  => \$xpvbmsect,
     xpvio  => \$xpviosect,
+    xpvobj => \$xpvobjsect,
     padlist => \$padlistsect,
     padnamelist => \$padnlsect,
     padname => \$padnamesect,
