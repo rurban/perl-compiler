@@ -161,6 +161,7 @@ t/TestBC.pm
 t/agentzh/Corpus.pm
 t/agentzh/TODO
 t/agentzh/bytecode.t
+t/agentzh/c.t
 t/agentzh/corpus/27.exp
 t/agentzh/corpus/27.pl
 t/agentzh/corpus/63.exp
