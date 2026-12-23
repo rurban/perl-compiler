@@ -82,7 +82,7 @@ use File::Path qw(mkpath);
 use Pod::Usage;
 # Time::HiRes does not work with 5.6
 use Time::HiRes qw(gettimeofday tv_interval sleep);
-our $VERSION = 2.25;
+our $VERSION = 2.26;
 $| = 1;
 eval { require B::C::Config; };
 
@@ -382,6 +382,8 @@ sub parse_argv {
          }
          $Output  = "$dir/auto/$modpname/$modfname.$Config{dlext}";
          $PccStub = "$dir/$modpname.pm";
+         # no stale module if the compilation fails
+         unlink $Output, $PccStub unless opt('dryrun');
     } else {
         $Output = opt('e') ? 'a.out' : $Input;
         $Output =~ s/\.(p[lm]|t)$//;
@@ -1306,6 +1308,8 @@ perlcc - generate executables from Perl programs
     perlcc -O3 file.pl         # Compiles with C, using -O3 optimizations
     perlcc -B file.pl          # Compiles using the bytecode backend
     perlcc -B -m file.pm       # Compiles a module to file.pmc
+    perlcc -m --pccdir pcc lib/My/Mod.pm # Compiles a module to
+                               # pcc/auto/My/Mod/Mod.so and pcc/My/Mod.pm
 
     perlcc -c file.pl          # Creates a C file, 'file.c'
     perlcc -S -o hello file.pl # Keep C file
@@ -1500,8 +1504,37 @@ at the client, modification of @INC in the source is probably required.
 
 =item -m|--sharedlib [Modulename]
 
-Create a module, resp. a shared library.
-Currently only enabled for Bytecode and CC. I<(not yet tested)>
+Compile a module to a shared library, which can be loaded by perl and
+by perlcc compiled programs. This is the default for a F<.pm> input
+file. Without a Modulename it is detected from the path of the input
+file, from the first uppercase directory on.
+
+    perlcc -m --pccdir pcc lib/My/Module.pm
+
+creates F<pcc/auto/My/Module/Module.so>, with your C<dlext>, and
+F<pcc/My/Module.pm>, which loads it. Only the packages which are defined
+in F<lib/My/Module.pm> are compiled into the shared library, all other
+modules are loaded by it as usual.
+
+    perl -Ipcc -MMy::Module -e'...'        # loads the compiled module
+    perl -Ipcc -S perlcc -o app app.pl     # app loads the compiled module
+
+A program which is compiled with such a module in its C<@INC> does not
+contain the module, it loads the shared library at run-time via the
+F<.pm> in its C<@INC>, as it was at compile-time.
+L<buildcc> does that for all modules of a program.
+
+With C<-o file> only the shared library is created. Load it then with
+C<DynaLoader::dl_load_file>, and call its C<boot_My__Module> function,
+found with C<DynaLoader::dl_find_symbol> and installed with
+C<DynaLoader::dl_install_xsub>.
+
+With C<-B> a bytecode compiled F<.pmc> is created instead.
+
+=item --pccdir path
+
+The root directory for the C<-m> compiled modules.
+Default: F<'sitearch'/pcc> if it is writable, else F<~/.perl5/pcc>.
 
 =item --testsuite
 

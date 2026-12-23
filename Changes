@@ -119,6 +119,24 @@
           Without it the multi dispatch had no param types, and compiled
           multi subs and methods always called the same candidate
           (cperl #456). New multi dispatch test in t/cperl.t.
+        * C, CC, perlcc: -m compiles a module to a loadable shared library
+          (#340). Only the packages of the module file are saved, all
+          others are extern and referenced by name. Its boot function
+          requires the dependencies, registers the END blocks and the
+          local destruction, and runs the module body. Fixed the broken
+          boot_ and destruct_ declarations, the missing dl_init, the wrong
+          main:: globs for the module subs, the overwritten flags and
+          refcounts of the globs of other packages, and the unsaved pad
+          of the module body.
+          perlcc -m file.pm creates auto/Mod/Mod.so and the Mod.pm loader
+          below the new --pccdir, linked as an XS module without libperl.
+          A program compiled with such modules loaded does not contain
+          them, it requires them at run-time.
+          CC -m without inlined pp calls since 5.38, they are hidden.
+        * buildcc -m: implemented. Detects the modules of a script, writes
+          a makefile, compiles the new and changed non-core pure-perl
+          modules with perlcc -m and the script with perlcc.
+        * t/perlcc_m.t, t/buildcc.t
         * t/cc_last.t: skip in the core with an installed
           <sitearch>/Opcodes.pm, as the other CC tests: B::CC loaded the
           XS Opcodes of the installed perl, the handshake failed (cperl #455).
