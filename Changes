@@ -8,6 +8,14 @@
           fork which fail with 1.58_03 on perl 5.44 or cperl 5.32, 287 of
           his 489 blocks, with the still failing backends as TODO.
           t/agentzh/bytecode.t runs them with B::Bytecode.
+          The new author test t/agentzh/c.t runs them with B::C -O0 and -O3.
+        * C, Bytecode: support the perl5 class feature, use feature 'class'
+          since 5.38: classes with their constructor, fields, :param, :isa,
+          ADJUST blocks, methods, and objects, also created in BEGIN.
+          Bytecode died with "Unsupported UNOP_AUX op methstart", C crashed
+          in pp_methstart with an object of a BEGIN block.
+          New instructions xhv_class_new, xhv_class_sv, xhv_class_fields,
+          padn_fieldinfo, padn_field_sv, xobj_new, xobj_field.
         * Bytecode: a qr object made at compile-time, BEGIN { $re = qr/x/ },
           is compiled again by the ByteLoader. It crashed in the first
           match. New pregcomp_sv instruction.
