@@ -11,7 +11,7 @@
 141	bc,bc-cperl
 144	c,c-cperl
 146	c
-147	bc,bc-cperl,c,c-cperl
+147	c,c-cperl
 148	c,c-cperl
 149	bc,bc-cperl
 150	bc,bc-cperl,c,c-cperl
@@ -66,7 +66,6 @@
 218	bc,bc-cperl,c,c-cperl
 221	c
 223	bc,c
-225	bc,bc-cperl
 227	c
 229	c,c-cperl
 232	c,c-cperl
@@ -89,7 +88,7 @@
 262	bc,bc-cperl
 264	bc,bc-cperl
 267	c,c-cperl
-268	bc,bc-cperl,c,c-cperl
+268	c,c-cperl
 269	bc,bc-cperl,c,c-cperl
 270	c,c-cperl
 271	c,c-cperl
@@ -97,7 +96,7 @@
 273	c,c-cperl
 274	c-cperl
 275	c,c-cperl
-276	bc,bc-cperl,c,c-cperl
+276	c,c-cperl
 277	c,c-cperl
 279	bc,bc-cperl
 280	c,c-cperl
@@ -111,7 +110,7 @@
 302	c
 303	c
 304	bc,bc-cperl,c,c-cperl
-305	bc,bc-cperl,c,c-cperl
+305	c,c-cperl
 307	c
 308	bc-cperl,c,c-cperl
 309	bc-cperl,c-cperl
@@ -202,7 +201,7 @@
 413	c,c-cperl
 414	c,c-cperl
 415	bc,bc-cperl,c,c-cperl
-417	bc,bc-cperl,c,c-cperl
+417	c,c-cperl
 418	c,c-cperl
 419	c,c-cperl
 420	c,c-cperl
@@ -232,7 +231,6 @@
 448	bc,bc-cperl,c,c-cperl
 449	bc,bc-cperl,c,c-cperl
 450	bc,bc-cperl,c,c-cperl
-453	bc,bc-cperl
 456	bc,bc-cperl
 465	bc,bc-cperl,c,c-cperl
 466	bc,bc-cperl,c,c-cperl

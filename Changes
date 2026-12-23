@@ -38,6 +38,12 @@
         * Bytecode: fixed lexical subs, my sub and state sub, without any
           lexical. The call crashed in pp_entersub: the pad of the proto
           was loaded empty, and its clone lost its @_.
+        * Bytecode: a constant which is a reference in a PV body, as the
+          folded Math::BigInt objects of use bigint, is saved as
+          reference. print 2**70 crashed.
+        * Bytecode: a literal pattern with a code block, (?{ }) or (??{ }),
+          is compiled by the ByteLoader as with use re "eval". It died
+          with "Eval-group not allowed at runtime".
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

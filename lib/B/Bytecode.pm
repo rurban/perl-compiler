@@ -634,6 +634,9 @@ sub B::RV::bsave($$) {
 
 sub B::PV::bsave($$) {
   my ( $sv, $ix ) = @_;
+  # a reference in a PV body, as a folded constant with an object: use bigint
+  return $sv->B::RV::bsave($ix)
+    if $PERL512 and $sv->FLAGS & B::SVf_ROK and ref $sv eq "B::PV";
   $sv->B::NULL::bsave($ix);
   return unless $sv;
   if ($PERL56) {
