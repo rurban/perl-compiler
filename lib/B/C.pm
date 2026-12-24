@@ -6147,7 +6147,13 @@ sub B::GV::save {
       warn "GV::save \$$fullname\n" if $debug{gv};
     }
     my $gvav = $gv->AV;
-    if ( $$gvav && $savefields & Save_AV ) {
+    # @-, @+ and @{^CAPTURE} have the regdata magic, their GV creates them.
+    # A saved array without it had the captures of the compile-time, or
+    # none: "$-[0]" was empty.
+    if ( $$gvav and $fullname =~ /^main::(?:[-+]|\x03APTURE)$/ and $] >= 5.010 ) {
+      $init->add( sprintf( "(void)GvAVn(%s);", $sym ) );
+    }
+    elsif ( $$gvav && $savefields & Save_AV ) {
       warn "GV::save \@$fullname\n" if $debug{gv};
       $gvav->save($fullname);
       $init->add( sprintf( "GvAV(%s) = s\\_%x;", $sym, $$gvav ) );
@@ -9169,8 +9175,9 @@ sub B::GV::savecv {
   #
   return if ( $package ne 'main' and !$include_package{$package} );
   return if !$module and exists $extern_pkg{$package};
+  # not the special variables. But the overload methods of main, as ("" and ((
   return if ( $package eq 'main' and
-	      $name =~ /^([^\w].*|_\<.*|INC|ARGV|SIG|ENV|BEGIN|main::|!)$/ );
+	      $name =~ /^([^\w(].*|_\<.*|INC|ARGV|SIG|ENV|BEGIN|main::|!)$/ );
 
   warn sprintf( "Used GV \*$fullname 0x%x\n", $$gv ) if $debug{gv};
   return unless ( $$cv || $$av || $$sv || $$hv || $gv->IO || $gv->FORM );
@@ -10261,6 +10268,33 @@ sub save_context {
       $inc_av    = $inc_gv->AV->save('main::INC');
     }
   }
+  # A package with nothing but its @ISA, as package My::Error; use parent
+  # "Base"; was not saved: its objects did not inherit any method nor the
+  # overloading. Not the ones of the compiler, nor a skipped package.
+  unless ( defined $module ) {
+    no strict 'refs';
+    my ( %seen, @todo );
+    @todo = ( [ \%main::, '' ] );
+    while ( my $t = shift @todo ) {
+      my ( $stash, $prefix ) = @$t;
+      next if $seen{ 0 + $stash }++;
+      for my $sym ( keys %$stash ) {
+        next unless $sym =~ /^(\w.*)::\z/ and $sym ne 'main::';
+        my $p = $prefix . $1;
+        push @todo, [ \%{ $p . '::' }, $p . '::' ];
+        next if exists $include_package{$p} or $all_bc_deps{$p} or $p =~ /^(?:B|O)(?:::|\z)/;
+        next unless exists ${ $p . '::' }{ISA} and @{ $p . '::ISA' };
+        warn "Saving \@$p\::ISA of the otherwise empty package\n" if $verbose;
+        mark_package( $p, 1 );
+        svref_2object( \*{ $p . '::ISA' } )->save( $p . '::ISA' );
+      }
+    }
+  }
+  # use overload in main: HvAMAGIC for its objects
+  if ( $PERL518 and !defined $module and svref_2object( \%main:: )->FLAGS & SVf_AMAGIC ) {
+    $init2->add( sprintf( "mro_%s_changed_in(PL_defstash);  /* main */",
+                          $HIDDEN_SYMS ? "method" : "isa" ) );
+  }
   # ensure all included @ISA's are stored (#308), and also assign c3 (#325)
   my @saved_isa;
   for my $p (sort keys %include_package) {
@@ -10268,6 +10302,15 @@ sub save_context {
     if ($include_package{$p} and exists(${$p.'::'}{ISA}) and ${$p.'::'}{ISA}) {
       push @saved_isa, $p;
       svref_2object( \@{$p.'::ISA'} )->save($p.'::ISA');
+      # A class inherits the overloading of its parents with HvAMAGIC, which
+      # a change of @ISA sets: at compile-time with use parent. Its stash is
+      # not saved as such, if only its name or its GVs are used.
+      if ( $PERL518 and svref_2object( \%{ $p . '::' } )->FLAGS & SVf_AMAGIC ) {
+        my ( $cstring, $cur, $utf8 ) = strlen_flags($p);
+        $init2->add( sprintf( "mro_%s_changed_in(gv_stashpvn(%s, %d, GV_ADD%s));  /* %s */",
+                              ( $HIDDEN_SYMS or defined $module ) ? "method" : "isa",
+                              $cstring, $cur, $utf8 ? "|SVf_UTF8" : "", $p ) );
+      }
       if ($PERL510 and is_using_mro() && mro::get_mro($p) eq 'c3') {
         make_c3($p);
       }

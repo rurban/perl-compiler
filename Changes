@@ -84,7 +84,14 @@
           its name: since 5.22 it has no glob, its stash holds a reference
           to it, which was not saved. &$name, ->can, a method name in a
           variable and keys %main:: missed it: "Undefined subroutine".
-        * t/programs.t: 51 one-line programs of ordinary usage, compared
+        * C: fixed @- and @+, which had no values or the ones of the
+          compile-time: they were saved as plain arrays without their
+          magic. "$-[0]" was empty after a match.
+        * C: a class inherits the overloading of its parents with use
+          parent or any other @ISA set at compile-time, the + of a subclass
+          gave the address. A package with nothing but its @ISA is saved.
+          use overload in package main works.
+        * t/programs.t: 55 one-line programs of ordinary usage, compared
           with perl for B::C -O0, -O3 and B::Bytecode.
 
 1.58_03 2026-12-23 rurban
