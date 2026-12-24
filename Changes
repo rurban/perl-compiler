@@ -80,7 +80,11 @@
           BEGIN { $SIG{USR2} = "IGNORE" }, and $\ set at compile-time, which
           O localizes. \substr, \vec and \pos made at compile-time keep
           their target.
-        * t/programs.t: 48 one-line programs of ordinary usage, compared
+        * C: a package sub which is only called directly was not found by
+          its name: since 5.22 it has no glob, its stash holds a reference
+          to it, which was not saved. &$name, ->can, a method name in a
+          variable and keys %main:: missed it: "Undefined subroutine".
+        * t/programs.t: 51 one-line programs of ordinary usage, compared
           with perl for B::C -O0, -O3 and B::Bytecode.
 
 1.58_03 2026-12-23 rurban

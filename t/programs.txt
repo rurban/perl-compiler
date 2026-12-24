@@ -46,3 +46,6 @@ our $x; BEGIN { my $s = "abcdef"; $x = \substr($s,1,2) } print $$x, "\n"; $$x = 
 my @a; BEGIN { @a = (qr/a/i, bless(qr/b/, "My")) } print ref($a[0]), " ", ref($a[1]), " ", ("A" =~ $a[0] ? 1 : 0), " $a[0]\n";
 use Encode; print join(",", map { ref(Encode::find_encoding($_)) || "none" } qw(utf8 UTF-8 latin1 ascii)), " ", length(encode("UTF-8", "\x{263a}")), " ", encode("latin1", "\xe9") eq "\xe9" ? "l1" : "no", "\n";
 use Test::More; ok(1, "one"); is(2, 2, "two"); done_testing;
+sub greet { "hi" . $_[0] } my $n = "greet"; print &$n(3), " ", main->can("greet") ? "can" : "cannot", " ", defined &greet ? 1 : 0, "\n";
+sub unused { 1 } sub used { 2 } print used(), " ", join(",", grep { /^(un)?used$/ } sort keys %main::), "\n";
+package K; sub new { bless {} } sub m { "m" } package main; my $o = K->new; my $meth = "m"; print $o->$meth, K->can("m") ? "c" : "n", $o->m, "\n";

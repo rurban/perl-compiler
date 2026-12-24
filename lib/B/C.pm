@@ -5541,6 +5541,29 @@ sub B::CV::save {
                             $cstring, abs($cur), $cur),
                     sprintf("  CvNAME_HEK_set(s\\_%x, lexhek);", $$cv),
                     "}");
+        # A package sub without a GV, since 5.22 its stash holds a reference
+        # to it: as here. Without it the sub was not found by its name, as
+        # with &$name, ->can or a string eval, only by the ops which hold it.
+        my $cvstash = $cv->STASH;
+        if (    $PERL522
+            and length $lexsub
+            and !( $cv->CvFLAGS & 0x10000 )    # CVf_LEXICAL
+            and ref $cvstash eq 'B::HV'
+            and $$cvstash
+            and $cvstash->NAME )
+        {
+          no strict 'refs';
+          my $slot = ${ $cvstash->NAME . '::' }{$lexsub};
+          if ( ref \$slot eq 'REF' and ref $slot eq 'CODE' and ${ svref_2object($slot) } == $$cv ) {
+            my $stsym = $cvstash->save;
+            # A new reference, not the SV which the calling ops hold as in
+            # perl: with that a redefinition of the sub at run-time would
+            # reach these ops, but upgrading the static SV to a GV fails.
+            $init->add( sprintf(
+              "if (!hv_exists(%s, %s, %d)) (void)hv_store(%s, %s, %d, newRV_inc((SV*)s\\_%x), 0);",
+              $stsym, $cstring, $cur, $stsym, $cstring, $cur, $$cv ) );
+          }
+        }
       } else {
         my $gvstash = $gv->STASH;
         # defer GvSTASH because with DEBUGGING it checks for GP but
