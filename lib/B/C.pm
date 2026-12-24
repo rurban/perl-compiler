@@ -568,6 +568,12 @@ my $PERL510  = ( $] >= 5.009005 );
 my $PERL56   = ( $] <  5.008001 ); # yes. 5.8.0 is a 5.6.x
 # swashes, utf8::SWASHNEW and utf8_heavy.pl as its home were removed with 5.31.6
 my $HAVE_SWASH = ( $] < 5.031006 );
+# The parser of cperl loads Unicode::UCD via utf8_heavy.pl to check the script
+# of an identifier with use utf8 qw(Script). As a dependency of the compiler
+# it is only saved if the program uses it, as Carp or Config.
+if ( $CPERL51 and !$HAVE_SWASH ) {
+  $all_bc_deps{$_} = 1 for qw(Unicode Unicode::UCD Unicode::Normalize charnames _charnames);
+}
 #my $C99 = $Config{d_c99_variadic_macros}; # http://docs.sun.com/source/819-3688/c99.app.html#pgfId-1003962
 my $MAD      = $Config{mad};
 my $MYMALLOC = $Config{usemymalloc} eq 'define';
@@ -5979,7 +5985,10 @@ sub B::GV::save {
                    $gv->FILE, $gp
                   )) if $debug{gv};
       # XXX !PERL510 and OPf_COP_TEMP we need to fake PL_curcop for gp_file hackery
-      $init->add("$sym = ".gv_fetchpvn($name, $gvadd, "SVt_PV").";");
+      # $# and $* croak since 5.30 as scalars, @# and @* are valid (base/lex.t)
+      my $svt = ($] >= 5.030 and $fullname =~ /^main::[#*]$/)
+        ? (${$gv->AV} ? "SVt_PVAV" : "SVt_PVGV") : "SVt_PV";
+      $init->add("$sym = ".gv_fetchpvn($name, $gvadd, $svt).";");
       $savefields = Save_ALL;
       $gptable{0+$gp} = "GvGP($sym)";
     }
@@ -6227,6 +6236,7 @@ sub B::GV::save {
     my $gvcv_named = ref($gvcv) eq 'B::CV' && $gvcv->is_named;
     if ( $$gvcv and $savefields & Save_CV
          and ref($gvcv) eq 'B::CV'
+         and !script_helper_cv($gvcv)
          and ($gvcv_named
               or (ref($gvcv->GV) ne 'B::SPECIAL'
                   and ref($gvcv->GV->EGV) ne 'B::SPECIAL'))
@@ -9157,6 +9167,17 @@ sub Dummy_BootStrap { }
 #ignore nullified cv
 sub B::SPECIAL::savecv {}
 
+# cperl 5.28+ loads utf8_heavy.pl for use utf8 qw(Scripts), and with it
+# Unicode::UCD when the parser checks the script of an identifier. This is
+# only needed to compile, not to run: an eval with a new script loads it
+# again. With it every such program had Unicode::UCD, Carp, Config and
+# Exporter compiled in: 12MB of C for a t/mro/*_utf8.t, 30 times more.
+sub script_helper_cv {
+  my $cv = shift;
+  return 0 if $HAVE_SWASH or !$CPERL51 or !$$cv or ref($cv) ne 'B::CV' or $cv->XSUB;
+  return $cv->FILE =~ m{(?:^|/)utf8_heavy\.pl$} ? 1 : 0;
+}
+
 sub B::GV::savecv {
   my $gv      = shift;
   my $package = $gv->STASH->NAME;
@@ -9181,6 +9202,7 @@ sub B::GV::savecv {
 
   warn sprintf( "Used GV \*$fullname 0x%x\n", $$gv ) if $debug{gv};
   return unless ( $$cv || $$av || $$sv || $$hv || $gv->IO || $gv->FORM );
+  return if $package eq 'utf8' and script_helper_cv($cv);
   if ($$cv and $name eq 'bootstrap' and $cv->XSUB) {
     #return $cv->save($fullname);
     warn sprintf( "Skip XS \&$fullname 0x%x\n", $$cv ) if $debug{gv};
@@ -10027,10 +10049,13 @@ sub save_unused_subs {
   # If any m//i is run-time loaded we'll get a "Undefined subroutine utf8::SWASHNEW"
   # With -fno-fold we don't insist on loading utf8_heavy and Carp.
   # Until it is compile-time required.
-  if (exists($INC{'unicore/To/Title.pl'})
-      or exists($INC{'unicore/To/Tc.pl'}) #242
-      or exists($INC{'unicore/Heavy.pl'}) #242
-      or ($savINC{'utf8_heavy.pl'} and ($B::C::fold or exists($savINC{'utf8.pm'})))) {
+  # Not without swashes: the utf8_heavy.pl of cperl 5.28+ has only the
+  # script helpers of the parser.
+  if ($HAVE_SWASH and
+      (exists($INC{'unicore/To/Title.pl'})
+       or exists($INC{'unicore/To/Tc.pl'}) #242
+       or exists($INC{'unicore/Heavy.pl'}) #242
+       or ($savINC{'utf8_heavy.pl'} and ($B::C::fold or exists($savINC{'utf8.pm'}))))) {
     require "utf8.pm" unless $savINC{"utf8.pm"};
     mark_package('utf8');
     load_utf8_heavy();
@@ -10072,6 +10097,10 @@ sub inc_cleanup {
   for my $package (sort keys %INC) {
     my $pkg = packname_inc($package);
     if ($package =~ /^(Config_git\.pl|Config_heavy.pl)$/ and !$dumped_package{'Config'}) {
+      delete $curINC{$package};
+    } elsif ($package eq 'utf8_heavy.pl' and !$HAVE_SWASH) {
+      # the script helpers of cperl are not saved, a run-time
+      # use utf8 "Script" loads them again
       delete $curINC{$package};
     } elsif ($package eq 'utf8_heavy.pl' and !$include_package{'utf8'}) {
       delete $curINC{$package};
@@ -10243,6 +10272,14 @@ sub save_context {
     inc_cleanup(0);
     my $inc_gv = svref_2object( \*main::INC );
     $inc_hv    = $inc_gv->HV->save('main::INC');
+    # %INC is saved without the unused Unicode::UCD. But it is still loaded,
+    # and cperl checks with it the script of any unicode name in a symbolic
+    # reference below. Without the entry it was loaded again here.
+    if ( $CPERL51 and !$HAVE_SWASH ) {
+      for (qw(Unicode/UCD.pm utf8_heavy.pl charnames.pm _charnames.pm)) {
+        $INC{$_} = $savINC{$_} if $savINC{$_} and !exists $INC{$_};
+      }
+    }
     if ($cross) {
       $init->add('/* cross @INC */');
       my @crossinc = ($Config{archlib});
@@ -10271,22 +10308,31 @@ sub save_context {
   # A package with nothing but its @ISA, as package My::Error; use parent
   # "Base"; was not saved: its objects did not inherit any method nor the
   # overloading. Not the ones of the compiler, nor a skipped package.
+  # Via the globs, not by name: a symbolic reference with a unicode name lets
+  # cperl check its script, which loads Unicode::UCD again.
   unless ( defined $module ) {
-    no strict 'refs';
     my ( %seen, @todo );
     @todo = ( [ \%main::, '' ] );
     while ( my $t = shift @todo ) {
       my ( $stash, $prefix ) = @$t;
       next if $seen{ 0 + $stash }++;
       for my $sym ( keys %$stash ) {
-        next unless $sym =~ /^(\w.*)::\z/ and $sym ne 'main::';
-        my $p = $prefix . $1;
-        push @todo, [ \%{ $p . '::' }, $p . '::' ];
-        next if exists $include_package{$p} or $all_bc_deps{$p} or $p =~ /^(?:B|O)(?:::|\z)/;
-        next unless exists ${ $p . '::' }{ISA} and @{ $p . '::ISA' };
+        next unless $sym =~ /^[A-Za-z_\x80-\x{10FFFF}].*::\z/ and $sym ne 'main::';
+        next unless ref( \$stash->{$sym} ) eq 'GLOB';
+        my $sub = *{ $stash->{$sym} }{HASH} or next;
+        my $p = $prefix . substr( $sym, 0, -2 );
+        push @todo, [ $sub, $p . '::' ];
+        next if exists $include_package{$p} or exists $skip_package{$p}
+          or $all_bc_deps{$p} or $p =~ /^(?:B|O)(?:::|\z)/;
+        next unless exists $sub->{ISA} and ref( \$sub->{ISA} ) eq 'GLOB';
+        my $isa = *{ $sub->{ISA} }{ARRAY};
+        next unless $isa and @$isa;
+        # really nothing else. Not an unused module, which would be loaded
+        # and saved completely, as Unicode::UCD with its tables
+        next if grep { !/::\z/ and !/^(?:ISA|BEGIN|__ANON__|isa)\z/ } keys %$sub;
         warn "Saving \@$p\::ISA of the otherwise empty package\n" if $verbose;
         mark_package( $p, 1 );
-        svref_2object( \*{ $p . '::ISA' } )->save( $p . '::ISA' );
+        svref_2object( \$sub->{ISA} )->save( $p . '::ISA' );
       }
     }
   }

@@ -53,3 +53,4 @@ package K; sub new { bless {} } sub m { "m" } package main; my $o = K->new; my $
 package Base; use overload "+" => sub { 42 }, q("") => sub { "str" }; sub hi { "hi" } package Kid; use parent -norequire, "Base"; package Grand; BEGIN { our @ISA = "Kid" } package main; my $k = bless {}, "Kid"; my $g = bless [], "Grand"; print $k + 1, " ", $k->hi, " $g ", $g + 0, "\n";
 use overload q("") => sub { "TAG" }, "+" => sub { 7 }; my $o = bless []; print "$o ", $o + 1, "\n";
 package Base; sub new { bless {}, shift } sub hi { "hi" } package My::Error; BEGIN { our @ISA = "Base" } package main; print My::Error->new->hi, " @My::Error::ISA\n";
+@# = (1,2); print "$#[1]\n"; use utf8; my $é = 2; print "$é\n";
