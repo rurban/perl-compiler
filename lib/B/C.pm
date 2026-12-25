@@ -4740,6 +4740,20 @@ CODE2
           "/* AMT overload table for the stash %s s\\_%x is generated dynamically */",
           $fullname, $$sv ));
     }
+    elsif ( $type eq ']' ) { # PERL_MAGIC_checkcall
+      # mg_ptr is a C function of the compiling process, not ours.
+      # The call checker of a cperl macro (CVf_MACRO) is installed again,
+      # with the macro name (comp/macro.t: eval 'sq(5)' called garbage).
+      if ($CPERL52 and ref($sv) eq 'B::CV' and $sv->CvFLAGS & 0x10000000) {
+        my $name = '&' . ($sv->can('NAME_HEK') && $sv->NAME_HEK
+                          ? $sv->NAME_HEK : $sv->GV->NAME);
+        $init->add(sprintf("Perl_macro_install(aTHX_ (CV*)s\\_%x, newPADNAMEpvn(%s, %u));",
+                           $$sv, cstring($name), length(pack "a*", $name)));
+      } else {
+        $init->add(sprintf("/* call checker of %s s\\_%x not saved, the default one */",
+                           $fullname, $$sv));
+      }
+    }
     elsif ( $type eq ':' ) { # symtab magic
       # search $ptr in list of pmops and replace it. e.g. (char*)&pmop_list[0]
       my $pmop_ptr = unpack("J", $mg->PTR);
