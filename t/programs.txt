@@ -55,3 +55,5 @@ use overload q("") => sub { "TAG" }, "+" => sub { 7 }; my $o = bless []; print "
 package Base; sub new { bless {}, shift } sub hi { "hi" } package My::Error; BEGIN { our @ISA = "Base" } package main; print My::Error->new->hi, " @My::Error::ISA\n";
 @# = (1,2); print "$#[1]\n"; use utf8; my $é = 2; print "$é\n";
 use Tie::Array; tie my @a, "Tie::StdArray"; @a = (3,1,2); print "@a\n"; require Tie::Scalar; tie my $s, "Tie::StdScalar"; $s = 5; print "$s\n"; use Tie::Hash; tie my %h, "Tie::StdHash"; $h{a}=1; print keys %h, "\n";
+my $c = 0; my $q = qr/a(?{ $c++ })/; "aa" =~ /^${q}a/; "ba" =~ $q; print "$c\n"; sub f { my $n = shift; "ab" =~ /a(?{ $n .= "!" })b/; $n } print f("x"), f("y"), "\n";
+my $re; $re = qr/\((?:[^()]++|(??{ $re }))*\)/; print "(a(b)c)" =~ /^$re$/ ? "bal" : "unbal", " ", "(a(b" =~ /^$re$/ ? "bal" : "unbal", "\n"; my @l; "abc" =~ /(?:(\w)(?{ push @l, $1 }))+/; print "@l\n"; package Q; our $v = "pkg"; "z" =~ /z(?{ print __PACKAGE__, " $v\n" })/;

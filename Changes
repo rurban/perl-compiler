@@ -103,7 +103,12 @@
           abort the compiler anymore.
         * C, Bytecode: @# and @* died at startup since 5.30: $# is no longer
           supported
-        * t/programs.t: 57 one-line programs of ordinary usage, compared
+        * C: regex code blocks (?{ }) and (??{ }) are compiled with their
+          ops, as perl does it: they see the lexicals and the package of
+          their statement, and a qr// with them can be interpolated. Before
+          they were string evals at init: my $c was not bound, the package
+          was main, and "Eval-group not allowed at runtime" for /^${qr}a/.
+        * t/programs.t: 59 one-line programs of ordinary usage, compared
           with perl for B::C -O0, -O3 and B::Bytecode.
 
 1.58_03 2026-12-23 rurban

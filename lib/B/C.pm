@@ -3320,6 +3320,8 @@ sub B::PMOP::save {
       if ($code_list and $$code_list) {
         warn sprintf("saving pmop_list[%d] code_list $code_list (?{})\n", $pmopsect->index)
           if $debug{gv};
+        # all the ops of the code blocks, the regex is compiled with them
+        walk_and_save_optree( "code_list", $code_list, $code_list );
         my $code_op = $code_list->save;
         $init->add(sprintf("pmop_list[%d].op_code_list = %s;", # (?{}) code blocks
                            $pmopsect->index, $code_op)) if $code_op;
@@ -3393,14 +3395,56 @@ sub B::PMOP::save {
       } else {
         warn sprintf("normal PMOP %s %s 0x%x\n", $qre, $fullname, $pmflags) if $debug{sv};
       }
-      if ($PERL518 and $op->reflags & RXf_EVAL_SEEN) { # set HINT_RE_EVAL on
+      # Literal code blocks (?{ }) are compiled as perl does it, with their
+      # ops in op_code_list: they see the lexicals and the package of
+      # their statement. As a string with HINT_RE_EVAL they were evals at
+      # init: my $c was not bound, the package was main, and such a qr
+      # could not be interpolated: Eval-group not allowed at runtime.
+      my $code_list = $PERL518 ? $op->code_list : undef;
+      my $with_code = ($code_list and $$code_list
+                       and $op->reflags & RXf_EVAL_SEEN) ? 1 : 0;
+      # A qr// with code blocks keeps them in a QR op of its own anon sub,
+      # the closure which a qr object clones (PMf_HAS_CV).
+      my ($qr_cv, $qr_inner);
+      if (!$with_code and $PERL518 and $op->name eq 'qr'
+          and $op->reflags & RXf_EVAL_SEEN and $op->can('pmregexp'))
+      {
+        my $rx = $op->pmregexp;
+        my $cv = ($rx and $$rx and $rx->can('qr_anoncv')) ? $rx->qr_anoncv : undef;
+        if ($cv and $$cv and ref($cv) eq 'B::CV' and ${$cv->ROOT}) {
+          my $inner = $cv->ROOT->first;
+          $inner = $inner->sibling
+            while $$inner and $inner->name ne 'qr' and ${$inner->sibling};
+          if ($$inner and $inner->name eq 'qr' and ${$inner->code_list}) {
+            $qr_cv    = $cv->save;
+            $qr_inner = $inner->save;
+            $with_code = 2 if $qr_cv and $qr_inner;
+          }
+        }
+      }
+      if ($with_code) {
+        $decl->add("EXTCONST regexp_engine PL_core_reg_engine; /* regcomp.h */")
+          unless $B::C::re_engine_decl++;
+        $init2->add(
+          sprintf("{ REGEXP *rx = PL_core_reg_engine.op_comp(aTHX_ NULL, 0, %s, "
+                  ."&PL_core_reg_engine, NULL, NULL, 0x%x & RXf_PMf_COMPILETIME, 0x%x); "
+                  ."PM_SETRE(&%s, rx);%s }",
+                  $with_code == 2 ? "((PMOP*)$qr_inner)->op_code_list" : "$pm.op_code_list",
+                  $op->pmflags, $op->pmflags, $pm,
+                  $with_code == 2
+                  ? " ((struct regexp*)SvANY(rx))->qr_anoncv = (CV*)SvREFCNT_inc((SV*)$qr_cv);"
+                  : "" ));
+      }
+      elsif ($PERL518 and $op->reflags & RXf_EVAL_SEEN) { # set HINT_RE_EVAL on
         $pmflags |= PMf_EVAL;
         $initpm->no_split;
         $initpm->add("{",
                    "  U32 hints_sav = PL_hints;",
                    "  PL_hints |= HINT_RE_EVAL;");
       }
-      if ($] > 5.008008) { # can do utf8 qr
+      if ($with_code) {
+      }
+      elsif ($] > 5.008008) { # can do utf8 qr
         # XXX Modification of a read-only value attempted. use DateTime - threaded
         # Not RX_EXTFLAGS(PM_GETRE()), threaded it may be NULL: -Wnonnull with 5.44
         $initpm->add(
@@ -3414,7 +3458,7 @@ sub B::PMOP::save {
            sprintf("RX_EXTFLAGS(PM_GETRE(&%s)) = 0x%x;", $pm, $op->reflags ));
         $initpm->add("SvUTF8_on(PM_GETRE(&$pm));") if $utf8;
       }
-      if ($] >= 5.018 and $op->reflags & RXf_EVAL_SEEN) { # set HINT_RE_EVAL off
+      if ($] >= 5.018 and !$with_code and $op->reflags & RXf_EVAL_SEEN) { # set HINT_RE_EVAL off
         $initpm->add("  PL_hints = hints_sav;",
                    "}");
         $initpm->split();
