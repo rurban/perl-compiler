@@ -171,6 +171,11 @@
           elements of that array are saved, as from a closure in it: it
           pointed to an unrelated SV when one of the elements was not
           static ("Not an ARRAY reference").
+        * C: a user-defined property \p{IsMine} in a pattern of another
+          package than main is found: the pattern is compiled in the
+          package of its statement.
+        * C: __DATA__ in a package with a unicode name: the binary died at
+          startup with "Unrecognized character".
         * t/CORE: new CC-COMPILED for v5.32c and v5.44, the core tests
           with B::CC -O2.
         * t/programs.t: 65 one-line programs of ordinary usage, compared

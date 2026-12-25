@@ -3002,6 +3002,8 @@ sub B::PADOP::save {
 
 sub B::COP::save {
   my ( $op, $level ) = @_;
+  # the package of the statement, for a pattern saved next
+  $B::C::cop_stashpv = $op->stashpv;
   my $sym = objsym($op);
   return $sym if defined $sym;
 
@@ -3478,13 +3480,24 @@ sub B::PMOP::save {
       elsif ($] > 5.008008) { # can do utf8 qr
         # XXX Modification of a read-only value attempted. use DateTime - threaded
         # Not RX_EXTFLAGS(PM_GETRE()), threaded it may be NULL: -Wnonnull with 5.44
-        $initpm->add(
-          # only the flags of the pattern, as pmruntime: the other bits of
-          # op_pmflags are optimizer flags in extflags
+        # A user-defined property \p{IsMine} is a sub of the package of the
+        # pattern, taken from PL_curstash when it is compiled: main here.
+        my $pkg = $B::C::cop_stashpv;
+        my $in_pkg = ( $qre =~ /\\\\[pP]\{/ and defined $pkg and length $pkg and $pkg ne 'main' )
+          ? savestashpv($pkg) : undef;
+        # only the flags of the pattern, as pmruntime: the other bits of
+        # op_pmflags are optimizer flags in extflags
+        my $regcomp =
           sprintf("{ REGEXP *rx = CALLREGCOMP(newSVpvn_flags(%s, %s, SVs_TEMP|$utf8), "
                   ."0x%x & RXf_PMf_COMPILETIME); "
                   ."PM_SETRE(&%s, rx); BC_RX_EXTFLAGS(rx, 0x%x); }",
-                  $qre, $relen, $pmflags, $pm, $op->reflags ));
+                  $qre, $relen, $pmflags, $pm, $op->reflags );
+        # one line: an init section is only split between its lines
+        $regcomp = "{ HV *curstash_sav = PL_curstash; HV *copstash_sav = CopSTASH(&PL_compiling); "
+          . "PL_curstash = $in_pkg; CopSTASH_set(&PL_compiling, $in_pkg); $regcomp "
+          . "PL_curstash = curstash_sav; CopSTASH_set(&PL_compiling, copstash_sav); }"
+          if $in_pkg;
+        $initpm->add($regcomp);
       } else {
         $initpm->add
           ("PM_SETRE(&$pm,",
@@ -7324,9 +7337,11 @@ sub B::IO::save_data {
     # Pseudo FileHandle
     $init2->add_eval( sprintf 'open(%s, \'<\', $%s);', $globname, $globname );
   } else { # force inclusion of PerlIO::scalar as it was loaded in BEGIN.
-    $init2->add_eval( sprintf 'open(%s, \'<:scalar\', $%s);', $globname, $globname );
+    # __DATA__ in a package with a unicode name: the source of the eval is utf8
+    my $utf8 = $globname =~ /[\x80-\x{10ffff}]/ ? 'use utf8; ' : '';
+    $init2->add_eval( sprintf '%sopen(%s, \'<:scalar\', $%s);', $utf8, $globname, $globname );
     # => eval_pv("open(main::DATA, '<:scalar', $main::DATA);",1); DATA being a ref to $data
-    $init->pre_destruct( sprintf 'eval_pv("close %s;", 1);', $globname );
+    $init->pre_destruct( sprintf 'eval_pv("%sclose %s;", 1);', $utf8, $globname );
     $use_xsloader = 1; # layers are not detected as XSUB CV, so force it
     require PerlIO unless $savINC{'PerlIO.pm'};
     require PerlIO::scalar unless $savINC{'PerlIO/scalar.pm'};
@@ -9486,10 +9501,12 @@ sub walksymtable {
     next if ref($ref) and $sym =~ /^(?:BEGIN|INIT|CHECK|UNITCHECK|END)$/;
     if (ref($ref) eq 'SCALAR' and $method eq 'savecv' and $sym !~ /::$/) {
       my $package = $prefix =~ /^(.+)::$/ ? $1 : 'main';
-      # not the constants of an XS module, its boot function creates them
+      # not the constants of an XS module, its boot function creates them,
+      # as IO does it for IO::Handle and IO::Seekable
       if (($package eq 'main' or $include_package{$package})
           and !$extern_pkg{$package} and !skip_pkg($package)
-          and !grep { $_ eq $package } @DynaLoader::dl_modules) {
+          and !grep { $_ eq $package or index($package, "$_\::") == 0 }
+                 @DynaLoader::dl_modules) {
         save_proxy_const($package, $sym, $ref);
         next;
       }
@@ -9524,17 +9541,23 @@ sub walksymtable {
         my $package = substr($sym, 0, -2);
         my $hv = svref_2object(\%$fullname);
         my $real = (ref($hv) eq 'B::HV' and $hv->can('NAME')) ? $hv->NAME : undef;
+        # Only when the stash is still found by its name, not after
+        # *Mover:: = *Mover2::; *Mover2:: = *foo (op/method.t)
         if (defined $real and length $real and $real ne $package and $real ne 'main'
+            and $real =~ /^\w+(?:::\w+)*$/
             and $real !~ /^__ANON__/ and !skip_pkg($package) and !skip_pkg($real)
-            and !$all_bc_deps{$real} and !$stash_alias{$package}++) {
+            and !$all_bc_deps{$real}
+            and stash_address($real) == $$hv
+            and !$stash_alias{$package}++) {
           warn "stash alias $package -> $real\n" if $debug{pkg};
           my $stsym = savestashpv($real);
           my ($cname, $cur, $utf8) = strlen_flags($sym);
           $init->add(sprintf("{ GV *gv = gv_fetchpvn_flags(%s, %d, GV_ADD%s, SVt_PVHV);",
                              $cname, $cur, $utf8 ? "|SVf_UTF8" : ""),
                      "  HV *old = GvHV(gv);",
-                     sprintf("  if (old != %s) { GvHV(gv) = (HV*)SvREFCNT_inc_simple_NN((SV*)%s);"
-                             ." SvREFCNT_dec((SV*)old); }", $stsym, $stsym),
+                     # the old one is not freed: a sub may be saved with it
+                     sprintf("  if (old != %s) GvHV(gv) = (HV*)SvREFCNT_inc_simple_NN((SV*)%s);",
+                             $stsym, $stsym),
                      "}");
           next;
         }
@@ -9579,6 +9602,19 @@ sub xsub_attrs {
   push @on, 'CvMETHOD_on(cv);' if $flags & B::CVf_METHOD();
   return unless @on;
   $init2->add(sprintf("{ CV *cv = %s; if (cv) { %s } }", get_cv($fullname, 0), join(' ', @on)));
+}
+
+# The address of the stash found by this name, without creating it. Or 0.
+sub stash_address {
+  my $name = shift;
+  no strict 'refs';
+  my $stash = \%main::;
+  for my $part (split /::/, $name) {
+    my $glob = $stash->{"$part\::"};
+    return 0 unless defined $glob and ref(\$glob) eq 'GLOB' and *{$glob}{HASH};
+    $stash = *{$glob}{HASH};
+  }
+  return ${ svref_2object($stash) };
 }
 
 # use constant FOO => 1 keeps a reference to the value in the stash, no
