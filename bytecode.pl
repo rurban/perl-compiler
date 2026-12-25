@@ -1176,3 +1176,11 @@ __END__
 0   37.009	padn_field_sv	bstate->u.bs_padn			svindex		x
 0   37.009	xobj_new	bstate->u.bs_sv				U32		x
 0   37.009	xobj_field	bstate->u.bs_sv				svindex		x
+# A pattern with literal code blocks, (?{ }) and (??{ }), is compiled with
+# their ops: pregcomp_code with the list of them, which op_code_list keeps
+# in the PMOP. A qr// has them in the QR op of its anon sub, re_qr_anoncv.
+# pregcomp_code_eval: compiled with use re 'eval'.
+0   18	op_code_list	cPMOP->op_code_list			opindex
+0   18	pregcomp_code	PL_op					opindex		x
+0   18	pregcomp_code_eval PL_op				opindex		x
+0   18	re_qr_anoncv	PL_op					svindex		x

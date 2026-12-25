@@ -1420,6 +1420,38 @@ sub B::PMOP::bsave {
 
   # my $pmnextix = $op->pmnext->ix;	# XXX
   bwarn( B::peekop($op), " ix: $ix" ) if $debug{M} or $debug{o};
+  # Literal code blocks, (?{ }) and (??{ }): the pattern is compiled with
+  # their ops, as perl does it, not again from its string. So they see
+  # the lexicals and the package of their statement, and such a qr can
+  # be interpolated. The ops are saved first, here the current op changes.
+  my ( $codeix, $anoncvix, $re_eval );
+  if ( $] >= 5.018 and $op->can('code_list') and defined $op->precomp
+       and defined &B::RXf_EVAL_SEEN and $op->reflags & B::RXf_EVAL_SEEN() )
+  {
+    my $code_list = $op->code_list;
+    if ( $code_list and $$code_list ) {
+      $codeix = $code_list->ix;
+    }
+    elsif ( $op->name eq 'qr' and $op->can('pmregexp') ) {
+      # the QR op with them in the anon sub of the qr, its closure
+      my $rx = $op->pmregexp;
+      my $cv = ( $rx and $$rx and $rx->can('qr_anoncv') ) ? $rx->qr_anoncv : undef;
+      if ( $cv and $$cv and ref($cv) eq 'B::CV' and ${ $cv->ROOT } ) {
+        my $inner = $cv->ROOT->first;
+        $inner = $inner->sibling
+          while $$inner and $inner->name ne 'qr' and ${ $inner->sibling };
+        if ( $$inner and $inner->name eq 'qr' and ${ $inner->code_list } ) {
+          $anoncvix = $cv->ix;
+          $codeix   = $inner->code_list->ix;
+        }
+      }
+    }
+    if ( defined $codeix ) {
+      my $rx = $op->can('pmregexp') ? $op->pmregexp : undef;
+      $re_eval = 1    # PREGf_USE_RE_EVAL
+        if $rx and $$rx and $rx->can('INTFLAGS') and $rx->INTFLAGS & 0x20;
+    }
+  }
   if (ITHREADS) {
     if ( $op->name eq 'subst' ) {
       $rrop   = "op_pmreplroot";
@@ -1493,6 +1525,15 @@ sub B::PMOP::bsave {
     asm "op_pmflags", $op->pmflags;
     bwarn("PMOP op_pmflags: ", $op->pmflags) if $debug{M};
     my $pv = $op->precomp;
+    if ( defined $codeix ) {
+      # without a pattern: only the slot of the regexp
+      asm "newpv", pvstring undef;
+      asm "pregcomp";
+      asm "op_code_list", $codeix unless defined $anoncvix;
+      asm $re_eval ? "pregcomp_code_eval" : "pregcomp_code", $codeix;
+      asm "re_qr_anoncv", $anoncvix if defined $anoncvix;
+      return;
+    }
     asm "newpv", pvstring $pv;
     asm "pregcomp";
     # pregcomp does not set the extflags correctly, just the pmflags

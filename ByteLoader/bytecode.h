@@ -495,6 +495,31 @@ static int bget_swab = 0;
 
 #define BSET_gv_sv_assign(sv, arg)	sv_setsv_mg(GvSVn((GV*)sv), arg)
 
+/* A literal pattern compiled with the ops of its code blocks, as
+   Perl_pmruntime does it at compile-time. */
+#if PERL_VERSION >= 18
+EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
+# define BL_PREGCOMP_CODE(o, expr, extra)				\
+    STMT_START {							\
+	REGEXP * const bl_rx = PL_core_reg_engine.op_comp(aTHX_ NULL, 0, \
+	    (expr), &PL_core_reg_engine, NULL, NULL,			\
+	    cPMOPx(o)->op_pmflags & RXf_PMf_COMPILETIME,		\
+	    cPMOPx(o)->op_pmflags | (extra));				\
+	PM_SETRE(cPMOPx(o), bl_rx);					\
+    } STMT_END
+# define BSET_pregcomp_code(o, arg)	 BL_PREGCOMP_CODE(o, arg, 0)
+# define BSET_pregcomp_code_eval(o, arg) BL_PREGCOMP_CODE(o, arg, PMf_USE_RE_EVAL)
+# ifndef ReANY
+#  define ReANY(re) ((struct regexp *)SvANY(re))
+# endif
+# define BSET_re_qr_anoncv(o, arg)					\
+    ReANY(PM_GETRE(cPMOPx(o)))->qr_anoncv = (CV*)SvREFCNT_inc(arg)
+#else
+# define BSET_pregcomp_code(o, arg)	 NOOP
+# define BSET_pregcomp_code_eval(o, arg) NOOP
+# define BSET_re_qr_anoncv(o, arg)	 NOOP
+#endif
+
 /* The refcount of the referent is the saved one, without its weak refs */
 #define BSET_rv_weaken(sv)	STMT_START {			\
 	if (SvROK(sv) && !SvWEAKREF(sv)) {			\

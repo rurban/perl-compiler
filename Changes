@@ -103,7 +103,7 @@
           abort the compiler anymore.
         * C, Bytecode: @# and @* died at startup since 5.30: $# is no longer
           supported
-        * C: regex code blocks (?{ }) and (??{ }) are compiled with their
+        * C, Bytecode: regex code blocks (?{ }) and (??{ }) are compiled with their
           ops, as perl does it: they see the lexicals and the package of
           their statement, and a qr// with them can be interpolated. Before
           they were string evals at init: my $c was not bound, the package
