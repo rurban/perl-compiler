@@ -239,7 +239,12 @@ static int bget_swab = 0;
     } STMT_END
 
 /* New GV's are stored as HE+HEK, which is alloc'ed anew */ 
-#define BSET_gv_fetchpv(sv, arg)	sv = (SV*)gv_fetchpv(savepv(arg), GV_ADD, SVt_PV)
+/* $# and $* croak as scalars since 5.30, @# and @* are valid */
+#define BL_GV_NOSCALAR(name)                                            \
+    (PERL_VERSION >= 30 && (strEQ(name, "#") || strEQ(name, "*")        \
+                            || strEQ(name, "main::#") || strEQ(name, "main::*")))
+#define BSET_gv_fetchpv(sv, arg)	sv = (SV*)gv_fetchpv(savepv(arg), GV_ADD, \
+                                            BL_GV_NOSCALAR(arg) ? SVt_PVGV : SVt_PV)
 #define BSET_gv_fetchpvx(sv, arg) STMT_START {	\
 	BSET_gv_fetchpv(sv, arg);		\
 	BSET_OBJ_STOREX(sv);			\

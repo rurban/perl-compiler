@@ -570,9 +570,16 @@ my $PERL56   = ( $] <  5.008001 ); # yes. 5.8.0 is a 5.6.x
 my $HAVE_SWASH = ( $] < 5.031006 );
 # The parser of cperl loads Unicode::UCD via utf8_heavy.pl to check the script
 # of an identifier with use utf8 qw(Script). As a dependency of the compiler
-# it is only saved if the program uses it, as Carp or Config.
+# it is only saved if the program uses it, as Carp or Config. Or if it has
+# a unicode package, symbol or class name, see need_script_tables.
+# With all what Unicode::UCD loads: a my $αβγ alone had 4MB of C.
+my @script_deps = grep { !$all_bc_deps{$_} }
+  qw(Unicode Unicode::UCD Unicode::Normalize charnames _charnames
+     Storable Storable::Limit Log Log::Agent Cwd File File::Spec File::Spec::Unix
+     Term Term::Cap VMS unicore unicore::Name unicore::To unicore::To::Sc unicore::UCD
+     bytes feature if integer Scalar Scalar::Util Dos Win32);
 if ( $CPERL51 and !$HAVE_SWASH ) {
-  $all_bc_deps{$_} = 1 for qw(Unicode Unicode::UCD Unicode::Normalize charnames _charnames);
+  $all_bc_deps{$_} = 1 for @script_deps;
 }
 #my $C99 = $Config{d_c99_variadic_macros}; # http://docs.sun.com/source/819-3688/c99.app.html#pgfId-1003962
 my $MAD      = $Config{mad};
@@ -915,9 +922,28 @@ sub strlen_flags {
   return (cstring($s), $len, $flags);
 }
 
+# cperl checks the script of a unicode name also at run-time: bless [], "Ȼლ",
+# a glob or a stash by name. For this Perl_utf8_check_script loads
+# Unicode::UCD, inside of the op. pp_bless does not survive this, its stack
+# is moved: Can't bless non-reference value, Bizarre copy of UNKNOWN. So a
+# program with such a name gets Unicode::UCD compiled in, as the parser had
+# it loaded. Others not, it is 12MB of C.
+my $need_script_tables;
+sub need_script_tables {
+  my $name = shift;
+  return if $need_script_tables or $HAVE_SWASH or !$CPERL51;
+  return unless defined $name and $name =~ /[^\x00-\x7f]/;
+  return unless $savINC{'Unicode/UCD.pm'} or $INC{'Unicode/UCD.pm'};
+  $need_script_tables = 1;
+  warn "Unicode::UCD is needed for the script of the name $name\n" if $verbose;
+  delete $all_bc_deps{$_} for @script_deps;
+  mark_package( 'Unicode::UCD', 1 );
+}
+
 sub savestash_flags {
   my ($name, $cstring, $len, $flags) = @_;
   return $stashtable{$name} if exists $stashtable{$name};
+  need_script_tables($name);
   #return '(HV*)&PL_sv_undef' if $name =~ /^(|B::CC?)$/; # protect against empty stashes
   $flags = $flags ? "$flags|GV_ADD" : "GV_ADD";
   my $sym = "hv$hv_index";
@@ -2849,6 +2875,12 @@ sub B::SVOP::save {
   return $sym if defined $sym;
   $level = 0 unless $level;
   my $svsym = 'Nullsv';
+  # bless [], "Ȼლ": the class may not exist yet
+  if ($CPERL51 and !$need_script_tables and $op->name eq 'const'
+      and $op->next and $op->next->name eq 'bless'
+      and ${$op->sv} and $op->sv->can('PV')) {
+    need_script_tables($op->sv->PV);
+  }
   # XXX moose1 crash with 5.8.5-nt, Cwd::_perl_abs_path also
   # Before 5.15 OPf_SPECIAL marked a lexical aelemfast; now that is aelemfast_lex,
   # and a GV aelemfast may have OPf_SPECIAL too, e.g. FILE1->[0] (comp/parser.t)
@@ -4976,11 +5008,12 @@ sub B::CV::save {
   }
 
   if ( !$isconst && $cvxsub && ( $cvname ne "INIT" ) ) {
-    my $egv       = $gv->EGV;
-    my $stashname = $egv->STASH->NAME;
+    # a named XSUB has no GV: the extern subs of cperl (op/extern.t)
+    my $xstash    = ($gv and $$gv) ? $gv->EGV->STASH : $cv->STASH;
+    my $stashname = $xstash->NAME;
     $fullname = $stashname.'::'.$cvname;
     if ( $cvname eq "bootstrap" and !$xsub{$stashname} ) {
-      my $file = $gv->FILE;
+      my $file = ($gv and $$gv) ? $gv->FILE : $cv->FILE;
       $decl->add("/* bootstrap $file */");
       warn "Bootstrap $stashname $file\n" if $verbose;
       mark_package($stashname);
@@ -5041,12 +5074,12 @@ sub B::CV::save {
       }
     }
     warn $fullname."\n" if $debug{sub};
-    if (my $acc = class_accessor($egv->STASH, $cvname, $cv)) {
+    if (my $acc = class_accessor($xstash, $cvname, $cv)) {
       return $acc;
     }
     # the constructor of a perl5 class, created with its stash
     if ($cvname eq 'new' and $cv->FILE eq 'class.c'
-        and $egv->STASH->can('IS_CLASS') and $egv->STASH->IS_CLASS) {
+        and $xstash->can('IS_CLASS') and $xstash->IS_CLASS) {
       savestashpv($stashname);
       return get_cv($fullname, 0);
     }
@@ -5786,6 +5819,7 @@ sub B::GV::save {
     my $ix = $gv_index++;
     $sym = savesym( $gv, "gv_list[$ix]" );
     warn sprintf( "Saving GV 0x%x as $sym\n", $$gv ) if $debug{gv};
+    need_script_tables($gv->NAME) if $CPERL51 and !$need_script_tables;
   }
   warn sprintf( "  GV *%s $sym type=%d, flags=0x%x %s\n", $gv->NAME,
                 # B::SV::SvTYPE not with 5.6
@@ -9175,7 +9209,7 @@ sub B::SPECIAL::savecv {}
 sub script_helper_cv {
   my $cv = shift;
   return 0 if $HAVE_SWASH or !$CPERL51 or !$$cv or ref($cv) ne 'B::CV' or $cv->XSUB;
-  return $cv->FILE =~ m{(?:^|/)utf8_heavy\.pl$} ? 1 : 0;
+  return ($cv->FILE || '') =~ m{(?:^|/)utf8_heavy\.pl$} ? 1 : 0;
 }
 
 sub B::GV::savecv {
@@ -9777,7 +9811,10 @@ sub should_save {
       # e.g. to get to B::OP we need to traverse B:: but need not save B
       my $p = $package;
       $p =~ s/(\W)/\\$1/g;
-      return 1 if ( $u =~ /^$p\:\:/ ) && $include_package{$package};
+      # Also if it is not saved itself: use Tie::Array; tie @a,
+      # "Tie::StdArray" lost Tie::StdArray, which has no file of its own and
+      # is only found via Tie::. savecv skips the symbols of the unsaved Tie.
+      return 1 if $u =~ /^$p\:\:/;
     }
   }
   # Needed since 5.12.2: Check already if deleted
@@ -9797,7 +9834,12 @@ sub should_save {
   if ($mainfile) {
     # Find the first cv in this package for CV->FILE
     no strict 'refs';
+    # eval: a closed cperl class has a restricted stash. A name below it,
+    # as GH444::CC::hi taken for a package, dies with Attempt to access
+    # disallowed key 'hi::' (op/method.t)
+    eval {
     for my $sym (sort keys %{$package.'::'}) {
+      next if $sym =~ /::\z/;
       if (defined &{$package.'::'.$sym}) {
 	# compare cv->FILE to $mainfile
 	my $cv = svref_2object(\&{$package.'::'.$sym});
@@ -9807,6 +9849,7 @@ sub should_save {
 	}
       }
     }
+    };
   }
   if ($module) {
     warn "Skip $package not in $mainfile\n" if $debug{pkg} and !is_module_pkg($package);
@@ -10278,6 +10321,19 @@ sub save_context {
     if ( $CPERL51 and !$HAVE_SWASH ) {
       for (qw(Unicode/UCD.pm utf8_heavy.pl charnames.pm _charnames.pm)) {
         $INC{$_} = $savINC{$_} if $savINC{$_} and !exists $INC{$_};
+      }
+      # The scripts declared with use utf8 qw(Script) are needed to run,
+      # if a unicode name is checked against them. Not via its GV, which
+      # would mark utf8 and save Carp and Config with it.
+      no strict 'refs';
+      if ( $need_script_tables and %{"utf8::SCRIPTS"} ) {
+        $init->add( "{", "  HV *scripts = get_hv(\"utf8::SCRIPTS\", GV_ADD);" );
+        for my $s ( sort keys %{"utf8::SCRIPTS"} ) {
+          next unless ${"utf8::SCRIPTS"}{$s} and $s =~ /^\w+\z/;
+          $init->add( sprintf( "  (void)hv_store(scripts, \"%s\", %d, &PL_sv_yes, 0);",
+                               $s, length $s ) );
+        }
+        $init->add("}");
       }
     }
     if ($cross) {
