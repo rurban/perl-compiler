@@ -865,6 +865,13 @@ if ($Config{usecperl} and $] >= 5.022002) {
   eval q[sub isAvSTATIC () { 0 }];
 }
 
+# see B::AV::save: no AvSTATIC for the arrays of a pad
+sub mark_pad_lexicals {
+  my $pad = shift;
+  return unless ref($pad) eq 'B::AV';
+  $pad_lexical_av{$$_} = 1 for grep { ref($_) eq 'B::AV' } $pad->ARRAY;
+}
+
 sub canAvSTATIC {
   my ($av, $fullname) = @_;
   my $flags = $av->FLAGS;
@@ -6610,6 +6617,13 @@ sub B::AV::save {
   $max = $fill;
   my $svpcast = $ispadlist ? "(PAD*)" : "(SV*)";
   $svpcast = "(PADNAME*)" if $ispadnamelist;
+  # A lexical array is cleared at every scope exit, where cperl calls
+  # sv_force_normal on it: AvSTATIC (SVf_IsCOW) made sv_uncow assert, or
+  # treat AvARRAY as a COW string (t/CORE op/attrs.t).
+  if ($CPERL52 and $ispadlist and $fill > 0) {
+    my (undef, @pads) = $av->ARRAY;
+    mark_pad_lexicals($_) for @pads;
+  }
   # The nested array of a pad list is dumped statically, at once, and
   # replaced by a heap copy in perl_init0
   my $listarray = 'NULL';
@@ -6658,7 +6672,7 @@ sub B::AV::save {
   }
   # we set it static, not perl. (c)perl only observes it.
   # decide if to store the array static (with run-time cow overhead) or dynamic
-  elsif ($CPERL52 and $B::C::av_init and $fill > -1
+  elsif ($CPERL52 and $B::C::av_init and $fill > -1 and !$pad_lexical_av{$$av}
          and (isAvSTATIC($av) or canAvSTATIC($av, $fullname)))
   {
     $xpvavsect->comment( "stash, magic, fill, max, static alloc" );
@@ -10631,6 +10645,8 @@ sub save_main {
   # BEGIN { $_ = 'foo' } (lib/Symbol.t). The parts of *_ are not saved,
   # and here it is not yet used by the compiler.
   my $defsv = $_;
+  # before anything saves a lexical array of the main program
+  mark_pad_lexicals(( comppadlist->ARRAY )[1]) if $CPERL52;
   init_extern_pkgs();
   fix_test2();
   if ( defined $defsv and !ref $defsv and ref( \$defsv ) ne 'GLOB' ) {
