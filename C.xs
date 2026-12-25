@@ -76,6 +76,7 @@ typedef COP  *B__COP;
 typedef OP   *B__OP;
 typedef HV   *B__HV;
 typedef SV   *B__OBJ;
+typedef SV   *B__INVLIST;
 
 STATIC U32 a_hash = 0;
 
@@ -1215,6 +1216,23 @@ HvFIELDINFO_list(hv)
 	}
 
 #endif
+
+#endif
+
+MODULE = B	PACKAGE = B::INVLIST
+
+#if PERL_VERSION >= 20
+
+# Which element starts the list: the U+0000 entry or the one after it.
+# B::C cannot rebuild an inversion list from its PV alone.
+
+bool
+is_offset(sv)
+	B::INVLIST	sv
+    CODE:
+	RETVAL = SvTYPE(sv) == SVt_INVLIST ? ((XINVLIST*)SvANY(sv))->is_offset : FALSE;
+    OUTPUT:
+	RETVAL
 
 #endif
 

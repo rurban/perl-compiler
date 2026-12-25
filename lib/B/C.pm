@@ -728,9 +728,10 @@ my (
     $xpvivsect, $xpvuvsect,  $xpvnvsect, $xpvmgsect, $xpvlvsect,
     $xrvsect,   $xpvbmsect, $xpviosect,  $heksect,   $free,
     $padlistsect, $padnamesect, $padnlsect, $init0, $init1, $init2,
-    $xpvobjsect
+    $xpvobjsect, $xinvlistsect
    );
 my (%padnamesect, %avcowsect, %avcogsect, %std_layers, %std_file);
+my %pad_lexical_av; # arrays in a pad: my @a and @_, never AvSTATIC
 my @padnamesect_sizes = (8, 16, 24, 32, 40, 48, 56, 64);
 
 my @op_sections =
@@ -4065,6 +4066,28 @@ sub B::PV::save {
   my $s = "sv_list[$svix]";
   $svsect->debug( $fullname, $sv->flagspv ) if $debug{flags};
   push @B::C::static_free, "&".$s if $PERL518 and $flags & SVs_OBJECT;
+  savesym( $sv, "&".$s );
+}
+
+# An inversion list, e.g. the map of a tr/// with UTF-8 (5.32: S_do_trans_invmap).
+# Saved as a PV, its XPV body lacked prev_index, iterator and is_offset: the
+# search read is_offset from the next xpv_list entry and failed.
+# The list is a UV array: copy it to an aligned buffer, never a shared HEK.
+sub B::INVLIST::save {
+  my ($sv, $fullname) = @_;
+  my $sym = objsym($sv);
+  return $sym if defined $sym;
+  my $cur = $sv->CUR;
+  my $flags = $sv->FLAGS & ~SVf_IsCOW;
+  $xinvlistsect->comment("STASH, MAGIC, cur, len, prev_index, iterator, is_offset");
+  $xinvlistsect->add(sprintf("Nullhv, {0}, %u, {%u}, 0, (STRLEN)UV_MAX, %s",
+                             $cur, $cur + 1, $sv->is_offset ? "TRUE" : "FALSE"));
+  $svsect->add(sprintf("&xinvlist_list[%d], $u32fmt, 0x%x, {0}",
+                       $xinvlistsect->index, $sv->REFCNT, $flags));
+  my $s = "sv_list[".$svsect->index."]";
+  # PVX stops at the first NUL, PVBM returns all CUR bytes
+  $init->add(savepvn("$s.sv_u.svu_pv", $sv->PVBM, undef, $cur));
+  $svsect->debug( $fullname, $sv->flagspv ) if $debug{flags};
   savesym( $sv, "&".$s );
 }
 
@@ -7508,7 +7531,7 @@ sub output_all {
      $methopsect, $unopauxsect,
      $xpvsect,    $xpvavsect,  $xpvhvsect, $xpvcvsect, $padlistsect,
      $padnlsect,  $xpvivsect,  $xpvuvsect, $xpvnvsect, $xpvmgsect,   $xpvlvsect,
-     $xrvsect,    $xpvbmsect,  $xpviosect, $xpvobjsect, $svsect, $padnamesect,
+     $xrvsect,    $xpvbmsect,  $xpviosect, $xpvobjsect, $xinvlistsect, $svsect, $padnamesect,
     );
   if ($PERL522) {
     pop @sections;
@@ -10876,6 +10899,7 @@ sub init_sections {
     xpvbm  => \$xpvbmsect,
     xpvio  => \$xpviosect,
     xpvobj => \$xpvobjsect,
+    xinvlist => \$xinvlistsect,
     padlist => \$padlistsect,
     padnamelist => \$padnlsect,
     padname => \$padnamesect,
