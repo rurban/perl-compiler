@@ -59,3 +59,7 @@ my $c = 0; my $q = qr/a(?{ $c++ })/; "aa" =~ /^${q}a/; "ba" =~ $q; print "$c\n";
 my $re; $re = qr/\((?:[^()]++|(??{ $re }))*\)/; print "(a(b)c)" =~ /^$re$/ ? "bal" : "unbal", " ", "(a(b" =~ /^$re$/ ? "bal" : "unbal", "\n"; my @l; "abc" =~ /(?:(\w)(?{ push @l, $1 }))+/; print "@l\n"; package Q; our $v = "pkg"; "z" =~ /z(?{ print __PACKAGE__, " $v\n" })/;
 use English; "hello world" =~ /wor(l)d/; print "$LAST_MATCH_START[1] $LAST_MATCH_END[1] $-[1] @- @+\n"; BEGIN { $_ = "foo" } print "$_\n";
 print join("-", split /(?{ split "" })/, "abc"), "\n"; { use re "eval"; my $pat = "B(??{1})C"; print "AB1CD" =~ /^A(??{$pat})D$/ ? "ok" : "no", "\n"; }
+our @w; BEGIN { $SIG{__WARN__} = sub { push @w, $_[0] } } { my %h; no warnings; use warnings "uninitialized"; my $x = "$h{a}"; } print scalar(@w), " ", $w[0] =~ /^Use of uninitialized value \$h\{"a"\}/ ? "ok" : "no", "\n";
+use B; sub foo {} my $cv = B::svref_2object(\&foo); print $cv->GV->NAME, " ", ref($cv->ROOT), " ", B::svref_2object(\"abc")->PV, " ", B::class($cv), "\n";
+package Foo { } package Count { sub hi { "hi" } } package Con { use constant FOO => 7; sub m1 :method { 1 } } package main; BEGIN { *The::Count:: = \*Count::; *myuc = \&CORE::uc; } print The::Count->hi, " ", (grep /^Foo::$/, keys %::) ? "pkg" : "nopkg", " ", ref $Con::{FOO}, " ", Con::FOO, " ", myuc("a"), "\n";
+{ package X; sub DESTROY { print "destroyed\n" } } { my $x; BEGIN { $x = 1 } $x = bless {}, "X"; } print "after\n"; { package P; sub n { (caller(0))[3] } } my $r = \&P::n; delete $P::{n}; print defined &$r ? "def" : "undef", "\n";

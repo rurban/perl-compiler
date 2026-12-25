@@ -336,7 +336,32 @@ static int bget_swab = 0;
 
 /* ignore backref and refcount checks */
 #if PERL_VERSION > 16 && defined(CvGV_set)
-# define BSET_xcv_gv(sv, arg)	((SvANY((CV*)bstate->u.bs_sv))->xcv_gv_u.xcv_gv = (GV*)arg)
+/* The sub of a glob points back to it with a weak reference, a backref of
+   the glob, not counted. Once both pointers are loaded, in any order, let
+   cvgv_set add it: a deleted glob gives its sub an anon glob then. With
+   the uncounted CVf_CVGV_RC of before the glob was freed twice. */
+PERL_STATIC_INLINE void
+bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
+    if (!cv || !gv || SvTYPE((SV*)cv) != SVt_PVCV || SvTYPE((SV*)gv) != SVt_PVGV
+        || !isGV_with_GP(gv) || !GvGP(gv) || GvCV(gv) != cv)
+        return;
+# ifdef CvNAMED
+    if (CvNAMED(cv))
+        return;
+# endif
+    if (SvANY(cv)->xcv_gv_u.xcv_gv != gv || CvCVGV_RC(cv))
+        return;
+    SvANY(cv)->xcv_gv_u.xcv_gv = NULL;
+    Perl_cvgv_set(aTHX_ cv, gv);
+}
+# define BSET_xcv_gv(sv, arg)	STMT_START {                          \
+        (SvANY((CV*)bstate->u.bs_sv))->xcv_gv_u.xcv_gv = (GV*)arg;      \
+        bl_cvgv_weak(aTHX_ (CV*)bstate->u.bs_sv, (GV*)arg);             \
+    } STMT_END
+# define BSET_gp_cv(sv, arg)	STMT_START {                          \
+        GvCV_set(bstate->u.bs_sv, (CV*)arg);                            \
+        bl_cvgv_weak(aTHX_ (CV*)arg, (GV*)bstate->u.bs_sv);             \
+    } STMT_END
 #else
 # if PERL_VERSION > 13
 #  define BSET_xcv_gv(sv, arg)	((SvANY((CV*)bstate->u.bs_sv))->xcv_gv = (GV*)arg)
@@ -344,10 +369,12 @@ static int bget_swab = 0;
 #  define BSET_xcv_gv(sv, arg)	(*(SV**)&CvGV(bstate->u.bs_sv) = arg)
 # endif
 #endif
-#if PERL_VERSION > 13 || defined(GvCV_set)
-# define BSET_gp_cv(sv, arg)	GvCV_set(bstate->u.bs_sv, (CV*)arg)
-#else
-# define BSET_gp_cv(sv, arg)	(*(SV**)&GvCV(bstate->u.bs_sv) = arg)
+#ifndef BSET_gp_cv
+# if PERL_VERSION > 13 || defined(GvCV_set)
+#  define BSET_gp_cv(sv, arg)	GvCV_set(bstate->u.bs_sv, (CV*)arg)
+# else
+#  define BSET_gp_cv(sv, arg)	(*(SV**)&GvCV(bstate->u.bs_sv) = arg)
+# endif
 #endif
 #if PERL_VERSION > 13 || defined(CvSTASH_set)
 # define BSET_xcv_stash(sv, arg)	(CvSTASH_set((CV*)bstate->u.bs_sv, (HV*)arg))

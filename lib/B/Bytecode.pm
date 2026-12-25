@@ -928,7 +928,14 @@ sub B::CV::bsave($$) {
   # add the RC flag if there's no backref magic. eg END (48)
   my $cvflags = $cv->CvFLAGS;
   # Not for named CVs without GV: cvgv_set() asserts !CvCVGV_RC
-  $cvflags |= 0x400 if $] >= 5.013 and !$cv->MAGIC and $gvix;
+  # Nor for the sub of its glob: that reference is weak, a backref of the
+  # glob which the ByteLoader adds. With the flag the glob was freed twice.
+  my $gvcv = $gvix ? $cv->GV->CV : undef;
+  if ($gvcv and $$gvcv == $$cv and $] >= 5.017) {
+    $cvflags &= ~0x400;
+  } else {
+    $cvflags |= 0x400 if $] >= 5.013 and !$cv->MAGIC and $gvix;
+  }
   asm "xcv_flags",       $cvflags;
   if ($gvix) {
     asm "xcv_gv",        $gvix;
@@ -1692,6 +1699,44 @@ sub B::OP::opwalk {
 # is packed into one file.
 # Redo only certain ops, such as push @INC ""; unshift @INC "" (TODO *INC)
 # use/require defs and boot sections are already included.
+# A BEGIN block, also use, holds the lexicals it closes over until it is
+# freed, right after it ran. Under O they are all kept, and without -b not
+# saved: do not count their references. Else my $x; BEGIN { $x = ... } is
+# not freed at the exit of its scope, but replaced, and a DESTROY is late.
+# The same as in B::C.
+my %begin_refs;
+sub count_begin_refs {
+  return if $savebegins or $] < 5.022;
+  my $begin_av = begin_av;
+  return unless $begin_av->isa('B::AV');
+  for my $cv ($begin_av->ARRAY) {
+    next unless ref($cv) eq 'B::CV' and !$cv->XSUB;
+    my $padlist = $cv->PADLIST;
+    next unless $$padlist and $padlist->can('ARRAYelt');
+    my $names = $padlist->ARRAYelt(0);
+    my $pad   = $padlist->ARRAYelt(1);
+    next unless $$names and $$pad and ref($pad) eq 'B::AV';
+    my @names = $names->ARRAY;
+    my @pad   = $pad->ARRAY;
+    # an anon sub of it keeps it as its CvOUTSIDE
+    next if grep { ref($_) eq 'B::CV' } @pad;
+    for my $i (1 .. $#names) {
+      my $pn = $names[$i];
+      next unless $$pn and $pn->can('FLAGS') and ($pn->FLAGS & 0x11) == 1; # OUTER, not our
+      my $sv = $pad[$i];
+      $begin_refs{$$sv}++ if $sv and $$sv and ref($sv) ne 'B::SPECIAL';
+    }
+  }
+  return unless %begin_refs;
+  my $refcnt = \&B::SV::REFCNT;
+  no warnings 'redefine';
+  *B::SV::REFCNT = sub {
+    my $n = $refcnt->($_[0]);
+    my $begin = $begin_refs{ ${ $_[0] } } or return $n;
+    return $n > $begin ? $n - $begin : 1;
+  };
+}
+
 sub save_begin {
   my $av;
   if ( ( $av = begin_av )->isa("B::AV") and $av->ARRAY) {
@@ -1916,6 +1961,7 @@ use ByteLoader '$ByteLoader::VERSION';
 
     nice '<incav>' if $T_inhinc;
     asm "incav", inc_gv->AV->ix if $T_inhinc;
+    count_begin_refs;
     save_begin;
     #asm "incav", inc_gv->AV->ix if $T_inhinc;
     nice '<end_begin>';

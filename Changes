@@ -111,7 +111,45 @@
         * C: use English: @LAST_MATCH_START and @LAST_MATCH_END are the same
           arrays as @- and @+ again.
         * C, Bytecode: $_ set in BEGIN is kept.
-        * t/programs.t: 61 one-line programs of ordinary usage, compared
+        * C: use B in the compiled program works: the B classes keep their
+          @ISA, and the methods of the compiler in them, as B::OBJ::save,
+          are not compiled in with the whole state of the compiler.
+          use B; sub foo {} had 294000 lines of C, now 27000, and died with
+          "Can't locate object method REFCNT via package B::GV".
+        * C: fixed no warnings; use warnings 'uninitialized' and any other
+          set of lexical warnings which starts with 8 zero bytes before
+          5.37.6: it was saved as no warnings at all.
+        * C: a glob which holds a sub is saved with the refcount it has: it
+          had one more, and was never freed with delete $Pkg::{name}. Its
+          sub gets an anon glob then, as with perl.
+        * C: use constant FOO => 1 and sub name {...} keep the reference in
+          their stash, without a glob, as with perl since 5.10 and 5.22:
+          ref $Pkg::{FOO} eq 'SCALAR'.
+        * C: constant subs keep their :method and :lvalue attributes and
+          a utf8 name, as XSUBs declared with sub utf8::valid :lvalue;
+        * C: &CORE::abs and the other core subs taken at compile-time
+          crashed when called: their call checker was lost.
+        * C: package Foo { } without any symbol exists at run-time.
+        * C: BEGIN { *The::Count:: = \*Count:: } is kept, the same stash
+          under two names.
+        * C: cperl: the closed @ISA of use base stays readonly: assigning
+          to it died with "Out of memory during array extend".
+        * C: a regex whose optimization differs at run-time, as with a
+          \p{IsMine} whose sub is defined later, crashed in fbm_instr: it
+          got the flags of the optimizer from compile-time. Only the flags
+          of the pattern are passed to the regex compiler now.
+        * C: my $x; BEGIN { $x = ... } in a block is freed at the exit of
+          its scope, with its DESTROY. The BEGIN block was counted as a
+          second owner, and the value was only freed at exit.
+          Also with Bytecode.
+        * C: -i.bak on the #! line or $^I set in BEGIN is kept.
+        * Bytecode: the sub of a glob points back to it with a weak
+          reference again, as perl does it. delete $Pkg::{name} for a sub
+          which is still referenced warned at exit with "Attempt to free
+          unreferenced scalar", and the sub kept the name of the freed glob.
+        * t/CORE: new CC-COMPILED for v5.32c and v5.44, the core tests
+          with B::CC -O2.
+        * t/programs.t: 65 one-line programs of ordinary usage, compared
           with perl for B::C -O0, -O3 and B::Bytecode.
 
 1.58_03 2026-12-23 rurban

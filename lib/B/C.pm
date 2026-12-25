@@ -732,6 +732,7 @@ my (
    );
 my (%padnamesect, %avcowsect, %avcogsect, %std_layers, %std_file);
 my %pad_lexical_av; # arrays in a pad: my @a and @_, never AvSTATIC
+my %stash_alias;    # *The::Count:: = \*Count:: in BEGIN
 my @padnamesect_sizes = (8, 16, 24, 32, 40, 48, 56, 64);
 
 my @op_sections =
@@ -3478,8 +3479,11 @@ sub B::PMOP::save {
         # XXX Modification of a read-only value attempted. use DateTime - threaded
         # Not RX_EXTFLAGS(PM_GETRE()), threaded it may be NULL: -Wnonnull with 5.44
         $initpm->add(
-          sprintf("{ REGEXP *rx = CALLREGCOMP(newSVpvn_flags(%s, %s, SVs_TEMP|$utf8), 0x%x); "
-                  ."PM_SETRE(&%s, rx); RX_EXTFLAGS(rx) = 0x%x; }",
+          # only the flags of the pattern, as pmruntime: the other bits of
+          # op_pmflags are optimizer flags in extflags
+          sprintf("{ REGEXP *rx = CALLREGCOMP(newSVpvn_flags(%s, %s, SVs_TEMP|$utf8), "
+                  ."0x%x & RXf_PMf_COMPILETIME); "
+                  ."PM_SETRE(&%s, rx); BC_RX_EXTFLAGS(rx, 0x%x); }",
                   $qre, $relen, $pmflags, $pm, $op->reflags ));
       } else {
         $initpm->add
@@ -4199,7 +4203,9 @@ sub lexwarnsym {
       # if 8 use UVSIZE, if 4 use LONGSIZE
       my $t = ($Config{sizesize} == 8) ? "J" : "L";
       my ($iv) = unpack($t, $pv); # size_t
-      if ($iv >= 0 and $iv <= 2) { # specialWARN: single STRLEN
+      # specialWARN: single STRLEN. Not a bitmask which starts with zero
+      # bytes: no warnings; use warnings 'uninitialized';
+      if (length($pv) <= $Config{sizesize} and $iv >= 0 and $iv <= 2) {
         $decl->add( sprintf( "Static const STRLEN* %s = %d;", $sym, $iv ));
         $isint = 1;
       } else { # sizeof(STRLEN) + (WARNsize)
@@ -5088,12 +5094,21 @@ sub B::CV::save {
                   $$cv, $$gv, $fullname, $CvFLAGS ) if $debug{cv};
     # XXX not needed, we already loaded utf8_heavy
     #return if $fullname eq 'utf8::AUTOLOAD';
-    return '0' if $all_bc_subs{$fullname} or skip_pkg($cvstashname);
+    return '0' if $all_bc_subs{$fullname} or skip_pkg($cvstashname)
+      or ($cvstashname =~ /^(?:B|O)(?:::|$)/ and is_bc_file($cv->FILE));
     $CvFLAGS &= ~0x400 if $PERL514; # no CVf_CVGV_RC otherwise we cannot set the GV
     mark_package($cvstashname, 1) unless $include_package{$cvstashname};
   }
   $cvstashname = '' unless defined $cvstashname;
   $cvname = '' unless defined $cvname; # lexsub without stash, #434
+
+  # &CORE::abs, a core sub made by gv.c with its glob. Its call checker
+  # is magic with a C function pointer: the fetch of the glob makes it again.
+  if ($cvstashname eq 'CORE' and length $cvname and $cv->FILE eq 'gv.c'
+      and $PERL518) {
+    warn "core sub $fullname\n" if $debug{cv};
+    return get_cv("CORE::$cvname", "GV_ADD");
+  }
 
   # A sub of charnames or Storable is saved: all of them, with their %INC
   keep_script_deps("the sub $fullname")
@@ -5186,6 +5201,7 @@ sub B::CV::save {
     if (my $acc = cxsa_accessor($fullname, $cv)) {
       return $acc;
     }
+    xsub_attrs($fullname, $CvFLAGS);
     unless ( in_static_core($stashname, $cvname) ) {
       no strict 'refs';
       warn sprintf( "XSUB $fullname CV 0x%x\n", $$cv )
@@ -5253,14 +5269,14 @@ sub B::CV::save {
       my $vsym = svref_2object( \$sv )->save;
       my $cvi = "cv".$cv_index++;
       $decl->add("Static CV* $cvi;");
-      $init->add("$cvi = newCONSTSUB( $stsym, $name, (SV*)$vsym );");
+      $init->add(constsub_init($cvi, $stsym, $named ? $cvname : undef, $vsym, $CvFLAGS));
       return savesym( $cv, $cvi );
     }
     elsif ($sv and ref($sv) =~ /^B::[ANRPI]/) { # use constant => ()
       my $vsym  = $sv->save;
       my $cvi = "cv".$cv_index++;
       $decl->add("Static CV* $cvi;");
-      $init->add("$cvi = newCONSTSUB( $stsym, $name, (SV*)$vsym );");
+      $init->add(constsub_init($cvi, $stsym, $named ? $cvname : undef, $vsym, $CvFLAGS));
       return savesym( $cv, $cvi );
     } else {
       warn "Warning: Undefined const sub $cvstashname\::$cvname -> $sv\n" if $verbose;
@@ -6525,7 +6541,11 @@ sub B::GV::save {
               $init->add( "sv_magic((SV*)$sym, (SV*)$cvsym, '<', 0, 0);");
               mg_RC_off($mg, $sym, '<') unless $mg->FLAGS & 2;
             }
-            $init->add( "CvCVGV_RC_off($cvsym);");
+            # my_cvgv_set ran before GvCV was set: CvGV_set took a counted
+            # reference. It is a weak one now, so give the count back. A
+            # deleted glob is freed then, and its sub gets an anon GV.
+            $init->add( "if (CvCVGV_RC($cvsym)) { CvCVGV_RC_off($cvsym);"
+                       ." if (CvGV($cvsym) == $sym && SvREFCNT($sym) > 1) --SvREFCNT($sym); }");
           }
         }
       }
@@ -6672,7 +6692,10 @@ sub B::AV::save {
   }
   # we set it static, not perl. (c)perl only observes it.
   # decide if to store the array static (with run-time cow overhead) or dynamic
+  # Not a readonly array, as the closed @ISA of use base: AvSTATIC with
+  # READONLY is AvIsCOW, which av_clear and av_extend silently unshare.
   elsif ($CPERL52 and $B::C::av_init and $fill > -1 and !$pad_lexical_av{$$av}
+         and ($av->FLAGS & (SVf_READONLY|SVf_IsCOW)) != SVf_READONLY
          and (isAvSTATIC($av) or canAvSTATIC($av, $fullname)))
   {
     $xpvavsect->comment( "stash, magic, fill, max, static alloc" );
@@ -8018,6 +8041,17 @@ EOT0
     print "# define RX_EXTFLAGS(rx) ((rx)->extflags)\n";
     print "#endif\n";
   }
+  if ($] > 5.008008) {
+    # The flags of the optimizer are those of the regex compiled now, it
+    # may differ: \\p{IsMine} with a sub defined or changed later. The
+    # saved ones crashed in re_intuit_start without a check substr.
+    print "#ifndef RXf_PMf_COMPILETIME\n";
+    print "# define RXf_PMf_COMPILETIME (~0)\n";
+    print "#endif\n";
+    print "#define BC_RX_OPTFLAGS (RXf_USE_INTUIT|RXf_INTUIT_TAIL|RXf_CHECK_ALL)\n";
+    print "#define BC_RX_EXTFLAGS(rx, saved) \\\n";
+    print "  RX_EXTFLAGS(rx) = ((saved) & ~BC_RX_OPTFLAGS) | (RX_EXTFLAGS(rx) & BC_RX_OPTFLAGS)\n";
+  }
   if ($] >= 5.021001 and !$CPERL52) {
     print "Static IV PL_sv_objcount BC_UNUSED = 0; /* deprecated with 5.21.1 but still needed and used */\n";
   }
@@ -9128,6 +9162,8 @@ _EOT15
     }
     print sprintf(qq{    sv_setpv_mg(get_svs("/", GV_NOTQUAL), %s);\n}, cstring($/)) if $/ ne "\n"; #RS
     print         qq{    sv_setiv_mg(get_svs("|", GV_ADD|GV_NOTQUAL), $|);\n} if $|; #OUTPUT_AUTOFLUSH
+    # the -i.bak of the #! line or a BEGIN { $^I = ".bak" }
+    print sprintf(qq{    PL_inplace = savepv(%s); /* \$^I */\n}, cstring($^I)) if defined $^I;
     # global format vars
     print sprintf(qq{    sv_setpv_mg(get_svs("^A", GV_ADD|GV_NOTQUAL), %s);\n}, cstring($^A)) if $^A; #ACCUMULATOR
     print sprintf(qq{    sv_setpv_mg(get_svs("^L", GV_ADD|GV_NOTQUAL), %s);\n}, cstring($^L)) if $^L ne "\f"; #FORMFEED
@@ -9433,15 +9469,115 @@ sub walksymtable {
     # Upgrading it to a GV segfaults perl 5.44 (gv_init_pvn steals the CV for PL_initav).
     # The constant is already inlined at its call sites.
     next if ref($ref) and $sym =~ /^(?:BEGIN|INIT|CHECK|UNITCHECK|END)$/;
+    if (ref($ref) eq 'SCALAR' and $method eq 'savecv' and $sym !~ /::$/) {
+      my $package = $prefix =~ /^(.+)::$/ ? $1 : 'main';
+      # not the constants of an XS module, its boot function creates them
+      if (($package eq 'main' or $include_package{$package})
+          and !$extern_pkg{$package} and !skip_pkg($package)
+          and !grep { $_ eq $package } @DynaLoader::dl_modules) {
+        save_proxy_const($package, $sym, $ref);
+        next;
+      }
+    }
+    # A sub without a glob, its stash holds a reference to it. Save it as
+    # such, \*name would upgrade it to a glob. See B::CV::save.
+    if (ref($ref) eq 'CODE' and $method eq 'savecv' and $sym !~ /::$/) {
+      my $package = $prefix =~ /^(.+)::$/ ? $1 : 'main';
+      my $cv = svref_2object($ref);
+      if (ref($cv) eq 'B::CV' and $cv->is_named and !$cv->XSUB
+          and ($package eq 'main' or $include_package{$package})
+          and !$extern_pkg{$package} and !skip_pkg($package)) {
+        $cv->save($package.'::'.$sym);
+        next;
+      }
+    }
     if ($sym =~ /::$/) {
       $sym = $prefix . $sym;
+      # package Foo { } without any symbol: its stash exists at run-time
+      if ($method eq 'savecv' and !ref($ref) and ref(\$ref) eq 'GLOB'
+          and $sym ne 'main::' and !keys %$fullname) {
+        my $package = substr($sym, 0, -2);
+        if (!skip_pkg($package) and !$all_bc_deps{$package} and !$extern_pkg{$package}
+            and !$module) {
+          warn "empty package $package\n" if $debug{pkg};
+          savestashpv($package);
+        }
+      }
+      # *The::Count:: = \*Count:: in BEGIN: the same stash under two names
+      if ($method eq 'savecv' and $PERL510 and !ref($ref) and ref(\$ref) eq 'GLOB'
+          and $sym ne 'main::' and !$module) {
+        my $package = substr($sym, 0, -2);
+        my $hv = svref_2object(\%$fullname);
+        my $real = (ref($hv) eq 'B::HV' and $hv->can('NAME')) ? $hv->NAME : undef;
+        if (defined $real and length $real and $real ne $package and $real ne 'main'
+            and $real !~ /^__ANON__/ and !skip_pkg($package) and !skip_pkg($real)
+            and !$all_bc_deps{$real} and !$stash_alias{$package}++) {
+          warn "stash alias $package -> $real\n" if $debug{pkg};
+          my $stsym = savestashpv($real);
+          my ($cname, $cur, $utf8) = strlen_flags($sym);
+          $init->add(sprintf("{ GV *gv = gv_fetchpvn_flags(%s, %d, GV_ADD%s, SVt_PVHV);",
+                             $cname, $cur, $utf8 ? "|SVf_UTF8" : ""),
+                     "  HV *old = GvHV(gv);",
+                     sprintf("  if (old != %s) { GvHV(gv) = (HV*)SvREFCNT_inc_simple_NN((SV*)%s);"
+                             ." SvREFCNT_dec((SV*)old); }", $stsym, $stsym),
+                     "}");
+          next;
+        }
+      }
       if (svref_2object(\*$sym)->NAME ne "main::" && $sym ne "<none>::" && &$recurse($sym)) {
         walksymtable(\%$fullname, $method, $recurse, $sym);
       }
     } else {
-      svref_2object(\*$fullname)->$method();
+      # in two statements: the temp \*glob is freed before the GV is saved
+      # with its REFCNT (#197)
+      my $gvobj = svref_2object(\*$fullname);
+      $gvobj->$method();
     }
   }
+}
+
+# newCONSTSUB for a constant sub, with a utf8 name and its attributes
+sub constsub_init {
+  my ($cvi, $stsym, $cvname, $vsym, $flags) = @_;
+  my @init;
+  if (defined $cvname and $] >= 5.016) {
+    my ($cname, $cur, $utf8) = strlen_flags($cvname);
+    push @init, sprintf("%s = newCONSTSUB_flags( %s, %s, %d, %s, (SV*)%s );",
+                        $cvi, $stsym, $cname, $cur, $utf8 ? 'SVf_UTF8' : '0', $vsym);
+  } else {
+    push @init, sprintf("%s = newCONSTSUB( %s, %s, (SV*)%s );",
+                        $cvi, $stsym, defined $cvname ? cstring($cvname) : 'NULL', $vsym);
+  }
+  push @init, "CvMETHOD_on($cvi);" if $flags & B::CVf_METHOD();
+  push @init, "CvLVALUE_on($cvi);" if $flags & B::CVf_LVALUE();
+  return @init;
+}
+
+# An XSUB is created again by its boot function, without the attributes
+# of a perl declaration: sub utf8::valid :lvalue;
+my %xsub_attrs;
+sub xsub_attrs {
+  my ($fullname, $flags) = @_;
+  return if !$PERL510 or $xsub_attrs{$fullname}++;
+  my @on;
+  push @on, 'CvLVALUE_on(cv);' if $flags & B::CVf_LVALUE();
+  push @on, 'CvMETHOD_on(cv);' if $flags & B::CVf_METHOD();
+  return unless @on;
+  $init2->add(sprintf("{ CV *cv = %s; if (cv) { %s } }", get_cv($fullname, 0), join(' ', @on)));
+}
+
+# use constant FOO => 1 keeps a reference to the value in the stash, no
+# glob. Taking the glob would upgrade it; constant.pm and gv_try_downgrade
+# see the difference. The call sites are folded already.
+my %proxy_const;
+sub save_proxy_const {
+  my ($package, $name, $ref) = @_;
+  return if $proxy_const{"$package\::$name"}++;
+  my $stsym = savestashpv($package);
+  my $vsym  = svref_2object($ref)->save;
+  my ($cname, $cur, $utf8) = strlen_flags($name);
+  $init->add(sprintf("(void)hv_store(%s, %s, %s%d, newRV_inc((SV*)%s), 0);",
+                     $stsym, $cname, $utf8 ? '-' : '', $cur, $vsym));
 }
 
 sub walk_syms {
@@ -9476,11 +9612,30 @@ sub collect_deps {
   print join " ",(sort keys %B::C::deps);
 }
 
+# A sub of the compiler in a B:: class, e.g. B::OBJ::save. With use B in
+# the program its packages are saved, but not our methods in them: they
+# close over the whole state of the compiler.
+my ($bc_dir, $b_classes_marked);
+sub is_bc_file {
+  my $file = shift;
+  return 0 unless $file;
+  ($bc_dir) = __FILE__ =~ m{^(.*)\bC\.pm$} unless defined $bc_dir;
+  return $file =~ m{^\Q$bc_dir\E(?:C|CC|Bytecode|Stackobj|Bblock|C/\w+)\.pm$} ? 1 : 0;
+}
+
 sub mark_package {
   my $package = shift;
   my $force = shift;
   $force = 0 if $] < 5.010;
   return if $module or skip_pkg($package) or exists $extern_pkg{$package};
+  if ($package eq 'B' and !$b_classes_marked++) {
+    # use B in the program: B.pm sets the @ISA of its classes at run time
+    for (sort keys %B::) {
+      next unless /^([A-Z_]+)::$/ and $1 !~ /^(?:C|CC|FAKEOP)$/;
+      next if $skip_package{"B::$1"};
+      mark_package("B::$1", 1);
+    }
+  }
   keep_script_deps("the use of $package")
     if %script_deps and $script_deps{$package} and !$need_script_tables;
   if ( !$include_package{$package} or $force ) {
@@ -9969,6 +10124,8 @@ sub should_save {
     eval {
     for my $sym (sort keys %{$package.'::'}) {
       next if $sym =~ /::\z/;
+      # defined &FOO upgrades the proxy of a constant to a glob
+      next if ref(${$package.'::'}{$sym}) eq 'SCALAR';
       if (defined &{$package.'::'.$sym}) {
 	# compare cv->FILE to $mainfile
 	my $cv = svref_2object(\&{$package.'::'.$sym});
@@ -10147,7 +10304,8 @@ sub save_mainfile_subs {
       next if $stash eq 'main::' or $stash eq '<none>::' or $stash =~ /^B::(C|CC)::/;
       save_mainfile_subs( \%{$stash}, $stash, $seen );
     }
-    elsif ( $prefix and !$include_package{$package} and defined &{$prefix.$sym} ) {
+    elsif ( $prefix and !$include_package{$package}
+            and ref($symref->{$sym}) ne 'SCALAR' and defined &{$prefix.$sym} ) {
       my $cv = svref_2object( \&{$prefix.$sym} );
       # cperl 5.30: the CV of the import@ GVs, e.g. File::Spec::import@, is freed
       next unless $cv->isa('B::CV');
@@ -10155,7 +10313,8 @@ sub save_mainfile_subs {
         warn "Save main sub $prefix$sym in skipped package\n" if $debug{pkg};
         # protect against CV::save marking the whole package
         local $include_package{$package} = 1;
-        svref_2object( \*{$prefix.$sym} )->save( $prefix.$sym );
+        my $gvobj = svref_2object( \*{$prefix.$sym} );
+        $gvobj->save( $prefix.$sym );
       }
     }
   }
@@ -10641,12 +10800,50 @@ sub fix_test2 {
     q[my $ctx = Test2::API::context(); $ctx->plan($plan); $ctx->release } } };] );
 }
 
+# A BEGIN block, also use, holds the lexicals it closes over until it is
+# freed, right after it ran. Under O they are all kept, and not saved: do
+# not count their references. Else my $x; BEGIN { $x = ... } is not
+# freed at the exit of its scope, but replaced, and a DESTROY is late.
+my %begin_refs;
+sub count_begin_refs {
+  return unless $PERL522;
+  my $begin_av = B::begin_av();
+  return unless $begin_av->isa('B::AV');
+  for my $cv ($begin_av->ARRAY) {
+    next unless ref($cv) eq 'B::CV' and !$cv->XSUB;
+    my $padlist = $cv->PADLIST;
+    next unless $$padlist and $padlist->can('ARRAYelt');
+    my $names = $padlist->ARRAYelt(0);
+    my $pad   = $padlist->ARRAYelt(1);
+    next unless $$names and $$pad and ref($pad) eq 'B::AV';
+    my @names = $names->ARRAY;
+    my @pad   = $pad->ARRAY;
+    # with an anon sub it is saved as its CvOUTSIDE, with its pad
+    next if grep { ref($_) eq 'B::CV' } @pad;
+    for my $i (1 .. $#names) {
+      my $pn = $names[$i];
+      next unless $$pn and $pn->can('FLAGS') and ($pn->FLAGS & 0x11) == 1; # OUTER, not our
+      my $sv = $pad[$i];
+      $begin_refs{$$sv}++ if $sv and $$sv and ref($sv) ne 'B::SPECIAL';
+    }
+  }
+  return unless %begin_refs;
+  my $refcnt = \&B::SV::REFCNT;
+  no warnings 'redefine';
+  *B::SV::REFCNT = sub {
+    my $n = $refcnt->($_[0]);
+    my $begin = $begin_refs{ ${ $_[0] } } or return $n;
+    return $n > $begin ? $n - $begin : 1;
+  };
+}
+
 sub save_main {
   # BEGIN { $_ = 'foo' } (lib/Symbol.t). The parts of *_ are not saved,
   # and here it is not yet used by the compiler.
   my $defsv = $_;
   # before anything saves a lexical array of the main program
   mark_pad_lexicals(( comppadlist->ARRAY )[1]) if $CPERL52;
+  count_begin_refs();
   init_extern_pkgs();
   fix_test2();
   if ( defined $defsv and !ref $defsv and ref( \$defsv ) ne 'GLOB' ) {
