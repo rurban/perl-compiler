@@ -425,6 +425,7 @@ my $need_freetmps = 0;	# We may postpone FREETMPS to the end of each basic
 my $know_op       = 0;	# Set when C variable op already holds the right op
 			# (from an immediately preceding DOOP(ppname)).
 my $compile_op;		# the op which is compiled now, for its warnings
+my $cc_null_op;		# the op_next of the fake op of a DESTROY or AUTOLOAD
 my $curcop;		# the cop of the statement, written to PL_curcop when needed
 my $errors        = 0;	# Number of errors encountered
 my $op_count      = 0;	# for B::compile_stats on verbose
@@ -914,9 +915,13 @@ sub cc_queue {
     push( @cc_todo, [ $name, $root, $start, ( @pl ? @pl : @padlist ) ] );
   }
   my $fakeop_next = 0;
-  if ($name =~ /^pp_sub_.*DESTROY$/) {
-    # curse in sv_clean_objs() checks for ->op_next->op_type
-    $fakeop_next = $start->next->save;
+  # also an AUTOLOAD, which is called for a missing DESTROY (comp/our.t)
+  if ($name =~ /^pp_sub_.*(?:DESTROY|AUTOLOAD)(?:_\d+)?$/) {
+    # curse in sv_clean_objs() checks ->op_next->op_type for an empty
+    # sub, and with a pushmark the type of the op after it. A null op of
+    # our own, the ops of the sub may not be linked.
+    $cc_null_op ||= B::FAKEOP->new( "next" => 0, ppaddr => 'NULL' )->save;
+    $fakeop_next = $cc_null_op;
   }
   my $fakeop = B::FAKEOP->new( "next" => $fakeop_next, ppaddr => $name );
   $start = $fakeop->save;
@@ -4750,7 +4755,7 @@ sub native_analysis {
       my ( $pv, $outer ) = flow_padname( $names[$ix] ) or next;
       next unless $pv =~ /^@\w/;
       $native{$$av} = undef;    # seen
-      next if $av->REFCNT != $holders{$$av} or $av->MAGICAL or $av->FLAGS & SVf_READONLY;
+      next if $av->REFCNT != ( $holders{$$av} || 0 ) or $av->MAGICAL or $av->FLAGS & SVf_READONLY;
       my @elems = $av->ARRAY;
       # Empty only as lexical which is filled at run-time: of the main
       # program, or local to a sub, with a new array for each call.
@@ -5235,11 +5240,8 @@ sub declare_pad {
         ? sprintf( "%s = 0", $pad[$ix]->{nv} )
         : $pad[$ix]->{nv} )
       if $pad[$ix]->save_double;
-    declare( "PV",
-      $type == T_STR
-        ? sprintf( "%s = 0", $pad[$ix]->{sv} )
-        : $pad[$ix]->{sv} )
-      if $pad[$ix]->save_str;
+    # A string has no C variable, its {sv} is the pad entry: no declaration.
+    # "PV PL_curpad[5];" did not compile, after pop_str or top_str of a lexical.
   }
 }
 
@@ -5937,7 +5939,8 @@ sub pp_method_named {
   # The pkg PV is at [PL_stack_base+TOPMARK+1], the previous op->sv->PV.
   my $stash = $package_pv ? $package_pv."::" : "main::";
   $name = $stash . $name;
-  if (exists &$name) {
+  # eval: the stash of a closed cperl class is restricted
+  if (eval { exists &$name }) {
     debug "save method_name \"$name\"\n" if $debug{op};
     svref_2object( \&{$name} )->save;
   } else {
@@ -7123,7 +7126,8 @@ sub pp_entersub {
   runtime("{ const I32 cxix_entersub = cxstack_ix;") if ${$op->next};
   my $sym = doop($op);
   $op->next->save if ${$op->next};
-  $op->first->save if ${$op->first} and $op->first->type;
+  # entersub without kids is a plain OP: &$code; with the outer @_
+  $op->first->save if $op->can('first') and ${$op->first} and $op->first->type;
   # sometimes needs an additional check
   my $ck_next = ${$op->next} ? "PL_op != ($sym)->op_next && " : "";
   runtime("while ($ck_next PL_op != (OP*)0 ){",
@@ -7307,7 +7311,11 @@ sub pp_entertry {
   $curcop->write_back;
   write_back_lexicals( REGISTER | TEMPORARY );
   write_back_stack();
+  # Called via call_sv, as a FETCH or a sort block, pp_entertry would run
+  # the eval block in the run loop of docatch. Our JMPENV catches its die.
+  runtime("{ const bool cc_mustcatch = CATCH_GET; CATCH_SET(FALSE);");
   my $sym = doop($op);
+  runtime("CATCH_SET(cc_mustcatch); }");
   $entertry_defined = 1;
   my $next = $op->next; # broken in 5.12, fixed in B::C by upgrading BASEOP
   # jump past leavetry
@@ -7482,19 +7490,25 @@ sub pp_flip {
   my $rangeix = $op->first->targ;
   runtime(
     ( $op->private & OPpFLIP_LINENUM )
-    ? "if (PL_last_in_gv && SvIV(TOPs) == IoLINES(GvIOp(PL_last_in_gv))) {"
+    # as pp_flip: without a handle which was read, or without its IO
+    # after readline(UNKNOWN), compare with $.
+    ? "if ((PL_last_in_gv && GvIO(PL_last_in_gv))"
+      . " ? SvIV(TOPs) == (IV)IoLINES(GvIOp(PL_last_in_gv))"
+      . " : SvIV(TOPs) == SvIV(get_sv(\".\", GV_ADD|GV_NOTQUAL))) {"
     : "if (SvTRUE(TOPs)) {"
   );
   runtime("\tsv_setiv(PL_curpad[$rangeix], 1);");
   if ( $op->flags & OPf_SPECIAL ) {
-    runtime("sv_setiv(PL_curpad[$ix], 1);");
+    # the three dots: true now, the right side is tested the next time.
+    # It was overwritten with the "" of the false case below.
+    runtime( "\tsv_setiv(PL_curpad[$ix], 1);", "\tSETs(PL_curpad[$ix]);" );
   }
   else {
     save_or_restore_lexical_state( ${ $op->first->other } );
     runtime( "\tsv_setiv(PL_curpad[$ix], 0);",
       "\tsp--;", sprintf( "\tgoto %s;", label( $op->first->other ) ) );
   }
-  runtime( "}", qq{sv_setpv(PL_curpad[$ix], "");}, "SETs(PL_curpad[$ix]);" );
+  runtime( "} else {", qq{\tsv_setpv(PL_curpad[$ix], "");}, "\tSETs(PL_curpad[$ix]);", "}" );
   $know_op = 0;
   return $op->next;
 }
@@ -7600,6 +7614,8 @@ sub pp_next {
     return loopex_dynamic($op) if $cxix < 0;
   }
   else {
+    # next $label or last EXPR is a UNOP, with the label at run-time
+    return loopex_dynamic($op) unless $op->can('pv');
     my $label = $op->pv;
     if ($label) {
       $cxix = dopoptolabel( $label );
@@ -7631,6 +7647,8 @@ sub pp_redo {
     return loopex_dynamic($op) if $cxix < 0;
   }
   else {
+    # next $label or last EXPR is a UNOP, with the label at run-time
+    return loopex_dynamic($op) unless $op->can('pv');
     my $label = $op->pv;
     if ($label) {
       $cxix = dopoptolabel( $label );

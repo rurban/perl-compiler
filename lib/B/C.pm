@@ -9742,7 +9742,8 @@ sub mark_package {
 	if ( !$include_package{$isa} and !$skip_package{$isa} ) {
           no strict 'refs';
 	  warn "$isa saved (it is in $package\'s \@ISA)\n" if $verbose;
-          B::svref_2object( \@{$isa."::ISA"} ) ->save; #308
+          # eval: the stash of a closed cperl class without @ISA is restricted
+          eval { B::svref_2object( \@{$isa."::ISA"} )->save; }; #308
 	  if (exists $include_package{$isa} ) {
 	    warn "$isa previously deleted, save now\n" if $verbose; # e.g. Sub::Name
 	    mark_package($isa);

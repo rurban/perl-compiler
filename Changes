@@ -171,6 +171,17 @@
           elements of that array are saved, as from a closure in it: it
           pointed to an unrelated SV when one of the elements was not
           static ("Not an ARRAY reference").
+        * CC: fixed the compiler dying with: Can't locate object method
+          "first" via package "B::OP" (&$code; with the outer @_), "pv" via
+          "B::UNOP" (next or last with a label from an expression), "FLAGS"
+          via "B::SPECIAL" (!1 + 1), and on the closed classes of cperl.
+        * CC: fixed "unknown type name PV" in the C code, after a string
+          operation with a lexical.
+        * CC: an eval block in a sub which is called from C, as the FETCH
+          of a tied variable or a sort block, crashed when it died.
+        * CC: the three dot flip-flop ($x...$y) was never true, and the
+          flip-flop with a line number crashed without a read handle.
+        * CC: an object whose DESTROY is an AUTOLOAD crashed at exit.
         * C: a user-defined property \p{IsMine} in a pattern of another
           package than main is found: the pattern is compiled in the
           package of its statement.

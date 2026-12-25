@@ -431,7 +431,11 @@ sub B::Stackobj::Const::write_back {
 
 sub B::Stackobj::Const::load_int {
   my $obj = shift;
-  if ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
+  # &PL_sv_undef, &PL_sv_yes or &PL_sv_no as number: !1 + 1
+  if ( ref( $obj->{obj} ) eq "B::SPECIAL" ) {
+    $obj->{iv} = sprintf( "SvIV(%s)", $obj->{obj}->save );
+  }
+  elsif ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
     $obj->{iv} = int( $obj->{obj}->RV->PV );
   }
   else {
@@ -442,7 +446,10 @@ sub B::Stackobj::Const::load_int {
 
 sub B::Stackobj::Const::load_double {
   my $obj = shift;
-  if ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
+  if ( ref( $obj->{obj} ) eq "B::SPECIAL" ) {
+    $obj->{nv} = sprintf( "SvNV(%s)", $obj->{obj}->save );
+  }
+  elsif ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
     $obj->{nv} = $obj->{obj}->RV->PV + 0.0;
   }
   else {
