@@ -424,6 +424,8 @@ my $need_freetmps = 0;	# We may postpone FREETMPS to the end of each basic
 			# depending on optimisation options.
 my $know_op       = 0;	# Set when C variable op already holds the right op
 			# (from an immediately preceding DOOP(ppname)).
+my $compile_op;		# the op which is compiled now, for its warnings
+my $curcop;		# the cop of the statement, written to PL_curcop when needed
 my $errors        = 0;	# Number of errors encountered
 my $op_count      = 0;	# for B::compile_stats on verbose
 my %no_stack;		# PP names which don't need save pp restore stack
@@ -620,6 +622,7 @@ sub output_runtime {
     print '
 #undef  PP_EVAL
 #define PP_EVAL(ppaddr, nxt) do {		\
+	dJMPENV; /* not the global one */	\
 	int ret;				\
         PUTBACK;				\
 	JMPENV_PUSH(ret);			\
@@ -653,6 +656,33 @@ sub output_runtime {
     } while (0)
 ';
   }
+
+  # Each eval block has a JMPENV of its own in its function. With the one
+  # global cur_env an eval in a sub called from an eval overwrote the jump
+  # buffer and linked the env to itself: the next die jumped into a frame
+  # which was gone. A die for an outer eval is passed on.
+  print '
+#undef PP_ENTERTRY
+#if PERL_VERSION >= 14
+# define PP_ENTERTRY_MINE (!PL_restartjmpenv || PL_restartjmpenv == PL_top_env)
+# define PP_ENTERTRY_DONE PL_restartjmpenv = NULL
+#else
+# define PP_ENTERTRY_MINE 1
+# define PP_ENTERTRY_DONE NOOP
+#endif
+#define PP_ENTERTRY(label)  	        \
+	STMT_START {                    \
+	    int ret;			\
+	    JMPENV_PUSH(ret);		\
+	    switch (ret) {		\
+		case 1: JMPENV_POP; JMPENV_JUMP(1);\
+		case 2: JMPENV_POP; JMPENV_JUMP(2);\
+		case 3: JMPENV_POP;                \
+		    if (!PP_ENTERTRY_MINE) JMPENV_JUMP(3); \
+		    PP_ENTERTRY_DONE; SPAGAIN; goto label;\
+	    }                                      \
+	} STMT_END
+' if $entertry_defined and $] >= 5.011004;
 
   # Perl_vivify_ref not exported on MSWin32, and hidden in a shared libperl
   # coverage: 18
@@ -789,14 +819,37 @@ PP(pp_aelem_nolval)
       $varlist = $declare->{$type};
       print "\t$type ", join( ", ", @$varlist ), ";\n";
     }
+    # With an eval block: a return, next or last out of it leaves its
+    # JMPENV as PL_top_env. It is gone with this function.
+    my $try = $declare->{JMPENV} ? 1 : 0;
+    print "\tJMPENV *bc_top_env = PL_top_env;\n" if $try;
     foreach $line (@$runtime) {
+      if ( $try and $line =~ /\breturn\b/ ) {
+        ( my $l = $line ) =~ s/\breturn\s+([^;]+);/{ PL_top_env = bc_top_env; return $1; }/g;
+        print $l, "\n";
+        next;
+      }
       print $line, "\n";
     }
     print "}\n";
   }
 }
 
+# A numeric conversion may warn, with the warnings and the line of
+# PL_curcop and the name of PL_op: "isn't numeric in addition (+)". Both
+# are written lazily, so an inlined op under no warnings warned with the
+# cop of an earlier statement, "in next statement".
 sub runtime {
+  if ( $compile_op and $curcop and grep { /\bSv[INU]Vx?\(/ } @_ ) {
+    my $op = $compile_op;
+    undef $compile_op;    # not for the lines written here
+    $curcop->write_back if $curcop->[0];
+    if ( !$know_op and $$op ) {
+      push_runtime( "\tPL_op = " . $op->save . ";" );
+      $know_op = 1;
+    }
+    $compile_op = $op;
+  }
   foreach (@_) {
     if (/ goto lab_0;/) {
       my $line = $_; # readonly $_ needs a copy
@@ -1133,7 +1186,7 @@ sub reload_lexicals {
   }
 }
 
-my $curcop = B::Shadow->new(
+$curcop = B::Shadow->new(
   sub {
     my $op = shift;
     my $opsym = $op->save;
@@ -6886,6 +6939,10 @@ BEGIN {
 # coverage: 3,4,9,10,11,12,17,18,20,21,23
 sub pp_sassign {
   my $op = shift;
+  # *{"name"} = \&sub with the rv2gv NOINIT of OPpASSIGN_CV_TO_GV, as in
+  # Exporter::import: only pp_sassign creates the glob or the constant.
+  # Inlined it was a no-op, nothing was imported at run-time.
+  return default_pp($op) if $op->private & 0x80;
   return sassign( $op, $op->private & OPpASSIGN_BACKWARDS );
 }
 
@@ -7253,7 +7310,12 @@ sub pp_entertry {
   $next = $op->other->next if $op->can("other"); # before 5.11.4 and after 5.13.8
   my $l = label( $next );
   debug "ENTERTRY label=$l (".ref($op).") ->".$next->name."(".ref($next).")\n";
-  runtime(sprintf( "PP_ENTERTRY(%s);", $l));
+  # see PP_ENTERTRY: cur_env is this JMPENV of the function
+  my $env = sprintf( "jmpenv_%x", $$op );
+  declare( "JMPENV", $env );
+  runtime( "#define cur_env $env",
+           sprintf( "PP_ENTERTRY(%s);", $l ),
+           "#undef cur_env" );
   if ($next->isa('B::COP')) {
     push_label($next, 'nextstate');
   } else {
@@ -7707,6 +7769,7 @@ sub compile_op {
   # the ops which are only compiled here for a native array
   if ( defined(&$ppname) and ( %native_op or %args_elem or !$native_pp{$ppname} ) ) {
     $know_op = 0;
+    $compile_op = $op;
     return &$ppname($op);
   }
   else {

@@ -10791,13 +10791,21 @@ sub fix_test2 {
   $init2->add_eval( join ' ',
     q[eval { my $stack = Test2::API::test2_stack(); my $root = @$stack ? $stack->[0] : undef;],
     q[if ($root and $root->{pid}) { my $plan = $root->{_plan};],
+    # the tests of BEGIN blocks, use_ok or ok, ran when it was compiled:
+    # report them again, they are part of the plan
+    q[my @done = eval { @{ $root->meta('Test::Builder', {})->{Test_Results} || [] } };],
     q[for my $h (@$stack) { my $i = delete $h->{ipc}; delete $i->{pid} if ref $i }],
     q[Test2::API::test2_post_preload_reset(); $stack->clear;],
     q[delete $Test::Builder::Test->{Orig_Handles} if $Test::Builder::Test;],
     q[Test2::API::test2_load();],
     q[if (defined $plan and $plan eq 'NO PLAN') { $stack->top->plan('NO PLAN') }],
     q[elsif (defined $plan and $plan !~ /[^0-9]/ and $plan > 0) {],
-    q[my $ctx = Test2::API::context(); $ctx->plan($plan); $ctx->release } } };] );
+    q[my $ctx = Test2::API::context(); $ctx->plan($plan); $ctx->release }],
+    q[if (@done) { my $ctx = Test2::API::context();],
+    q[for my $d (@done) { next unless ref $d eq 'HASH';],
+    q[if (($d->{type} || '') eq 'skip') { $ctx->skip($d->{name}, $d->{reason}) }],
+    q[else { $ctx->ok($d->{actual_ok}, $d->{name}) } }],
+    q[$ctx->release } } };] );
 }
 
 # A BEGIN block, also use, holds the lexicals it closes over until it is

@@ -147,6 +147,21 @@
           reference again, as perl does it. delete $Pkg::{name} for a sub
           which is still referenced warned at exit with "Attempt to free
           unreferenced scalar", and the sub kept the name of the freed glob.
+        * C: the tests which ran in BEGIN with Test::More, use_ok or ok,
+          are reported again by the binary: its plan counts them.
+        * CC: each eval block has a JMPENV of its own. With the single
+          global one an eval in a sub called from an eval block, as with
+          use Carp; eval { croak "x" }, aborted with "longjmp causes
+          uninitialized stack frame". A return, next or last out of an
+          eval block does not leave its JMPENV behind.
+        * CC: *{"name"} = \&sub is not inlined: Exporter::import compiled
+          with CC imported nothing at run-time, a use Carp in a required
+          module or a string eval failed with "String found where operator
+          expected (Do you need to predeclare croak?)".
+        * CC: an inlined numeric conversion warns with the warnings and
+          the line of its statement, and the name of its op: under no
+          warnings 'numeric' it warned "isn't numeric in next statement"
+          with the line of an earlier statement.
         * t/CORE: new CC-COMPILED for v5.32c and v5.44, the core tests
           with B::CC -O2.
         * t/programs.t: 65 one-line programs of ordinary usage, compared
