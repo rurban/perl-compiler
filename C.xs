@@ -895,6 +895,20 @@ RX_EXTFLAGS(rx)
 
 #endif
 
+#if PERL_VERSION >= 20
+
+# PREGf_USE_RE_EVAL: compiled with use re 'eval', for the pattern of a (??{ })
+
+U32
+RX_INTFLAGS(rx)
+	  B::REGEXP rx
+    CODE:
+	RETVAL = ReANY(rx)->intflags;
+    OUTPUT:
+	RETVAL
+
+#endif
+
 MODULE = B	PACKAGE = B::COP	PREFIX = COP_
 
 #ifdef need_COP_stashflags

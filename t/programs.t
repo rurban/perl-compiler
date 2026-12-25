@@ -17,7 +17,7 @@ chomp @programs;
 # The lines which are known to fail, by backend
 my %todo = (
   c  => { map { $_ => 1 } 14, 16, 21 },
-  bc => { map { $_ => 1 } 14, 16, 21, 25, 26, 58, 59 },
+  bc => { map { $_ => 1 } 14, 16, 21, 25, 26, 58, 59, 61 },
 );
 my %only;
 if ( my $only = $ENV{BC_PROGRAMS} ) {

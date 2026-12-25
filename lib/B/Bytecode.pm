@@ -1860,6 +1860,8 @@ use ByteLoader '$ByteLoader::VERSION';
   }
   binmode STDOUT;
   return sub {
+    # BEGIN { $_ = 'foo' }, before the loops below use it
+    my $defsv = $_;
     if ($debug{-S}) {
       my $header = B::Assembler::gen_header_hash;
       asm sprintf("#%-10s\t","magic").sprintf("0x%x",$header->{magic});
@@ -1896,9 +1898,11 @@ use ByteLoader '$ByteLoader::VERSION';
     # keeping their values, as it does for $\.
     if ( $PERL510 ) {
       no strict;
-      my %default = ( "|" => 0, "\\" => undef, "/" => "\n", ";" => "\034" );
+      my %default = ( "|" => 0, "\\" => undef, "/" => "\n", ";" => "\034", "_" => undef );
+      $defsv = undef if ref $defsv or ref( \$defsv ) eq 'GLOB';
       for my $name ( sort keys %default ) {
-        my ( $val, $def ) = ( $name eq "\\" ? $O::savebackslash : ${"main::$name"}, $default{$name} );
+        my ( $val, $def ) = ( $name eq "\\" ? $O::savebackslash
+                              : $name eq "_" ? $defsv : ${"main::$name"}, $default{$name} );
         next if !defined $val and !defined $def;
         next if defined $val and defined $def and $val eq $def;
         # one SV for each value: the ix is cached by address

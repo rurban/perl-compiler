@@ -108,7 +108,10 @@
           their statement, and a qr// with them can be interpolated. Before
           they were string evals at init: my $c was not bound, the package
           was main, and "Eval-group not allowed at runtime" for /^${qr}a/.
-        * t/programs.t: 59 one-line programs of ordinary usage, compared
+        * C: use English: @LAST_MATCH_START and @LAST_MATCH_END are the same
+          arrays as @- and @+ again.
+        * C, Bytecode: $_ set in BEGIN is kept.
+        * t/programs.t: 61 one-line programs of ordinary usage, compared
           with perl for B::C -O0, -O3 and B::Bytecode.
 
 1.58_03 2026-12-23 rurban

@@ -934,10 +934,23 @@ sub need_script_tables {
   return if $need_script_tables or $HAVE_SWASH or !$CPERL51;
   return unless defined $name and $name =~ /[^\x00-\x7f]/;
   return unless $savINC{'Unicode/UCD.pm'} or $INC{'Unicode/UCD.pm'};
+  keep_script_deps("the script of the name $name");
+}
+
+# And any use of one of these modules by the program keeps them all, as
+# before: only if nothing refers to them the parser alone had loaded them.
+# A partly saved charnames was loaded again at run-time (lib/charnames.t).
+my %script_deps = ( $CPERL51 and !$HAVE_SWASH ) ? map { $_ => 1 } @script_deps : ();
+sub keep_script_deps {
+  my $why = shift;
+  return if $need_script_tables;
   $need_script_tables = 1;
-  warn "Unicode::UCD is needed for the script of the name $name\n" if $verbose;
+  warn "Unicode::UCD and its modules are kept for $why\n" if $verbose;
   delete $all_bc_deps{$_} for @script_deps;
-  mark_package( 'Unicode::UCD', 1 );
+  for my $p (@script_deps) {
+    my $incpack = inc_packname($p);
+    mark_package( $p, 1 ) if $savINC{$incpack} or $INC{$incpack};
+  }
 }
 
 sub savestash_flags {
@@ -3305,6 +3318,7 @@ sub B::PMOP::save {
   # pmnext handling is broken in perl itself, we think. Bad op_pmnext
   # fields aren't noticed in perl's runtime (unless you try reset) but we
   # segfault when trying to dereference it to find op->op_pmnext->op_type
+  my $pmix;
   if ($PERL510) {
     $pmopsect->comment(
       "$opsect_common, first, last, pmoffset, pmflags, pmreplroot, pmreplstart"
@@ -3315,17 +3329,20 @@ sub B::PMOP::save {
                ${ $op->last }, ( $ITHREADS ? $op->pmoffset : 0 ),
                $op->pmflags, $replrootfield, $replstartfield
              ));
+    # A code block may have a match of its own, split /(?{ split "" })/:
+    # the index of this PMOP is not the last one anymore after it is saved.
+    $pmix = $pmopsect->index;
     if ($] >= 5.017) {
       my $code_list = $op->code_list;
       if ($code_list and $$code_list) {
-        warn sprintf("saving pmop_list[%d] code_list $code_list (?{})\n", $pmopsect->index)
+        warn sprintf("saving pmop_list[%d] code_list $code_list (?{})\n", $pmix)
           if $debug{gv};
         # all the ops of the code blocks, the regex is compiled with them
         walk_and_save_optree( "code_list", $code_list, $code_list );
         my $code_op = $code_list->save;
         $init->add(sprintf("pmop_list[%d].op_code_list = %s;", # (?{}) code blocks
-                           $pmopsect->index, $code_op)) if $code_op;
-        warn sprintf("done saving pmop_list[%d] code_list $code_list (?{})\n", $pmopsect->index)
+                           $pmix, $code_op)) if $code_op;
+        warn sprintf("done saving pmop_list[%d] code_list $code_list (?{})\n", $pmix)
           if $debug{gv};
       }
     }
@@ -3361,7 +3378,7 @@ sub B::PMOP::save {
     }
   }
   $pmopsect->debug( $op->name, $op->flagspv ) if $debug{flags};
-  my $pm = sprintf( "pmop_list[%d]", $pmopsect->index );
+  my $pm = sprintf( "pmop_list[%d]", defined $pmix ? $pmix : $pmopsect->index );
   $init->add( sprintf( "%s.op_ppaddr = %s;", $pm, $ppaddr ) )
     unless $B::C::optimize_ppaddr;
   my $re = $op->precomp;
@@ -3425,12 +3442,17 @@ sub B::PMOP::save {
       if ($with_code) {
         $decl->add("EXTCONST regexp_engine PL_core_reg_engine; /* regcomp.h */")
           unless $B::C::re_engine_decl++;
+        # use re 'eval' is kept in the regexp: the string of a (??{ }) may
+        # have code blocks again
+        my $rx = $op->can('pmregexp') ? $op->pmregexp : undef;
+        my $re_eval = ($rx and $$rx and $rx->can('INTFLAGS') and $rx->INTFLAGS & 0x20)
+          ? "|PMf_USE_RE_EVAL" : "";
         $init2->add(
           sprintf("{ REGEXP *rx = PL_core_reg_engine.op_comp(aTHX_ NULL, 0, %s, "
-                  ."&PL_core_reg_engine, NULL, NULL, 0x%x & RXf_PMf_COMPILETIME, 0x%x); "
+                  ."&PL_core_reg_engine, NULL, NULL, 0x%x & RXf_PMf_COMPILETIME, 0x%x%s); "
                   ."PM_SETRE(&%s, rx);%s }",
                   $with_code == 2 ? "((PMOP*)$qr_inner)->op_code_list" : "$pm.op_code_list",
-                  $op->pmflags, $op->pmflags, $pm,
+                  $op->pmflags, $op->pmflags, $re_eval, $pm,
                   $with_code == 2
                   ? " ((struct regexp*)SvANY(rx))->qr_anoncv = (CV*)SvREFCNT_inc((SV*)$qr_cv);"
                   : "" ));
@@ -5043,6 +5065,10 @@ sub B::CV::save {
   $cvstashname = '' unless defined $cvstashname;
   $cvname = '' unless defined $cvname; # lexsub without stash, #434
 
+  # A sub of charnames or Storable is saved: all of them, with their %INC
+  keep_script_deps("the sub $fullname")
+    if %script_deps and !$need_script_tables
+      and defined $cvstashname and $script_deps{$cvstashname};
   # XXX TODO need to save the gv stash::AUTOLOAD if exists
   my $root    = $cv->ROOT;
   my $cvxsub  = $cv->XSUB;
@@ -5852,6 +5878,20 @@ package B::C;
 my @_v = Internals::V() if $] >= 5.011;
 sub __ANON__::_V { @_v };
 
+# The name of @-, @+ or @{^CAPTURE} if it is this array
+my %regdata_av;
+sub regdata_av {
+  my $av = shift;
+  unless (%regdata_av) {
+    no strict 'refs';
+    $regdata_av{ ${ svref_2object( \@{"main::-"} ) } } = '-';
+    $regdata_av{ ${ svref_2object( \@{"main::+"} ) } } = '+';
+    $regdata_av{ ${ svref_2object( \@{"main::\x03APTURE"} ) } } = "\x03APTURE"
+      if $] >= 5.025007;
+  }
+  return $regdata_av{$$av};
+}
+
 sub B::GV::save {
   my ($gv, $filter) = @_;
   my $sym = objsym($gv);
@@ -6239,6 +6279,12 @@ sub B::GV::save {
     # none: "$-[0]" was empty.
     if ( $$gvav and $fullname =~ /^main::(?:[-+]|\x03APTURE)$/ and $] >= 5.010 ) {
       $init->add( sprintf( "(void)GvAVn(%s);", $sym ) );
+    }
+    elsif ( $$gvav and $savefields & Save_AV and $] >= 5.010
+            and my $regdata = regdata_av($gvav) ) {
+      # an alias, as @LAST_MATCH_START of English: the same array
+      $init->add( sprintf( "GvAV(%s) = (AV*)SvREFCNT_inc_simple_NN(GvAVn(%s));", $sym,
+                           gv_fetchpvn( $regdata, "GV_ADD|GV_NOTQUAL", "SVt_PVAV" ) ) );
     }
     elsif ( $$gvav && $savefields & Save_AV ) {
       warn "GV::save \@$fullname\n" if $debug{gv};
@@ -9398,6 +9444,8 @@ sub mark_package {
   my $force = shift;
   $force = 0 if $] < 5.010;
   return if $module or skip_pkg($package) or exists $extern_pkg{$package};
+  keep_script_deps("the use of $package")
+    if %script_deps and $script_deps{$package} and !$need_script_tables;
   if ( !$include_package{$package} or $force ) {
     no strict 'refs';
     warn "mark_package($package, $force)\n" if $verbose and $debug{pkg};
@@ -10557,8 +10605,16 @@ sub fix_test2 {
 }
 
 sub save_main {
+  # BEGIN { $_ = 'foo' } (lib/Symbol.t). The parts of *_ are not saved,
+  # and here it is not yet used by the compiler.
+  my $defsv = $_;
   init_extern_pkgs();
   fix_test2();
+  if ( defined $defsv and !ref $defsv and ref( \$defsv ) ne 'GLOB' ) {
+    my ( $cstr, $cur, $utf8 ) = strlen_flags($defsv);
+    $init->add( sprintf( "sv_setpvn(GvSVn(PL_defgv), %s, %d);", $cstr, $cur ) );
+    $init->add("SvUTF8_on(GvSV(PL_defgv));") if $utf8;
+  }
 
   warn "Starting compile\n" if $verbose;
   warn "Walking tree\n"     if $verbose;
