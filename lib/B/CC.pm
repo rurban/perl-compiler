@@ -5362,6 +5362,10 @@ sub pp_offset_sym {
 
 sub doop {
   my $op     = shift;
+  # Any pp function may read PL_curcop: for the package of a SUPER:: or of a
+  # symbolic reference, the hints of use integer, bytes or locale, the
+  # warnings, or the line of its error. Only inlined ops may skip the cop.
+  $curcop->write_back if $curcop and $curcop->[0];
   my $ppaddr = $op->ppaddr;
   my $sym    = loadop($op);
   my $ppname = "pp_" . $op->name;
@@ -7917,6 +7921,11 @@ sub cc_main {
   B::C::module($module) if $module;
   B::C::init_extern_pkgs();
   my @comppadlist = comppadlist->ARRAY;
+  # as B::C::save_main: no AvSTATIC for the lexical arrays, the lexicals of
+  # BEGIN blocks, and Test::More prints its tests
+  B::C::mark_pad_lexicals( $comppadlist[1] ) if $Config{usecperl} and $] >= 5.022002;
+  B::C::count_begin_refs();
+  B::C::fix_test2();
   my $curpad_nam  = $comppadlist[0]->save('curpad_name');
   my $curpad_sym  = $comppadlist[1]->save('curpad_syms');;
   # It is too late for the INIT blocks of a module
@@ -8077,6 +8086,8 @@ sub import {
   $B::C::fold     = 0 if $] >= 5.013009; # utf8::Cased tables
   $B::C::warnings = 0 if $] >= 5.013005; # Carp warnings categories and B
   $B::C::destruct = 0 unless $] < 5.008; # fast_destruct
+  # as B::C: a sub or closure freed at run-time frees its padlist
+  $B::C::dyn_padlist = 1 if $] >= 5.017;
   $opt_taint = 1;
   $opt_magic = 1;      # only makes sense with -fno-magic
   $opt_autovivify = 1; # only makes sense with -fno-autovivify

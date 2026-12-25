@@ -162,6 +162,15 @@
           the line of its statement, and the name of its op: under no
           warnings 'numeric' it warned "isn't numeric in next statement"
           with the line of an earlier statement.
+        * CC: Test::More works: the state of Test2 is reset as with C,
+          PL_curcop is written before every pp function (a SUPER:: method
+          was searched in the package of an earlier statement), a sub or
+          closure can be freed at run-time (dynamic padlists as with C),
+          and sub () { $x } closures keep their ops for cv_clone.
+        * C: cperl: fixed a reference to an array which is saved while the
+          elements of that array are saved, as from a closure in it: it
+          pointed to an unrelated SV when one of the elements was not
+          static ("Not an ARRAY reference").
         * t/CORE: new CC-COMPILED for v5.32c and v5.44, the core tests
           with B::CC -O2.
         * t/programs.t: 65 one-line programs of ordinary usage, compared

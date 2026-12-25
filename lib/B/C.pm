@@ -5486,7 +5486,13 @@ sub B::CV::save {
       $ppname = "pp_anonsub_$anonsub_index";
       $anonsub_index++;
     }
-    $startfield = saveoptree( $ppname, $root, $cv->START, $padlist->ARRAY ); # XXX padlist is ignored
+    # sub () { $x } as closure: cv_clone walks its ops from CvSTART for the
+    # padsv to make it a constant. Not the fake op of a sub compiled by CC.
+    if ( $CvFLAGS & CVf_CONST and $CvFLAGS & CVf_ANON and $$root ) {
+      $startfield = walk_and_save_optree( $ppname, $root, $cv->START );
+    } else {
+      $startfield = saveoptree( $ppname, $root, $cv->START, $padlist->ARRAY ); # XXX padlist is ignored
+    }
     #warn sprintf( "done saving op tree for CV 0x%x, flags (%s), name %s, root=0x%x => start=%s\n",
     #  $$cv, $debug{flags}?$cv->flagspv:sprintf("0x%x",$cv->FLAGS), $ppname, $$root, $startfield )
     #  if $debug{cv};
@@ -6625,6 +6631,7 @@ sub B::AV::save {
   return $av->save_native($fullname)
     if $CPERL52 and ref($av) eq 'B::AV' and $av->can('NATIVE') and $av->NATIVE;
   my ($fill, $avreal, $max, $static_av, $av_cow, $av_cog);
+  my @reserved; # the sv and xpvav rows of a cperl AvSTATIC candidate
   my $ispadlist = ref($av) eq 'B::PADLIST';
   my $ispadnamelist = ref($av) eq 'B::PADNAMELIST';
   if ($ispadnamelist or $ispadlist) {
@@ -6722,8 +6729,16 @@ sub B::AV::save {
       $avcogsect{ $n } = new B::C::Section($name, \%symtable, 0) unless exists $avcogsect{ $n };
       $avstaticsect = $avcogsect{ $n };
     }
-    # protect against duplicates
-    $sym = savesym( $av, sprintf("(AV*)&sv_list[%u]", $svsect->index + 1));
+    # Protect against duplicates, with the rows of the array reserved now.
+    # With the index of the next row as symbol, a reference to the array
+    # saved with its elements, as from a closure in it, pointed to
+    # whatever took that row, when an element was not static.
+    $xpvavsect->add("Nullhv, {0}, -1, -1, 0");
+    $svsect->add("NULL, 0, 0, {0}");
+    my $xpvav_ix = $xpvavsect->index;
+    my $sv_ix    = $svsect->index;
+    @reserved = ($sv_ix, $xpvav_ix);
+    $sym = savesym( $av, sprintf("(AV*)&sv_list[%u]", $sv_ix));
 
     # $B::C::const_strings = 0 if $flags & 0x40008000 == 0x40008000; # SVp_SCREAM|SVpbm_VALID
     my @values = map { $_->save($fullname."[".$count++."]") || "Nullsv" } @array;
@@ -6746,21 +6761,20 @@ sub B::AV::save {
       # Only now: saving the elements may have added rows of the same size,
       # e.g. the pad of a nested closure (cperl op/const-optree.t).
       my $sect = sprintf("&%s_list[%u]", $name, $avstaticsect->index);
-      $xpvavsect->add("Nullhv, {0}, $fill, $max, (SV**)$sect");
-      $svsect->add(sprintf("&xpvav_list[%d], $u32fmt, 0x%x, {%s}",
-                           $xpvavsect->index, $av->REFCNT, $flags,
-                           ($C99?".svu_array=(SV**)":"(char*)").$sect));
-      $sym = savesym( $av, sprintf("(AV*)&sv_list[%u]", $svsect->index));
+      $xpvavsect->[-1]{values}[$xpvav_ix] = "Nullhv, {0}, $fill, $max, (SV**)$sect";
+      $svsect->[-1]{values}[$sv_ix] =
+        sprintf("&xpvav_list[%d], $u32fmt, 0x%x, {%s}",
+                $xpvav_ix, $av->REFCNT, $flags,
+                ($C99?".svu_array=(SV**)":"(char*)").$sect);
     } else {
       warn sprintf("turn off AvSTATIC %s %s\n", $sym, $fullname)
         if $debug{av};
       $flags &= ~SVf_IsCOW; # turn off AvSTATIC
       my $line = "Nullhv, {0}, -1, -1, 0";
       $line = "Nullhv, {0}, $fill, $max, 0" if $B::C::av_init or $B::C::av_init2;
-      $xpvavsect->add($line);
-      $svsect->add(sprintf("&xpvav_list[%d], $u32fmt, 0x%x, {0}",
-                           $xpvavsect->index, $av->REFCNT, $flags));
-      $sym = savesym( $av, sprintf("(AV*)&sv_list[%u]", $svsect->index));
+      $xpvavsect->[-1]{values}[$xpvav_ix] = $line;
+      $svsect->[-1]{values}[$sv_ix] =
+        sprintf("&xpvav_list[%d], $u32fmt, 0x%x, {0}", $xpvav_ix, $av->REFCNT, $flags);
     }
   }
   elsif ($PERL514) {
@@ -6801,8 +6815,9 @@ sub B::AV::save {
   my ($magic, $av_index) = ('');
   $svsect->debug($fullname, $av->flagspv) if $debug{flags};
   if (!$ispadlist and !$ispadnamelist) {
-    my $sv_ix = $svsect->index;
-    $av_index = $xpvavsect->index;
+    # the last rows, or the ones reserved before the elements were saved
+    my $sv_ix = @reserved ? $reserved[0] : $svsect->index;
+    $av_index = @reserved ? $reserved[1] : $xpvavsect->index;
     # protect against recursive self-references (Getopt::Long)
     $sym = savesym( $av, "(AV*)&sv_list[$sv_ix]" );
     $magic = $av->save_magic($fullname);
