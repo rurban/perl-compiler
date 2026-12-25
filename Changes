@@ -91,12 +91,19 @@
           parent or any other @ISA set at compile-time, the + of a subclass
           gave the address. A package with nothing but its @ISA is saved.
           use overload in package main works.
-        * C: cperl 5.28+: Unicode::UCD, charnames and the script helpers of
-          utf8_heavy.pl, which the parser loads for use utf8 qw(Script), are
-          not compiled in anymore if the program does not use them. A one-line
-          program had 1.7MB of C instead of 32KB, t/CORE mro/*_utf8.t 12MB.
-        * C: @# and @* died at startup since 5.30: $# is no longer supported
-        * t/programs.t: 56 one-line programs of ordinary usage, compared
+        * C: cperl 5.28+: Unicode::UCD with all it loads, and the script
+          helpers of utf8_heavy.pl, which the parser loads for use utf8
+          qw(Script), are only compiled in if the program has a unicode
+          package, symbol or class name: cperl checks its script at run-time.
+          use utf8 qw(Greek); my $αβγ had 4MB of C, now 36KB.
+        * C: use Tie::Array; tie @a, "Tie::StdArray" failed, also Tie::StdScalar:
+          a package without a file of its own below a namespace of the
+          compiler, as Tie, IO or Net, was not found.
+        * C: cperl: extern subs (XSUB without a GV) and closed classes do not
+          abort the compiler anymore.
+        * C, Bytecode: @# and @* died at startup since 5.30: $# is no longer
+          supported
+        * t/programs.t: 57 one-line programs of ordinary usage, compared
           with perl for B::C -O0, -O3 and B::Bytecode.
 
 1.58_03 2026-12-23 rurban

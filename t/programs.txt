@@ -54,3 +54,4 @@ package Base; use overload "+" => sub { 42 }, q("") => sub { "str" }; sub hi { "
 use overload q("") => sub { "TAG" }, "+" => sub { 7 }; my $o = bless []; print "$o ", $o + 1, "\n";
 package Base; sub new { bless {}, shift } sub hi { "hi" } package My::Error; BEGIN { our @ISA = "Base" } package main; print My::Error->new->hi, " @My::Error::ISA\n";
 @# = (1,2); print "$#[1]\n"; use utf8; my $é = 2; print "$é\n";
+use Tie::Array; tie my @a, "Tie::StdArray"; @a = (3,1,2); print "@a\n"; require Tie::Scalar; tie my $s, "Tie::StdScalar"; $s = 5; print "$s\n"; use Tie::Hash; tie my %h, "Tie::StdHash"; $h{a}=1; print keys %h, "\n";
