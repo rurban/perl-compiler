@@ -41,17 +41,17 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
 
 ### B::CC -O2 (`CC-COMPILED`)
 
-`known_errors_cperl.txt` has 57 entries, 13 of them COMPAT: 489 of 546 pass.
-First full run 386 (f5d89147), rerun of its 160 failures 461 (666725a3),
-rerun of the 85 left 489 (8003d1dc). The tests which passed were not run
-again with the later commits.
+`known_errors_cperl.txt` has 62 entries, 13 of them COMPAT: 484 of 546 pass.
+Full run with 7f37c5c0 and the DEBUGGING cperl, the 37 crash and plan
+entries again with e4d39490. The first full run, 386, was with a cperl
+without DEBUGGING on the first machine: it did not see the assertions.
 
 - [x] Rerun of the failures, `CC-COMPILED/known_errors_cperl.txt` written
       from it: 12 SIG, 12 PLAN, 16 TESTS, 3 EXIT, 1 BC. 3 jobs in 5G killed
       16 compiles: 2 jobs with 8G and `TMO=2400` for `re/pat`, `uni/stash`.
 - [ ] A reason for each entry. Still without: the SIG `lib/locale`,
       `op/eval`, `op/goto`, `op/lvref`, `op/sort`, `op/switch`,
-      `op/taint`, `op/utftaint`, `re/pat`, `re/pat_advanced`, `uni/class`,
+      `op/taint`, `op/utftaint`, `re/pat_advanced`, `uni/class`,
       `uni/fold`; the PLAN `lib/DB`, `lib/dumpvar`, `lib/fields`,
       `lib/overload64`, `lib/utf8`, `comp/decl`, `op/coreamp`,
       `op/native-str`, `op/pack`, `op/range`, `op/ref`,
@@ -59,7 +59,21 @@ again with the later commits.
       `comp/parser`, `op/infnan`, `op/my`, `op/native-array`,
       `op/native`, `re/qr_gc`; EXIT `lib/integer`, `lib/overloading`,
       `lib/Symbol`; BC `lib/overload`.
-- [ ] One full run with the final commit, to check the 489.
+- [x] One full run with all commits: 9 tests failed which were not listed.
+      Fixed: `op/while`, `re/regexp_unicode_prop` (redo entered the loop
+      body again), `op/sigdispatch` (`1 while 1` did not end the
+      compiler), `re/pat_rt_report` (charnames handler called in init).
+- [ ] `comp/form_scope`: `pp_leave: Assertion CxTYPE(cx) == CXt_BLOCK`, at
+      the leave of the main program, after a call inlined by cperl and the
+      writes of formats in closures.
+- [ ] `op/write`: SEGV in `pp_rv2gv` of pp_main after 388 tests, also with
+      666725a3.
+- [ ] `op/vec` 44, 46 "large offset: bytes=2 biglog2=63", also with
+      f5d89147.
+- [ ] `op/loopctl` dies at 62: `eval { last $label }`, "Label not found
+      for last TEST1": a loop exit with a label at run-time returns to the
+      run loop with a stale op.
+- [ ] `re/pat` 39 "yz matches /y/o (or not)".
 - [x] `t/cc.t`, `t/cc_o2.t` (108 each) and `t/cc_infer.t` (19) pass with
       cperl fe455e15 and with 5.44. cperl needed a fix: its native ops
       (`int_multiply`, ..., in unrolled loops) were called as stackless ops.
@@ -68,6 +82,7 @@ again with the later commits.
       `18446744073709551615 <=> 18446744073709551614` and `++` at IV_MAX are
       wrong. Decide: keep as documented deviation, or call the perl ops for
       untyped values.
+- [ ] `op/rt119311`: `S_dofindlabel: Assertion has_kids`, as `op/goto`.
 - [ ] `goto LABEL`: `op/goto` crashes in `S_dofindlabel`, `comp/decl` dies
       with "Can't find label". The op tree of the sub is not saved, only
       the executed ops.
