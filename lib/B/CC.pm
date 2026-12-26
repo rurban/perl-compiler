@@ -413,6 +413,9 @@ my @cc_todo;       # list of tuples defining what PP code needs to be
 my $OPpPAD_STATE = $] >= 5.009004 ? eval { B::OPpPAD_STATE() } || 0 : 0;
 my %cc_pp_sub;     # hashed names of pp_sub functions already saved
 my $cc_root;       # root op of the function being compiled
+my %goto_roots;    # the optrees saved completely for a goto LABEL
+my %cc_roots;      # the roots of all compiled functions
+my $goto_label;    # a goto LABEL was compiled
 my %loop_roots;    # root ops of functions with loops
 my $dyn_loopex;    # a next/last/redo leaves its function
 my @stack;         # shadows perl's stack when contents are known.
@@ -7350,10 +7353,28 @@ sub pp_goto {
   runtime(sprintf("/* %s */", $ppname)) if $verbose;
   write_back_lexicals() unless $skip_lexicals{$ppname};
   write_back_stack()    unless $skip_stack{$ppname};
+  # goto LABEL: pp_goto searches the label in the optrees of the contexts,
+  # via op_first and the siblings. Only the ops which are run were saved:
+  # "Can't find label", or S_dofindlabel: Assertion has_kids. Save the
+  # whole trees of all subs: also the ones of the callers are searched.
+  if ( $op->name eq 'goto' and !( $op->flags & OPf_STACKED ) and !$goto_label++ ) {
+    goto_save_root($_) for main_root(), values %cc_roots;
+  }
   my $sym = doop($op);
   runtime("if (PL_op != ($sym)->op_next && PL_op != (OP*)0){return PL_op;}");
   invalidate_lexicals() unless $skip_invalidate{$ppname};
   return $op->next;
+}
+
+# The whole optree of a sub, for the label search of a goto LABEL. All
+# subs: it searches the trees of all contexts, also of the callers.
+sub goto_save_root {
+  my $root = shift;
+  return unless ref $root and $$root and !$goto_roots{$$root}++;
+  B::walkoptree_slow( $root, "save" );
+  # cc cleared it, as it does not save the kids
+  $init->add( sprintf( "(%s)->op_flags |= OPf_KIDS;", $root->save ) )
+    if $] >= 5.031 and $root->name =~ /^leavesub/;
 }
 
 # coverage: 1-39, c_argv.t 2
@@ -8094,6 +8115,7 @@ sub cc {
   return if ref($padlist[0]) !~ /^B::(AV|PADNAMELIST)$/ or ref($padlist[1]) ne 'B::AV';
   warn "cc $name\n" if $verbose;
   $cc_root = $root;
+  $cc_roots{$$root} = $root if $$root;
   init_pp($name);
   native_analysis() if $opt_type_infer;
   $flow_types = $opt_type_infer ? flow_analysis( $root, @padlist ) : undef;
@@ -8151,6 +8173,7 @@ sub cc {
       runtime( sprintf( "goto %s;", label($op) ) );
     }
   }
+  goto_save_root($root) if $goto_label;
   if ( $debug{timings} ) {
     warn sprintf( "Saving runtime at %s\n", timing_info );
   }
