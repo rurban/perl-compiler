@@ -41,13 +41,25 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
 
 ### B::CC -O2 (`CC-COMPILED`)
 
-First full run: 386 of 546 pass. The 160 failures are rerun with the fixes
-since then.
+`known_errors_cperl.txt` has 57 entries, 13 of them COMPAT: 489 of 546 pass.
+First full run 386 (f5d89147), rerun of its 160 failures 461 (666725a3),
+rerun of the 85 left 489 (8003d1dc). The tests which passed were not run
+again with the later commits.
 
-- [ ] Finish the rerun of the 160 failures, and write
-      `CC-COMPILED/known_errors_cperl.txt` from it, with a reason for each
-      entry. The committed file is from the first run and lists tests which
-      pass now.
+- [x] Rerun of the failures, `CC-COMPILED/known_errors_cperl.txt` written
+      from it: 12 SIG, 12 PLAN, 16 TESTS, 3 EXIT, 1 BC. 3 jobs in 5G killed
+      16 compiles: 2 jobs with 8G and `TMO=2400` for `re/pat`, `uni/stash`.
+- [ ] A reason for each entry. Still without: the SIG `lib/locale`,
+      `op/eval`, `op/goto`, `op/lvref`, `op/sort`, `op/switch`,
+      `op/taint`, `op/utftaint`, `re/pat`, `re/pat_advanced`, `uni/class`,
+      `uni/fold`; the PLAN `lib/DB`, `lib/dumpvar`, `lib/fields`,
+      `lib/overload64`, `lib/utf8`, `comp/decl`, `op/coreamp`,
+      `op/native-str`, `op/pack`, `op/range`, `op/ref`,
+      `op/type-origin`; the TESTS `lib/inline`, `lib/unroll`,
+      `comp/parser`, `op/infnan`, `op/my`, `op/native-array`,
+      `op/native`, `re/qr_gc`; EXIT `lib/integer`, `lib/overloading`,
+      `lib/Symbol`; BC `lib/overload`.
+- [ ] One full run with the final commit, to check the 489.
 - [x] `t/cc.t`, `t/cc_o2.t` (108 each) and `t/cc_infer.t` (19) pass with
       cperl fe455e15 and with 5.44. cperl needed a fix: its native ops
       (`int_multiply`, ..., in unrolled loops) were called as stackless ops.
@@ -78,35 +90,24 @@ since then.
 - [ ] A lexical kept in a C variable is written back only before a call.
       Magic runs perl code without one: `my $n; sub FETCH { $n++ }`,
       `$n = 0; ++$tied; print $n` prints 0. At all levels.
-- [ ] `op/die_keeperr` 8-18: "(in cleanup)" warning of a die in DESTROY is
-      missing.
-- [ ] `comp/fold` 10, 30: missing warn hook, `1 + undef_constant` outside
-      of the warnings scope.
-- [ ] `op/caller` 14, 25: deleted subroutine name, `main::foo@`.
-- [ ] `op/kvaslice` 10, 12, 13, 28, 29 and `op/kvhslice`: warning "better
-      written as" and wrong counts.
-- [ ] `op/hashassign` 219-222.
 - [ ] `comp/parser` 222: line number inside `qq/<newline>${...}/`.
-- [ ] `op/sub` 62 "simple sub stored as CV in stash", and one more.
-- [ ] `op/sort` 153 "sort sub refcnt", and 3 more.
-- [ ] `op/bless` 110, 121.
+- [ ] `op/sort`: aborts (signal 134), before: 153 "sort sub refcnt".
 - [ ] `op/switch`: crash in `pp_leavegiven`.
 - [ ] `uni/class`: crash in `sv_setsv_flags`, a user-defined property sub
       called from the regex compiler.
 - [ ] `op/method-combinations`: "disallowed key 'overlay' in the restricted
       hash %B::" while compiling. COMPAT with B::C.
 - [ ] Overloaded operands: the inlined arithmetic ignores overloading.
-- [ ] Not looked at yet, from the first run: `op/eval` (signal),
-      `op/taint`, `op/utftaint`, `mro/basic_utf8`, `lib/inline`,
-      `lib/locale`, `lib/perl5db`, `lib/overload`, `uni/normalize` (stray
-      `\311` in the C code), `uni/fold`, `lib/Internals`, `lib/Symbol`,
-      `lib/integer`, `lib/overloading`, `op/attrs`, `op/gmagic`,
-      `op/inccode`, `op/incfilter`, `op/infnan`, `op/lvref`, `op/magic`,
-      `op/leaky-magic`, `op/method`, `op/multi`, `op/class`,
-      `comp/require`, `op/hash`, and the rest of the TESTS and PLAN
-      groups. (`op/classnative` and `op/extern` pass since b0c16c31.)
-- [ ] The background runs stopped twice before the end of their list. Find
-      out why, or resume them.
+- [x] Pass now, without a look: `op/hashassign`, `op/sub`, `op/bless`,
+      `op/caller`, `op/kvaslice`, `op/kvhslice`, `op/die_keeperr`,
+      `comp/fold`, `mro/basic_utf8`, `lib/perl5db` (COMPAT), `lib/Internals`,
+      `op/attrs`, `op/gmagic`, `op/inccode`, `op/incfilter`, `op/magic`,
+      `op/leaky-magic`, `op/multi`, `op/class`, `op/classnative`,
+      `op/extern`, `comp/require` (COMPAT).
+- [x] The background runs stopped before the end of their list: a core
+      test signals its process group, and a memory kill ended the whole
+      scope. `dev/core.sh` runs each test with `timeout`, the runs are in
+      a `systemd-run --scope` with `OOMPolicy=continue`.
 
 ### B::C -O3 (`C-COMPILED`)
 
