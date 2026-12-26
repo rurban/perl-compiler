@@ -7842,6 +7842,10 @@ sub pp_redo {
   }
   default_pp($op);
   my $redoop = $cxstack[$cxix]->{redoop};
+  # As pp_redo: it keeps the block context of a loop body which starts with
+  # an enter, and continues after it. Entering it again pushed a second
+  # one: leaveloop then asserted CxTYPE_is_LOOP(cx) (op/while.t).
+  $redoop = $redoop->next if $redoop and $$redoop and $redoop->name eq 'enter';
   if ($redoop) {
     push( @bblock_todo, $redoop );
     save_or_restore_lexical_state($$redoop);
