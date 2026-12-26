@@ -10939,6 +10939,42 @@ sub save_context {
       $inc_av    = $inc_gv->AV->save('main::INC');
     }
   }
+  save_isa_packages();
+  $init->add(
+    "GvHV(PL_incgv) = $inc_hv;",
+    "GvAV(PL_incgv) = $inc_av;",
+    "PL_curpad = AvARRAY($curpad_sym);",
+    "PL_comppad = $curpad_sym;",    # fixed "panic: illegal pad"
+    "PL_stack_sp = PL_stack_base;"  # reset stack (was 1++)
+  );
+  if ($] < 5.017005) {
+    $init->add(
+      "av_store((AV*)CvPADLIST(PL_main_cv), 0, SvREFCNT_inc_simple_NN($curpad_nam)); /* namepad */",
+      "av_store((AV*)CvPADLIST(PL_main_cv), 1, SvREFCNT_inc_simple_NN($curpad_sym)); /* curpad */");
+  } elsif ($] < 5.019003) {
+    $init->add(
+      "PadlistARRAY(CvPADLIST(PL_main_cv))[0] = PL_comppad_name = (PAD*)SvREFCNT_inc_simple_NN($curpad_nam); /* namepad */",
+      "PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)SvREFCNT_inc_simple_NN($curpad_sym); /* curpad */");
+  } elsif ($] < 5.022) {
+    $init->add(
+      "PadlistARRAY(CvPADLIST(PL_main_cv))[0] = PL_comppad_name = (PAD*)SvREFCNT_inc_simple_NN($curpad_nam); /* namepad */",
+      "PadnamelistMAXNAMED(PL_comppad_name) = AvFILL($curpad_nam);",
+      "PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)SvREFCNT_inc_simple_NN($curpad_sym); /* curpad */");
+  } else {
+    $init->add(
+      "PadlistNAMES(CvPADLIST(PL_main_cv)) = PL_comppad_name = $curpad_nam; /* namepad */",
+      "PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)$curpad_sym; /* curpad */");
+  }
+  if ($] < 5.017) {
+    my $amagic_generate = B::amagic_generation();
+    warn "amagic_generation = $amagic_generate\n" if $verbose;
+    $init->add("PL_amagic_generation = $amagic_generate;");
+  };
+}
+
+# The @ISA of the saved packages, and the refresh of their method and
+# overload caches at init. Also for B::CC.
+sub save_isa_packages {
   # A package with nothing but its @ISA, as package My::Error; use parent
   # "Base"; was not saved: its objects did not inherit any method nor the
   # overloading. Not the ones of the compiler, nor a skipped package.
@@ -10997,36 +11033,6 @@ sub save_context {
     }
   }
   warn "Saved \@ISA for: ".join(" ",@saved_isa)."\n" if @saved_isa and ($verbose or $debug{pkg});
-  $init->add(
-    "GvHV(PL_incgv) = $inc_hv;",
-    "GvAV(PL_incgv) = $inc_av;",
-    "PL_curpad = AvARRAY($curpad_sym);",
-    "PL_comppad = $curpad_sym;",    # fixed "panic: illegal pad"
-    "PL_stack_sp = PL_stack_base;"  # reset stack (was 1++)
-  );
-  if ($] < 5.017005) {
-    $init->add(
-      "av_store((AV*)CvPADLIST(PL_main_cv), 0, SvREFCNT_inc_simple_NN($curpad_nam)); /* namepad */",
-      "av_store((AV*)CvPADLIST(PL_main_cv), 1, SvREFCNT_inc_simple_NN($curpad_sym)); /* curpad */");
-  } elsif ($] < 5.019003) {
-    $init->add(
-      "PadlistARRAY(CvPADLIST(PL_main_cv))[0] = PL_comppad_name = (PAD*)SvREFCNT_inc_simple_NN($curpad_nam); /* namepad */",
-      "PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)SvREFCNT_inc_simple_NN($curpad_sym); /* curpad */");
-  } elsif ($] < 5.022) {
-    $init->add(
-      "PadlistARRAY(CvPADLIST(PL_main_cv))[0] = PL_comppad_name = (PAD*)SvREFCNT_inc_simple_NN($curpad_nam); /* namepad */",
-      "PadnamelistMAXNAMED(PL_comppad_name) = AvFILL($curpad_nam);",
-      "PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)SvREFCNT_inc_simple_NN($curpad_sym); /* curpad */");
-  } else {
-    $init->add(
-      "PadlistNAMES(CvPADLIST(PL_main_cv)) = PL_comppad_name = $curpad_nam; /* namepad */",
-      "PadlistARRAY(CvPADLIST(PL_main_cv))[1] = (PAD*)$curpad_sym; /* curpad */");
-  }
-  if ($] < 5.017) {
-    my $amagic_generate = B::amagic_generation();
-    warn "amagic_generation = $amagic_generate\n" if $verbose;
-    $init->add("PL_amagic_generation = $amagic_generate;");
-  };
 }
 
 sub descend_marked_unused {

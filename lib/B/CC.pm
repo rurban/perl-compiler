@@ -8248,6 +8248,9 @@ sub cc_main {
     }
     $init->add( sprintf( "GvAV(%s) = %s;",
 			 $inc_gv->save('main::INC'), $inc_av ) );
+    # as B::C::save_context: the @ISA of all saved packages, and their
+    # inherited overloading (mro/c3_with_overload.t)
+    B::C::save_isa_packages();
   }
   my (@deps, @end_cvs);
   {

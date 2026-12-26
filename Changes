@@ -243,6 +243,9 @@
         * C: cperl: the inline cache CvINLINE of an inlinable sub is saved.
           undef &name disables the inlined calls, and an eval at run-time
           inlines.
+        * CC: the @ISA of all saved packages is saved and their method and
+          overload caches are refreshed at init, as with B::C. A class
+          with use base or use parent did not inherit the overloading.
         * CC: a sub with a non-ASCII name got a C function with this name,
           a stray byte for gcc. The name is mangled to ASCII now.
         * CC: the cperl native ops (int_multiply, int_gt, ...) are called
