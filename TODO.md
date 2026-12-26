@@ -41,7 +41,7 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
 
 ### B::CC -O2 (`CC-COMPILED`)
 
-`known_errors_cperl.txt` has 62 entries, 13 of them COMPAT: 484 of 546 pass.
+`known_errors_cperl.txt` has 57 entries, 13 of them COMPAT: 489 of 546 pass.
 Full run with 7f37c5c0 and the DEBUGGING cperl, the 37 crash and plan
 entries again with e4d39490. The first full run, 386, was with a cperl
 without DEBUGGING on the first machine: it did not see the assertions.
@@ -82,10 +82,11 @@ without DEBUGGING on the first machine: it did not see the assertions.
       `18446744073709551615 <=> 18446744073709551614` and `++` at IV_MAX are
       wrong. Decide: keep as documented deviation, or call the perl ops for
       untyped values.
-- [ ] `op/rt119311`: `S_dofindlabel: Assertion has_kids`, as `op/goto`.
-- [ ] `goto LABEL`: `op/goto` crashes in `S_dofindlabel`, `comp/decl` dies
-      with "Can't find label". The op tree of the sub is not saved, only
-      the executed ops.
+- [x] `goto LABEL`: the optrees of all subs are saved completely.
+      `comp/decl`, `op/lvref`, `op/rt119311`, `op/sort`, `uni/fold` pass.
+- [ ] `op/goto` 12: `goto NOWHERE` recurses endlessly in `S_dofindlabel`.
+      At run-time the `op_first` of an rv2gv (`unop_list[242]`) points to
+      itself, in the C code to a pushmark-like `op_list[446]`.
 - [x] `op/alarm`: passes 5 of 5 since 6c6736e1, signals are checked after
       the inlined `and`, `or` and `unstack`. Now also after `nextstate`
       and `cond_expr`, for `op/sigsystem`.
