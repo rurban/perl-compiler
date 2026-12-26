@@ -1359,7 +1359,7 @@ sub save_pv_or_rv {
       }
       # but we can optimize static set-magic ISA entries. #263, #91
       if ($B::C::const_strings and ref($sv) eq 'B::PVMG'
-          and $flags & SVs_SMG and $fullname =~ /ISA/) {
+          and $flags & SVs_SMG and defined $fullname and $fullname =~ /ISA/) {
         $static = 1; # warn "static $fullname";
       }
       if ($static) {
@@ -9885,7 +9885,11 @@ sub walk_stashes {
   foreach my $sym ( sort keys %$symref ) {
     if ($sym =~ /::$/) {
       $sym = $prefix . $sym;
-      $B::C::deps{ substr($sym,0,-2) }++;
+      # Not a name which is only the prefix of a package of the compiler,
+      # as Class of Class::XSAccessor: a package Class of the program was
+      # taken for one of the compiler and not saved (op/hash.t with CC).
+      $B::C::deps{ substr($sym,0,-2) }++
+        if $sym eq 'main::' or grep { !/::\z/ } keys %$sym;
       if ($sym ne "main::" && $sym ne "<none>::") {
         walk_stashes(\%$sym, $sym);
       }

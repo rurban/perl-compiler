@@ -67,7 +67,8 @@ since then.
       all packages is saved), `mro/pkg_gen` (GvREFCNT), `op/repeat` and
       `op/sub_lval` (set magic of an inlined op-assign),
       `op/tie_fetch_count` (`PP_PREINC`), `op/sigsystem`, `uni/normalize`
-      compiles (ASCII function names; 12078 `NAME_HEK` of a sub stays).
+      compiles (ASCII function names; 12078 `NAME_HEK` of a sub stays),
+      `op/hash` (a package `Class` was taken for one of the compiler).
 - [ ] A lexical kept in a C variable is written back only before a call.
       Magic runs perl code without one: `my $n; sub FETCH { $n++ }`,
       `$n = 0; ++$tied; print $n` prints 0. At all levels.
