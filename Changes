@@ -187,6 +187,15 @@
           assigned to a lexical of the block, was destroyed much later.
         * CC: stacked filetests, -f -w $file, skip the rest when one is
           false. sort { -d -d } crashed.
+        * CC: a string constant as condition, after it was pushed, gave the
+          C error "expected expression before ')'": if (!).
+        * CC: last in a block at the end of a sort block gave "label lab_0
+          used but not defined".
+        * CC: a custom op, as the Dump of Devel::Peek, is called via its
+          op_ppaddr: "implicit declaration of Perl_pp_Devel_Peek_Dump".
+        * CC: fixed more compiler dies: a global aelemfast with OPf_SPECIAL,
+          a method call without a name, cperl "Invalid script" with unicode
+          package names of several scripts.
         * CC: scalar(keys %h) crashed in pp_padhv with cperl 5.32: the
           unused keys op, which has the targ, was not saved.
         * C: a user-defined property \p{IsMine} in a pattern of another

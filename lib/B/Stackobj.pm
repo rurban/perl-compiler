@@ -426,7 +426,20 @@ sub B::Stackobj::Const::write_back {
 
   # Save the SV object and replace $obj->{sv} by its C source code name
   $obj->{sv} = $obj->{obj}->save;
-  $obj->{flags} |= VALID_SV | VALID_INT | VALID_NUM;
+  # Not VALID_INT nor VALID_NUM: the iv and nv of a string are not loaded.
+  # A string constant as condition after it was pushed gave "if (!)"
+  $obj->{flags} |= VALID_SV;
+}
+
+# The truth of a string is not the one of its number: "0.0", "abc"
+sub B::Stackobj::Const::as_bool {
+  my $obj = shift;
+  my $type = $obj->{type};
+  if ( $type == T_INT or $type == T_NUM ) {
+    return $obj->{iv} if $obj->{flags} & VALID_INT and length $obj->{iv};
+    return $obj->{nv} if $obj->{flags} & VALID_NUM and length $obj->{nv};
+  }
+  return sprintf( "(SvTRUE(%s))", $obj->as_sv );
 }
 
 sub B::Stackobj::Const::load_int {

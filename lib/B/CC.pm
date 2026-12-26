@@ -425,6 +425,7 @@ my $need_freetmps = 0;	# We may postpone FREETMPS to the end of each basic
 my $know_op       = 0;	# Set when C variable op already holds the right op
 			# (from an immediately preceding DOOP(ppname)).
 my $compile_op;		# the op which is compiled now, for its warnings
+my $OP_CUSTOM = B::opnumber('custom');
 my $cc_null_op;		# the op_next of the fake op of a DESTROY or AUTOLOAD
 my ( $scope_exit, $after_scope_exit );	# leave, leaveloop or leavetry was compiled
 my $curcop;		# the cop of the statement, written to PL_curcop when needed
@@ -1855,7 +1856,8 @@ sub flow_mentions {
       return 1 if $ix >= $first and $ix < $first + ( $o->private & 0x7f );
     }
     elsif ( ref $o eq 'B::UNOP_AUX' ) {
-      return 1 if grep { !ref $_ and defined $_ and $_ == $ix } $o->aux_list($flow_curcv);
+      return 1 if grep { !ref $_ and defined $_ and /^\d+\z/ and $_ == $ix }
+        $o->aux_list($flow_curcv);
     }
     push @todo, @{ $flow_kids{$$o} || [] };
   }
@@ -5375,7 +5377,8 @@ sub doop {
   # cperl: enteriter specializes the following generic iter LOGOP at run-time
   # to the iter of its loop type, e.g. iter_lazyiv with for (1 .. $n).
   # The generic pp_iter panics then.
-  if ( $ppname eq 'pp_iter' and ref($op) eq 'B::LOGOP' ) {
+  # A custom op, as the Dump of Devel::Peek, has no Perl_pp_ function.
+  if ( ( $ppname eq 'pp_iter' and ref($op) eq 'B::LOGOP' ) or $op->type == $OP_CUSTOM ) {
     runtime("PUTBACK; PL_op = PL_op->op_ppaddr(aTHX); SPAGAIN;");
     $know_op = 1;
     return $sym;
@@ -5944,7 +5947,7 @@ sub pp_method_named {
   my $name = svop_or_padop_pv($op);
   # The pkg PV is at [PL_stack_base+TOPMARK+1], the previous op->sv->PV.
   my $stash = $package_pv ? $package_pv."::" : "main::";
-  $name = $stash . $name;
+  $name = $stash . ( defined $name ? $name : '' );
   # eval: the stash of a closed cperl class is restricted
   if (eval { exists &$name }) {
     debug "save method_name \"$name\"\n" if $debug{op};
@@ -6139,7 +6142,8 @@ sub autovivification {
 sub pp_aelemfast {
   my $op = shift;
   my ($av, $rmg);
-  if ($op->flags & OPf_SPECIAL) {
+  # a lexical only before 5.16, since then aelemfast_lex
+  if ($op->flags & OPf_SPECIAL and $pad[ $op->targ ]) {
     my $sv = $pad[ $op->targ ]->as_sv;
     my @c = comppadlist->ARRAY;
     my @p = $c[1]->ARRAY;
@@ -7702,8 +7706,13 @@ sub pp_last {
   if ($cxstack[$cxix]->{lastop} and $cxstack[$cxix]->{lastop}->next) {
     my $lastop = $cxstack[$cxix]->{lastop}->next;
     push( @bblock_todo, $lastop );
-    save_or_restore_lexical_state($$lastop);
-    runtime( sprintf( "goto %s;", label($lastop) ) );
+    if ($$lastop) {
+      save_or_restore_lexical_state($$lastop);
+      runtime( sprintf( "goto %s;", label($lastop) ) );
+    }
+    else {    # the loop ends the function, as a block in a sort block
+      runtime( "PUTBACK;", "return NULL;" );
+    }
   }
   return $op->next;
 }
@@ -8006,7 +8015,7 @@ sub cc_main {
     inc_cleanup();
     my $inc_gv = svref_2object( \*main::INC );
     $inc_hv    = $inc_gv->HV->save('main::INC');
-    $init->add( sprintf( "GvHV(%s) = s\\_%x;",
+    $init->add( sprintf( "GvHV(%s) = %s;",
 			 $inc_gv->save('main::INC'), $inc_hv ) );
     local ($B::C::const_strings);
     $B::C::const_strings = 1 if $B::C::ro_inc;
@@ -8033,7 +8042,7 @@ sub cc_main {
     } else {
       $inc_av    = $inc_gv->AV->save('main::INC');
     }
-    $init->add( sprintf( "GvAV(%s) = s\\_%x;",
+    $init->add( sprintf( "GvAV(%s) = %s;",
 			 $inc_gv->save('main::INC'), $inc_av ) );
   }
   my (@deps, @end_cvs);

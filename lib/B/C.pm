@@ -984,8 +984,10 @@ sub savestash_flags {
                        $sym, $pvsym, $len, $flags));
   if ($CPERL51 and $name) {
     no strict 'refs';
-    my $hv = svref_2object( \%{$name.'::'} );
-    save_class_fields($hv, $sym) if $hv->can('CLASS') and $hv->CLASS;
+    # eval: cperl dies with a unicode name of another script than declared,
+    # as a string which B::CC took for the class of a method call
+    my $hv = eval { svref_2object( \%{$name.'::'} ) };
+    save_class_fields($hv, $sym) if $hv and $hv->can('CLASS') and $hv->CLASS;
   }
   elsif ($] >= 5.037009 and $name and defined &B::HV::IS_CLASS) {
     my $hv = stash_obj($name);
@@ -10368,7 +10370,11 @@ sub save_mainfile_subs {
     if ( $sym =~ /::$/ ) {
       my $stash = $prefix . $sym;
       next if $stash eq 'main::' or $stash eq '<none>::' or $stash =~ /^B::(C|CC)::/;
-      save_mainfile_subs( \%{$stash}, $stash, $seen );
+      # via the glob: cperl dies with a symbolic reference to a unicode
+      # name of another script than declared
+      my $hash = ref( \$symref->{$sym} ) eq 'GLOB' ? *{ $symref->{$sym} }{HASH}
+                                                   : eval { \%{$stash} };
+      save_mainfile_subs( $hash, $stash, $seen ) if $hash;
     }
     elsif ( $prefix and !$include_package{$package}
             and ref($symref->{$sym}) ne 'SCALAR' and defined &{$prefix.$sym} ) {
