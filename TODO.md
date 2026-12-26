@@ -3,8 +3,39 @@
 Open items of the `agentzh-port` branch, for 1.58_04. The older wishlist is
 in `Todo`, the hostile blocks of the agentzh corpus in `t/agentzh/TODO`.
 
-Tests run only with the perls without LTO: `perl5.44.0-nt` and
-`cperl5.32.0-nt.old`.
+Tests run only with the perls without LTO: `perl5.44.0-nt-nolto` and
+`cperl5.32.0d-nt-nolto@fe455e15` here (`perl5.44.0-nt` and
+`cperl5.32.0-nt.old` on the first machine).
+
+## Helper scripts (`dev/`, untracked)
+
+Copied from `/var/tmp/bcc` of the first machine, not in git and not in the
+MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
+`$PERL544`, with the two perls above as default. Unset `CI` for all tests.
+
+- `azb.sh <544|544b|c532|c532b|c532d> [cmd]`: rsync the repo into the build
+  dir `az<name>` and make. One build dir per perl, never share a blib.
+- `sy.sh [dirs]`: copy `lib/B/{C,CC,Bytecode,Stackobj,Bblock}.pm` into the
+  lib and blib/lib of the build dirs.
+- `rr.sh <544|c532> <opt> 'prog'` (B::C), `rc.sh` (B::CC), `rb.sh
+  <544|c532> 'prog'` (Bytecode): compile and run a one-liner, compare with
+  perl. `RRS=<suffix>` selects another build dir. Only the first lines are compared.
+- `ct1.sh <test> [opt]` (B::C -O3), `ctc.sh <test>` (B::CC -O2): compile
+  one v5.32c core test, show the lines which are not ok. `CTD=<dir>`,
+  `CT_LINES=n`. `ctcbt.sh <test>`: as `ctc.sh` in `azc532d`, with a gdb
+  backtrace on a crash, `BT=n` frames. Output in `/tmp/ct1_*`, `/tmp/ctc_*`.
+- `reg.sh <544|c532> t/x.t ...`: one summary line per test of the dist.
+- `core.sh <builddir> <list>`: run a list of compiled core tests, with
+  `CDIR=CC-COMPILED`, `SUM=<summary>`, `LOGD=<logdir>`. Resumable. It
+  edits the known_errors file of the build dir, so start with one which
+  has only the COMPAT and SKIP entries.
+- `aztodo.pl <log> <tag>`, `azt.sh`, `azcls*.sh`, `cls*.sh`, `clstodo.pl`:
+  the agentzh corpus runs and their TODO list.
+- `bench.sh`, `ccrun.sh`, `ct.sh`, `mk.sh`, `reg1.sh`: older variants.
+- `dev/core/`: `allCC2.txt` the ordered list of the 546 core tests,
+  `sumCC.txt` the first full CC run, `failCC.txt` its 160 failures,
+  `sumCC4.txt` the unfinished rerun of them (41 done, 15 pass, at
+  `f5d89147`), `failC2.txt` and `sumC2.txt` the last B::C rerun.
 
 ## Core tests, cperl 5.32 (`t/CORE/v5.32c`)
 
@@ -17,8 +48,9 @@ since then.
       `CC-COMPILED/known_errors_cperl.txt` from it, with a reason for each
       entry. The committed file is from the first run and lists tests which
       pass now.
-- [ ] Run `t/cc.t`, `t/cc_o2.t` and `t/cc_infer.t` with cperl. They were only
-      run with 5.44.
+- [x] `t/cc.t`, `t/cc_o2.t` (108 each) and `t/cc_infer.t` (19) pass with
+      cperl fe455e15 and with 5.44. cperl needed a fix: its native ops
+      (`int_multiply`, ..., in unrolled loops) were called as stackless ops.
 - [ ] Large integers: `opbasic/arith`, `opbasic/cmp`, `op/64bitint`. CC
       compares and adds as doubles, and counts typed ints wrapping:
       `18446744073709551615 <=> 18446744073709551614` and `++` at IV_MAX are
@@ -27,8 +59,8 @@ since then.
 - [ ] `goto LABEL`: `op/goto` crashes in `S_dofindlabel`, `comp/decl` dies
       with "Can't find label". The op tree of the sub is not saved, only
       the executed ops.
-- [ ] `op/alarm` 2: a 3 second alarm fires after 6. No `PERL_ASYNC_CHECK`
-      in the inlined loops and branches.
+- [x] `op/alarm`: passes 5 of 5 since 6c6736e1, signals are checked after
+      the inlined `and`, `or` and `unstack`.
 - [ ] `op/die_keeperr` 8-18: "(in cleanup)" warning of a die in DESTROY is
       missing.
 - [ ] `comp/fold` 10, 30: missing warn hook, `1 + undef_constant` outside

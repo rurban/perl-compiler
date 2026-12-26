@@ -8530,6 +8530,10 @@ OPTION:
       # opflags n: no args, no return values. don't need save/restore stack
       # But pp_enter, pp_leave use/change global stack.
       next if $ppname eq 'pp_enter' || $ppname eq 'pp_leave';
+      # cperl: OA_BOXRET shares the bit 512 with the n of Opcodes. The native
+      # ops pop their args and push the result: int_multiply was called
+      # without PUTBACK and SPAGAIN, in a loop unrolled by cperl.
+      next if $ppname =~ /^pp_(?:u?int|num|str)_/;
       $no_stack{$ppname} = 1
         if Opcodes::opflags($_) & 512;
       # XXX More Opcodes options to be added later

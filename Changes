@@ -232,6 +232,9 @@
           integer. 1 << 64 was 1.
         * CC: signals are checked in every loop, after the inlined and, or
           and unstack. A loop without a call never saw its alarm.
+        * CC: the cperl native ops (int_multiply, int_gt, ...) are called
+          with the stack synced. cperl unrolls small loops to these ops, and
+          OA_BOXRET shares its bit with the stackless flag of Opcodes.
         * CC: the -w and -T of the command-line or the #! line are honored,
           as with B::C.
         * CC: cperl: a sub with a default expression in its signature,
