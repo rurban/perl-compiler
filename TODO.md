@@ -50,10 +50,9 @@ without DEBUGGING on the first machine: it did not see the assertions.
       from it: 12 SIG, 12 PLAN, 16 TESTS, 3 EXIT, 1 BC. 3 jobs in 5G killed
       16 compiles: 2 jobs with 8G and `TMO=2400` for `re/pat`, `uni/stash`.
 - [ ] A reason for each entry. Still without: the SIG `lib/locale`,
-      `op/eval`, `op/goto`, `op/lvref`, `op/sort`, `op/switch`,
-      `op/taint`, `op/utftaint`, `re/pat_advanced`, `uni/class`,
-      `uni/fold`; the PLAN `lib/DB`, `lib/dumpvar`, `lib/fields`,
-      `lib/overload64`, `lib/utf8`, `comp/decl`, `op/coreamp`,
+      `op/eval`, `op/switch`, `op/taint`, `op/utftaint`,
+      `re/pat_advanced`, `uni/class`; the PLAN `lib/DB`, `lib/dumpvar`,
+      `lib/fields`, `lib/overload64`, `lib/utf8`, `op/coreamp`,
       `op/native-str`, `op/pack`, `op/range`, `op/ref`,
       `op/type-origin`; the TESTS `lib/inline`, `lib/unroll`,
       `comp/parser`, `op/infnan`, `op/my`, `op/native-array`,
