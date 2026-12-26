@@ -185,6 +185,8 @@
         * CC: -O2: the temps of a block or loop are freed with the statement
           after it. An object which was only held by a temp, as a bless []
           assigned to a lexical of the block, was destroyed much later.
+        * CC: stacked filetests, -f -w $file, skip the rest when one is
+          false. sort { -d -d } crashed.
         * CC: scalar(keys %h) crashed in pp_padhv with cperl 5.32: the
           unused keys op, which has the targ, was not saved.
         * C: a user-defined property \p{IsMine} in a pattern of another

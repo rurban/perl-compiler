@@ -7772,13 +7772,29 @@ sub default_pp {
   }
   write_back_lexicals() unless $skip_lexicals{$ppname};
   write_back_stack()    unless $skip_stack{$ppname};
-  doop($op);
+  my $sym = doop($op);
 
   # XXX If the only way that ops can write to a TEMPORARY lexical is
   # when it's named in $op->targ then we could call
   # invalidate_lexicals(TEMPORARY) and avoid having to write back all
   # the temporaries. For now, we'll play it safe and write back the lot.
   invalidate_lexicals() unless $skip_invalidate{$ppname};
+  # A stacked filetest, -f -w $file: when it is false it skips the
+  # filetests stacked on it. The next one was called with their op_next as
+  # PL_op, NULL at the end of a sort block.
+  if ( $ppname =~ /^pp_ft/ and $op->private & 8 and $] >= 5.017 ) {    # OPpFT_STACKING
+    my $after = $op->next;
+    $after = $after->next
+      while $$after and $after->name =~ /^ft/ and $after->private & 4;  # OPpFT_STACKED
+    if ($$after) {
+      unshift( @bblock_todo, $after );
+      save_or_restore_lexical_state($$after);
+      runtime( sprintf( "if (PL_op != (%s)->op_next) goto %s;", $sym, label($after) ) );
+    }
+    else {
+      runtime( sprintf( "if (PL_op != (%s)->op_next) { PUTBACK; return NULL; }", $sym ) );
+    }
+  }
   return $op->next;
 }
 
