@@ -426,6 +426,7 @@ my $know_op       = 0;	# Set when C variable op already holds the right op
 			# (from an immediately preceding DOOP(ppname)).
 my $compile_op;		# the op which is compiled now, for its warnings
 my $cc_null_op;		# the op_next of the fake op of a DESTROY or AUTOLOAD
+my ( $scope_exit, $after_scope_exit );	# leave, leaveloop or leavetry was compiled
 my $curcop;		# the cop of the statement, written to PL_curcop when needed
 my $errors        = 0;	# Number of errors encountered
 my $op_count      = 0;	# for B::compile_stats on verbose
@@ -5836,7 +5837,12 @@ sub pp_nextstate {
   debug( sprintf( "CopLABEL %s\n", $op->label ) ) if $op->label and $debug{cxstack};
   runtime("TAINT_NOT;") if $opt_taint; # TODO Not always needed (resets PL_taint = 0)
   runtime("sp = PL_stack_base + cxstack[cxstack_ix].blk_oldsp;"); # TODO reset sp not needed always
-  if ( $freetmps_each_bblock || $freetmps_each_loop ) {
+  if ( $freetmps_each_loop and $after_scope_exit ) {
+    # The statement after a block or loop: an object of it which is only
+    # held by a temp is destroyed now, not at the end of the next loop.
+    runtime("FREETMPS;");
+  }
+  elsif ( $freetmps_each_bblock || $freetmps_each_loop ) {
     $need_freetmps = 1;
   }
   else {
@@ -7776,6 +7782,21 @@ sub default_pp {
   return $op->next;
 }
 
+# keys %h in scalar context is a padhv or rv2hv with OPpPADHV_ISKEYS, which
+# takes its targ from its parent, the unused keys op. Only the ops which
+# are executed are saved here, so save it: pp_padhv crashed with a NULL
+# op_sibparent.
+sub keys_parent {
+  my $op = shift;
+  if ( $] >= 5.027 and $op->private & 1 and $op->can('parent') and !$op->moresib ) {
+    my $parent = $op->parent;
+    $parent->save if $$parent and $parent->name eq 'keys';
+  }
+  return default_pp($op);
+}
+sub pp_padhv { keys_parent(@_) }
+sub pp_rv2hv { keys_parent(@_) }
+
 sub compile_op {
   my $op     = shift;
   my $ppname = "pp_" . $op->name;
@@ -7789,6 +7810,9 @@ sub compile_op {
   }
   no strict 'refs';
   # the ops which are only compiled here for a native array
+  # for pp_nextstate: was the op before it the end of a block?
+  $after_scope_exit = $scope_exit;
+  $scope_exit = $ppname =~ /^pp_leave(?:loop|try)?$/ ? 1 : 0;
   if ( defined(&$ppname) and ( %native_op or %args_elem or !$native_pp{$ppname} ) ) {
     $know_op = 0;
     $compile_op = $op;
