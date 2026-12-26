@@ -6695,10 +6695,12 @@ sub numeric_binop {
       if ($force_int) {
         my $rightruntime = B::Pseudoreg->new( "IV", "riv" );
         runtime( sprintf( "$$rightruntime = %s;", $right ) );
+        # with set magic: $_ *= 2 in for ($#a), a tied or substr lvalue
         runtime_store(
           sprintf(
             "sv_setiv(TOPs, %s);", &$operator( "TOPi", $$rightruntime )
-          )
+          ),
+          $opt_magic ? "SvSETMAGIC(TOPs);" : ()
         );
       }
       else {
@@ -6707,7 +6709,8 @@ sub numeric_binop {
         runtime_store(
           sprintf(
             "sv_setnv(TOPs, %s);", &$operator( "TOPn", $$rightruntime )
-          )
+          ),
+          $opt_magic ? "SvSETMAGIC(TOPs);" : ()
         );
       }
     }
