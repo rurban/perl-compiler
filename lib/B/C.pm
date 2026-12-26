@@ -3591,11 +3591,15 @@ sub B::PMOP::save {
         # A \N{name} left in the pattern, as with m'\N{name}', is resolved by
         # the regex compiler with the charnames handler of %^H.
         my $charnames = $qre =~ /\\\\N\{(?!U\+)/ ? charnames_hints() : undef;
+        # it is compiled in init2, outside of the HINT_RE_EVAL block above
+        my $re_eval = ( $PERL518 and $op->reflags & RXf_EVAL_SEEN ) ? "|HINT_RE_EVAL" : "";
         $regcomp = "{ U32 hints_sav = PL_hints; HV *hh_sav = GvHV(PL_hintgv); "
-          . "HV *hh = GvHV(PL_hintgv) = newHV(); PL_hints |= HINT_LOCALIZE_HH; $charnames $regcomp "
+          . "HV *hh = GvHV(PL_hintgv) = newHV(); PL_hints |= HINT_LOCALIZE_HH$re_eval; $charnames $regcomp "
           . "GvHV(PL_hintgv) = hh_sav; SvREFCNT_dec((SV*)hh); PL_hints = hints_sav; }"
           if $charnames;
-        $initpm->add($regcomp);
+        # The handler is perl code: after all subs are set up, B::CC compiles
+        # it and patches its ops at the end of init.
+        ( $charnames ? $init2 : $initpm )->add($regcomp);
       } else {
         $initpm->add
           ("PM_SETRE(&$pm,",

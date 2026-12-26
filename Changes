@@ -234,6 +234,11 @@
           after the inlined nextstate, and, or, cond_expr and unstack, as
           perl does. A loop without a call never saw its alarm, and the
           handler of a signal which interrupted a sleep ran too late.
+        * CC: a loop without loop op and condition, as 1 while 1;, did not
+          end the compiler. And the code after an eval with such a loop,
+          only reached by a die, is compiled.
+        * CC: redo continues after the enter of a loop body with a scope, as
+          pp_redo: it pushed a second block context with every redo.
         * CC: ++ is only inlined for a plain IV, as pp_preinc. A tied
           scalar was not fetched, IV_MAX wrapped, a readonly value changed.
         * cc_harness: the -I of the caller come before CORE, for the
