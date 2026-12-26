@@ -94,16 +94,18 @@ since then.
 
 ### B::C -O3 (`C-COMPILED`)
 
-`known_errors_cperl.txt` has 22 entries, 11 of them COMPAT: full run with
-`cperl5.32.0d-nt-nolto@fe455e15`, 524 of 546 pass.
+`known_errors_cperl.txt` has 20 entries, 11 of them COMPAT: full run with
+`cperl5.32.0d-nt-nolto@fe455e15`, 526 of 546 pass.
 
-- [ ] `lib/inline` 49, 50 and `op/symbolcache` 5: a run-time `undef &sub`
-      or redefinition does not reach the direct call sites.
+- [x] `lib/inline` and `op/symbolcache` pass: the stash entry of a sub is
+      the SV of its calling ops, and `CvINLINE` is saved.
 - [ ] `re/overload` 86.
 - [ ] `op/write` 578.
 - [ ] `comp/form_scope` 14.
 - [ ] `lib/DB` 12, 23.
-- [ ] `re/pat_advanced`: plan not reached.
+- [ ] `re/pat_advanced`: dies at start with "Unknown charname 'EVIL'", a
+      regex with a `\N{}` of a custom `use charnames` translator is
+      compiled at init, without `%^H`.
 - [ ] `op/leaky-magic` 1, `op/magic` 105.
 - [ ] `uni/greek`, `uni/latin2`: `use encoding`.
 - [x] cperl ffi: `op/classnative`, `op/extern`, `op/externmini` pass

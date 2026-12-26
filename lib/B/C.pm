@@ -4829,6 +4829,10 @@ sub B::RV::save {
 
   my $rv = save_rv($sv, $fullname);
   return '0' unless $rv;
+  # Saving the referent may have saved this RV: the stash entry of a sub,
+  # which is the SV of the ops calling it.
+  $sym = objsym($sv);
+  return $sym if defined $sym;
   if ($PERL510) {
     $svsect->comment( "any, refcnt, flags, sv_u" );
     # 5.22 has a wrong RV->FLAGS (https://github.com/perl11/cperl/issues/63)
@@ -5786,12 +5790,14 @@ sub B::CV::save {
           my $slot = ${ $cvstash->NAME . '::' }{$lexsub};
           if ( ref \$slot eq 'REF' and ref $slot eq 'CODE' and ${ svref_2object($slot) } == $$cv ) {
             my $stsym = $cvstash->save;
-            # A new reference, not the SV which the calling ops hold as in
-            # perl: with that a redefinition of the sub at run-time would
-            # reach these ops, but upgrading the static SV to a GV fails.
+            # The SV which the calling ops hold, as in perl: undef *name,
+            # a redefinition or local *name at run-time upgrade it to a GV,
+            # and reach these ops and the cvcheck guard of a call inlined
+            # by cperl (op/symbolcache.t 5, lib/inline.t 49, 50).
+            my $rvsym = svref_2object( \${ $cvstash->NAME . '::' }{$lexsub} )->save;
             $init->add( sprintf(
-              "if (!hv_exists(%s, %s, %d)) (void)hv_store(%s, %s, %d, newRV_inc((SV*)s\\_%x), 0);",
-              $stsym, $cstring, $cur, $stsym, $cstring, $cur, $$cv ) );
+              "if (!hv_exists(%s, %s, %d)) (void)hv_store(%s, %s, %d, (SV*)%s, 0);",
+              $stsym, $cstring, $cur, $stsym, $cstring, $cur, $rvsym ) );
           }
         }
       } else {
@@ -5986,6 +5992,18 @@ sub B::CV::save {
       $init->add( sprintf( "CvSIGOP(%s) = (UNOP_AUX*)%s;", $sym, $sigop->save ) );
     } elsif ($sigop and $$sigop) {
       $init->add( sprintf( "CvSIGOP(%s) = (UNOP_AUX*)s\\_%x;", $sym, $$sigop ) );
+    }
+  }
+  # cperl: the pristine optree of an inlinable sub, xcv_inline. cv_undef
+  # disables the cvcheck guards of the inlined calls only with it:
+  # undef &name; was ignored by them (lib/inline.t 49, 50). And an eval
+  # at run-time inlines its calls as in perl.
+  if ($CvFLAGS & 0x400000 and !$cvxsub and defined &B::C::cv_inline_swap) { # CVf_INLINABLE
+    my $inl = B::C::cv_inline_swap($cv) ? $cv->ROOT : undef;
+    B::C::cv_inline_swap($cv);
+    if ($inl and $$inl) {
+      my $inlsym = walk_and_save_optree( "inline", $inl, $inl );
+      $init->add( sprintf( "CvINLINE(%s) = (OP*)%s;", $sym, $inlsym ) ) if $inlsym;
     }
   }
   # a multi candidate NAME(TYPES): recreate the dispatcher proto under

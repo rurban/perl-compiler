@@ -1275,6 +1275,28 @@ is_offset(sv)
 
 MODULE = B__C		PACKAGE = B::C
 
+#ifdef CVf_INLINABLE
+
+# cperl: the pristine optree of an inlinable sub, CvINLINE. B has no
+# accessor for it: swap it with CvROOT, read it as $cv->ROOT and swap back.
+# True if the new root is not NULL.
+
+bool
+cv_inline_swap(cv)
+    B::OBJ cv;
+  CODE:
+    RETVAL = FALSE;
+    if (SvTYPE(cv) == SVt_PVCV && !CvISXSUB((CV*)cv)) {
+        OP * const root = CvROOT((CV*)cv);
+        CvROOT((CV*)cv) = CvINLINE((CV*)cv);
+        CvINLINE((CV*)cv) = root;
+        RETVAL = CvROOT((CV*)cv) != NULL;
+    }
+  OUTPUT:
+    RETVAL
+
+#endif
+
 #ifdef CVf_EXTERN
 
 # The signature op of a cperl extern sub is no body: it is not run, and its
