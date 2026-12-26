@@ -209,6 +209,17 @@
           crashed when the object was freed.
         * CC: cperl: prototype(\&sub) of a sub with a signature was undef,
           the signature op of the sub was not set.
+        * CC: $x //= 1 with an undef $x which had a value before did not
+          assign.
+        * CC: % has the sign of its right operand as in perl, not as in C:
+          3 % -10 is -7. % and / by zero die, also with use integer,
+          instead of a floating point exception or inf.
+        * CC: a number assigned to a lexical which holds an object destroys
+          it at once: my $o = bless []; $o = 1; called DESTROY later.
+        * C, CC: the packages below main were saved a second time as
+          main::Name with CC -O2. caller and __PACKAGE__ returned
+          main::Name, and a run-time load of PerlIO::scalar, as with
+          open $fh, "<", \$str, failed with: Unknown PerlIO layer "scalar".
         * CC: scalar(keys %h) crashed in pp_padhv with cperl 5.32: the
           unused keys op, which has the targ, was not saved.
         * C: a user-defined property \p{IsMine} in a pattern of another

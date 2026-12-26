@@ -227,11 +227,22 @@ sub double_expr {
   return ( $sval eq '0' and $expr ) ? $expr : $sval;
 }
 
+# A number is stored into the C variable of an untyped lexical, and into its
+# SV later. If the SV holds a reference, the object is destroyed now as in
+# perl: my $o = bless []; $o = 1; called DESTROY at the next write-back.
+sub release_ref {
+  my $obj = shift;
+  return unless ref($obj) eq 'B::Stackobj::Padsv' and $obj->{type} == T_UNKNOWN;
+  return if $obj->{flags} & TEMPORARY or !( $obj->{flags} & VALID_SV );
+  runtime( "if (UNLIKELY(SvROK($obj->{sv}))) sv_unref_flags($obj->{sv}, SV_IMMEDIATE_UNREF);" );
+}
+
 sub set_int {
   my ( $obj, $expr, $unsigned ) = @_;
   $obj->flush_store;
   my $sval = int_expr($expr);
   runtime("$obj->{iv} = $sval;");
+  $obj->release_ref;    # after the expression, which may read the SV
   $obj->{flags} &= ~( VALID_SV | VALID_NUM );
   $obj->{flags} |= VALID_INT | SAVE_INT;
   $obj->{flags} |= VALID_UNSIGNED if $unsigned;
@@ -242,6 +253,7 @@ sub set_double {
   $obj->flush_store;
   my $sval = double_expr($expr);
   runtime("$obj->{nv} = $sval;");
+  $obj->release_ref;
   $obj->{flags} &= ~( VALID_SV | VALID_INT );
   $obj->{flags} |= VALID_NUM | SAVE_NUM;
 }

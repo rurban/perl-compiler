@@ -846,7 +846,9 @@ PP(pp_aelem_nolval)
 # cop of an earlier statement, "in next statement".
 sub runtime {
   # only the inlined ops, on C variables or with the sv macros, leave no temps
-  $tmps_dirty ||= grep { /\(aTHX|mortal|\bPP_|\bDOOP\b|call_/ } @_;
+  $tmps_dirty ||= grep {
+    /\b(?!cc_)[A-Za-z_]\w*\(aTHX|op_ppaddr|mortal|\bPP_|\bDOOP\b|call_/
+  } @_;
   if ( $compile_op and $curcop and grep { /\bSv[INU]Vx?\(/ } @_ ) {
     my $op = $compile_op;
     undef $compile_op;    # not for the lines written here
@@ -3838,6 +3840,50 @@ direct_mod(IV left, IV right)
     return right_neg ? (IV)((UV)0 - ans) : (IV)ans;
 }
 EOT
+  $c .= <<'EOT' if $direct_helper{cc_mod};
+
+/* pp_modulo of two integers */
+static IV
+cc_mod(pTHX_ IV left, IV right)
+{
+    if (!right)
+	Perl_croak(aTHX_ "Illegal modulus zero");
+    return direct_mod(left, right);
+}
+EOT
+  $c .= <<'EOT' if $direct_helper{cc_div};
+
+/* pp_divide of two numbers */
+PERL_STATIC_INLINE NV
+cc_div(pTHX_ NV left, NV right)
+{
+    if (UNLIKELY(right == 0.0))
+	Perl_croak(aTHX_ "Illegal division by zero");
+    return left / right;
+}
+EOT
+  $c .= <<'EOT' if $direct_helper{cc_idiv};
+
+/* pp_i_divide */
+static IV
+cc_idiv(pTHX_ IV left, IV right)
+{
+    if (!right)
+	Perl_croak(aTHX_ "Illegal division by zero");
+    return right == -1 ? (IV)(0 - (UV)left) : left / right;
+}
+EOT
+  $c .= <<'EOT' if $direct_helper{cc_imod};
+
+/* pp_i_modulo */
+static IV
+cc_imod(pTHX_ IV left, IV right)
+{
+    if (!right)
+	Perl_croak(aTHX_ "Illegal modulus zero");
+    return right == -1 ? 0 : left % right;
+}
+EOT
   return $c;
 }
 
@@ -5706,8 +5752,12 @@ sub pp_dorassign {
   my $sv  = pop @stack;
   write_back_stack();
   save_or_restore_lexical_state($$next);
-  runtime( sprintf( "PUSHs(%s); if (%s && SvANY(%s)) goto %s;\t/* dorassign */",
-                    $sv->as_sv, $sv->as_sv, $sv->as_sv, label($next)) ) if $sv;
+  # defined as in pp_dorassign: SvANY was true for any SV which had a value
+  # before, so $x = undef; $x //= 1; left it undef. And without a stack
+  # object, as with an element, it always assigned.
+  runtime( sprintf( "PUSHs(%s);", $sv->as_sv ) ) if $sv;
+  runtime( sprintf( "sv = TOPs; SvGETMAGIC(sv); if (SvOK(sv)) goto %s;\t/* dorassign */",
+                    label($next) ) );
   return $op->other;
 }
 
@@ -6875,8 +6925,30 @@ BEGIN {
   my $plus_op     = infix_op("+");
   my $minus_op    = infix_op("-");
   my $multiply_op = infix_op("*");
-  my $divide_op   = infix_op("/");
-  my $modulo_op   = infix_op("%");
+  # with the die for a zero: inf in C, and a SIGFPE with use integer
+  my $divide_op   = sub {
+    $direct_helper{cc_div} = 1;
+    "cc_div(aTHX_ $_[0], $_[1])";
+  };
+  my $i_divide_op = sub {
+    $direct_helper{cc_idiv} = 1;
+    "cc_idiv(aTHX_ $_[0], $_[1])";
+  };
+  # as pp_modulo with the sign of the right operand, and pp_i_modulo with
+  # the one of C. Both die with a zero, which is a SIGFPE in C.
+  my $modulo_op   = sub {
+    $direct_helper{mod} = $direct_helper{cc_mod} = 1;
+    "cc_mod(aTHX_ $_[0], $_[1])";
+  };
+  my $i_modulo_op = sub {
+    $direct_helper{cc_imod} = 1;
+    "cc_imod(aTHX_ $_[0], $_[1])";
+  };
+  my $modulo = sub {
+    my ( $op, $operator ) = @_;
+    $curcop->write_back if $curcop and $curcop->[0];    # the line of the die
+    int_binop( $op, $operator );
+  };
   my $lshift_op   = infix_op("<<");
   my $rshift_op   = infix_op(">>");
   my $urshift_op  = sub { "(UV)($_[0]) >> $_[1]" };
@@ -6902,9 +6974,12 @@ BEGIN {
   sub pp_add      { numeric_binop( $_[0], $plus_op ) }
   sub pp_subtract { numeric_binop( $_[0], $minus_op ) }
   sub pp_multiply { numeric_binop( $_[0], $multiply_op ) }
-  sub pp_divide   { numeric_binop( $_[0], $divide_op ) }
+  sub pp_divide   {
+    $curcop->write_back if $curcop and $curcop->[0];    # the line of the die
+    numeric_binop( $_[0], $divide_op );
+  }
 
-  sub pp_modulo      { int_binop( $_[0], $modulo_op ) }    # differs from perl's
+  sub pp_modulo      { $modulo->( $_[0], $modulo_op ) }
   # http://perldoc.perl.org/perlop.html#Shift-Operators:
   # If use integer is in force then signed C integers are used,
   # else unsigned C integers are used.
@@ -6917,8 +6992,8 @@ BEGIN {
   sub pp_i_add       { int_binop( $_[0], $plus_op ) }
   sub pp_i_subtract  { int_binop( $_[0], $minus_op ) }
   sub pp_i_multiply  { int_binop( $_[0], $multiply_op ) }
-  sub pp_i_divide    { int_binop( $_[0], $divide_op ) }
-  sub pp_i_modulo    { int_binop( $_[0], $modulo_op ) }
+  sub pp_i_divide    { $modulo->( $_[0], $i_divide_op ) }
+  sub pp_i_modulo    { $modulo->( $_[0], $i_modulo_op ) }
 
   sub pp_eq { bool_numeric_binop( $_[0], $eq_op ) }
   sub pp_ne { bool_numeric_binop( $_[0], $ne_op ) }

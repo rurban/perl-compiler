@@ -9654,7 +9654,11 @@ sub walk_syms {
   return if $dumped_package{$package};
   warn "walk_syms $package\n" if $debug{pkg} and $verbose;
   $dumped_package{$package} = 1;
-  walksymtable( \%{$package.'::'}, "savecv", sub { 1 }, $package.'::' );
+  # main without prefix: its packages were saved as main::PQR, and a stash
+  # which is first created by that name keeps it: caller returned the
+  # package main::PQR (comp/package.t with B::CC -O2)
+  walksymtable( \%{$package.'::'}, "savecv", sub { 1 },
+                $package eq 'main' ? '' : $package.'::' );
 }
 
 # simplified walk_syms
