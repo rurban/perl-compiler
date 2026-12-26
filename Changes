@@ -196,6 +196,15 @@
         * CC: fixed more compiler dies: a global aelemfast with OPf_SPECIAL,
           a method call without a name, cperl "Invalid script" with unicode
           package names of several scripts.
+        * CC: next, last or redo LABEL in a sub, to a loop or block of its
+          caller, continues there in the compiled code: the skip() of
+          test.pl with last SKIP. Before the rest of the caller was run by
+          the run-loop, which crashed with a s///e or a sort block in it.
+        * CC: grep, map and format lines do not change their ops anymore.
+          They crashed when they were run by the run-loop, and a die in a
+          format recursed endlessly for its line number.
+        * CC: any sub as destructor: an anon sub assigned to *DESTROY
+          crashed when the object was freed.
         * CC: scalar(keys %h) crashed in pp_padhv with cperl 5.32: the
           unused keys op, which has the targ, was not saved.
         * C: a user-defined property \p{IsMine} in a pattern of another

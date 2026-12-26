@@ -426,7 +426,7 @@ my $know_op       = 0;	# Set when C variable op already holds the right op
 			# (from an immediately preceding DOOP(ppname)).
 my $compile_op;		# the op which is compiled now, for its warnings
 my $OP_CUSTOM = B::opnumber('custom');
-my $cc_null_op;		# the op_next of the fake op of a DESTROY or AUTOLOAD
+my $cc_null_op;		# the op_next of the fake op of a sub
 my ( $scope_exit, $after_scope_exit );	# leave, leaveloop or leavetry was compiled
 my $curcop;		# the cop of the statement, written to PL_curcop when needed
 my $errors        = 0;	# Number of errors encountered
@@ -849,7 +849,7 @@ sub runtime {
     $curcop->write_back if $curcop->[0];
     if ( !$know_op and $$op ) {
       push_runtime( "\tPL_op = " . $op->save . ";" );
-      $know_op = 1;
+      $know_op = 2;    # this inlined op, not the next one as after a doop
     }
     $compile_op = $op;
   }
@@ -916,16 +916,13 @@ sub cc_queue {
     $flow_cv{$$root} = curcv if $opt_type_infer and @pl;
     push( @cc_todo, [ $name, $root, $start, ( @pl ? @pl : @padlist ) ] );
   }
-  my $fakeop_next = 0;
-  # also an AUTOLOAD, which is called for a missing DESTROY (comp/our.t)
-  if ($name =~ /^pp_sub_.*(?:DESTROY|AUTOLOAD)(?:_\d+)?$/) {
-    # curse in sv_clean_objs() checks ->op_next->op_type for an empty
-    # sub, and with a pushmark the type of the op after it. A null op of
-    # our own, the ops of the sub may not be linked.
-    $cc_null_op ||= B::FAKEOP->new( "next" => 0, ppaddr => 'NULL' )->save;
-    $fakeop_next = $cc_null_op;
-  }
-  my $fakeop = B::FAKEOP->new( "next" => $fakeop_next, ppaddr => $name );
+  # curse checks CvSTART->op_next->op_type of a destructor for an empty sub,
+  # and with a pushmark the type of the op after it. Any sub can be one: a
+  # DESTROY, an AUTOLOAD for a missing DESTROY (comp/our.t), or an anon sub
+  # assigned to *DESTROY (op/sub.t). So a null op of our own as op_next, the
+  # ops of the sub may not be linked.
+  $cc_null_op ||= B::FAKEOP->new( "next" => 0, ppaddr => 'NULL' )->save;
+  my $fakeop = B::FAKEOP->new( "next" => $cc_null_op, ppaddr => $name );
   $start = $fakeop->save;
   debug "cc_queue: name $name returns $start\n" if $debug{queue};
   return $start;
@@ -7140,13 +7137,45 @@ sub pp_entersub {
   $op->first->save if $op->can('first') and ${$op->first} and $op->first->type;
   # sometimes needs an additional check
   my $ck_next = ${$op->next} ? "PL_op != ($sym)->op_next && " : "";
-  runtime("while ($ck_next PL_op != (OP*)0 ){",
+  # The sub may leave a labelled loop or block of this function with next,
+  # last or redo LABEL, as the skip() of test.pl with last SKIP. It returns
+  # the op to continue with: jump to it, instead of running the rest of the
+  # function in the loop below. There the ops which we changed for the
+  # compiled code, as the replacement of a s///e, crashed (op/sprintf.t).
+  my ( @targets, %target_seen );
+  if ($ck_next) {
+    for my $cx ( reverse @cxstack ) {
+      next if CxTYPE_no_LOOP($cx) or !$cx->{label};
+      for my $t ( $cx->{lastop} ? $cx->{lastop}->next : undef, $cx->{nextop}, $cx->{redoop} ) {
+        next if !$t or !$$t or $$t == ${ $op->next } or $target_seen{$$t}++;
+        push @targets, [ $t, $t->save ];
+      }
+    }
+  }
+  my $ck_targets = join '', map { sprintf( "PL_op != (OP*)%s && ", $_->[1] ) } @targets;
+  runtime("while ($ck_next$ck_targets PL_op != (OP*)0 ){",
           "\tPL_op = (*PL_op->op_ppaddr)(aTHX);",
           "\tSPAGAIN;}");
   runtime("if (!PL_op && cxstack_ix < cxix_entersub) { PUTBACK; return NULL; }}")
     if $ck_next;
   $know_op = 0;
   invalidate_lexicals( REGISTER | TEMPORARY );
+  if (@targets) {
+    runtime( sprintf( "if (PL_op != (%s)->op_next) {", $sym ) );
+    for (@targets) {
+      my ( $t, $tsym ) = @$_;
+      # the loads for the state at the label only in its branch
+      my @flags = map { ref($_) ? $_->{flags} : undef } @pad;
+      push( @bblock_todo, $t );
+      runtime( sprintf( "if (PL_op == (OP*)%s) {", $tsym ) );
+      save_or_restore_lexical_state($$t);
+      runtime( sprintf( "goto %s; }", label($t) ) );
+      for my $i ( 0 .. $#pad ) {
+        $pad[$i]->{flags} = $flags[$i] if ref $pad[$i];
+      }
+    }
+    runtime("}");
+  }
   # B::C::check_entersub($op);
   return $op->next;
 }
@@ -7169,8 +7198,10 @@ sub pp_formline {
   write_back_stack()    unless $skip_stack{$ppname};
   my $sym = doop($op);
 
-  # See comment in pp_grepwhile to see why!
-  $init->add("((LISTOP*)$sym)->op_first = $sym;");
+  # pp_formline returns its op_first to repeat a ~~ line. It is saved, so
+  # not NULL. Not patched to the op itself: closest_cop, for the line of a
+  # die, walks the kids and recursed endlessly (uni/write.t).
+  $op->first->save;
   runtime("if (PL_op == ((LISTOP*)($sym))->op_first) {");
   save_or_restore_lexical_state( ${ $op->first } );
   runtime( sprintf( "goto %s;", label( $op->first ) ),
@@ -7408,13 +7439,14 @@ sub pp_grepwhile {
   my $sym = doop($op);
 
   # pp_grepwhile can return either op_next or op_other and we need to
-  # be able to distinguish the two at runtime. Since it's possible for
-  # both ops to be "inlined", the fields could both be zero. To get
-  # around that, we hack op_next to be our own op (purely because we
-  # know it's a non-NULL pointer and can't be the same as op_other).
-  $init->add("((LOGOP*)$sym)->op_next = $sym;");
+  # be able to distinguish the two at runtime. Both ops are saved, so the
+  # fields are not zero. The op_next was patched to the op itself before:
+  # then the op looped endlessly when it was run by the run-loop, after a
+  # die or a dynamic next (op/state.t, op/sprintf.t).
+  $op->other->save;
+  $next->save if $$next;
   save_or_restore_lexical_state($$next);
-  runtime( sprintf( "if (PL_op == ($sym)->op_next) goto %s;", label($next) ) );
+  runtime( sprintf( "if (PL_op != ((LOGOP*)$sym)->op_other) goto %s;", label($next) ) );
   $know_op = 0;
   return $op->other;
 }
@@ -7838,6 +7870,9 @@ sub compile_op {
   # for pp_nextstate: was the op before it the end of a block?
   $after_scope_exit = $scope_exit;
   $scope_exit = $ppname =~ /^pp_leave(?:loop|try)?$/ ? 1 : 0;
+  # PL_op is the inlined op before, which was written for its numeric
+  # conversion: pp_match was called with the add before it (op/coresubs.t)
+  $know_op = 0 if $know_op == 2;
   if ( defined(&$ppname) and ( %native_op or %args_elem or !$native_pp{$ppname} ) ) {
     $know_op = 0;
     $compile_op = $op;
