@@ -55,14 +55,15 @@ since then.
       `lib/integer`, `lib/overloading`, `op/attrs`, `op/gmagic`,
       `op/inccode`, `op/incfilter`, `op/infnan`, `op/lvref`, `op/magic`,
       `op/leaky-magic`, `op/method`, `op/multi`, `op/class`,
-      `op/classnative`, `op/extern`, `comp/require`, `op/hash`, and the
-      rest of the TESTS and PLAN groups.
+      `comp/require`, `op/hash`, and the rest of the TESTS and PLAN
+      groups. (`op/classnative` and `op/extern` pass since b0c16c31.)
 - [ ] The background runs stopped twice before the end of their list. Find
       out why, or resume them.
 
 ### B::C -O3 (`C-COMPILED`)
 
-`known_errors_cperl.txt` has 27 entries, 11 of them COMPAT.
+`known_errors_cperl.txt` has 22 entries, 11 of them COMPAT: full run with
+`cperl5.32.0d-nt-nolto@fe455e15`, 524 of 546 pass.
 
 - [ ] `lib/inline` 49, 50 and `op/symbolcache` 5: a run-time `undef &sub`
       or redefinition does not reach the direct call sites.
@@ -70,12 +71,12 @@ since then.
 - [ ] `op/write` 578.
 - [ ] `comp/form_scope` 14.
 - [ ] `lib/DB` 12, 23.
+- [ ] `re/pat_advanced`: plan not reached.
 - [ ] `op/leaky-magic` 1, `op/magic` 105.
 - [ ] `uni/greek`, `uni/latin2`: `use encoding`.
-- [ ] Unsupported cperl features: `op/classnative`, `op/extern`,
-      `op/externmini`.
-- [ ] `op/universal` 142 and `op/method` 206 fail with the installed cperl
-      itself (cperl #477, #470). Recheck with a fixed cperl.
+- [x] cperl ffi: `op/classnative`, `op/extern`, `op/externmini` pass
+      (10e94c5a, db2198db, b0c16c31). `:nativeconv()` is not saved.
+- [x] `op/universal` and `op/method` pass with cperl fe455e15.
 
 ### Bytecode
 
