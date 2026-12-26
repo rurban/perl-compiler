@@ -1,0 +1,122 @@
+# TODO
+
+Open items of the `agentzh-port` branch, for 1.58_04. The older wishlist is
+in `Todo`, the hostile blocks of the agentzh corpus in `t/agentzh/TODO`.
+
+Tests run only with the perls without LTO: `perl5.44.0-nt` and
+`cperl5.32.0-nt.old`.
+
+## Core tests, cperl 5.32 (`t/CORE/v5.32c`)
+
+### B::CC -O2 (`CC-COMPILED`)
+
+First full run: 386 of 546 pass. The 160 failures are rerun with the fixes
+since then.
+
+- [ ] Finish the rerun of the 160 failures, and write
+      `CC-COMPILED/known_errors_cperl.txt` from it, with a reason for each
+      entry. The committed file is from the first run and lists tests which
+      pass now.
+- [ ] Run `t/cc.t`, `t/cc_o2.t` and `t/cc_infer.t` with cperl. They were only
+      run with 5.44.
+- [ ] Large integers: `opbasic/arith`, `opbasic/cmp`, `op/64bitint`. CC
+      compares and adds as doubles, and counts typed ints wrapping:
+      `18446744073709551615 <=> 18446744073709551614` and `++` at IV_MAX are
+      wrong. Decide: keep as documented deviation, or call the perl ops for
+      untyped values.
+- [ ] `goto LABEL`: `op/goto` crashes in `S_dofindlabel`, `comp/decl` dies
+      with "Can't find label". The op tree of the sub is not saved, only
+      the executed ops.
+- [ ] `op/alarm` 2: a 3 second alarm fires after 6. No `PERL_ASYNC_CHECK`
+      in the inlined loops and branches.
+- [ ] `op/die_keeperr` 8-18: "(in cleanup)" warning of a die in DESTROY is
+      missing.
+- [ ] `comp/fold` 10, 30: missing warn hook, `1 + undef_constant` outside
+      of the warnings scope.
+- [ ] `op/caller` 14, 25: deleted subroutine name, `main::foo@`.
+- [ ] `op/kvaslice` 10, 12, 13, 28, 29 and `op/kvhslice`: warning "better
+      written as" and wrong counts.
+- [ ] `op/hashassign` 219-222.
+- [ ] `op/coretypes` 56, 64: inherited `""` overload with a typed arg.
+- [ ] `comp/parser` 222: line number inside `qq/<newline>${...}/`.
+- [ ] `op/sub` 62 "simple sub stored as CV in stash", and one more.
+- [ ] `op/sort` 153 "sort sub refcnt", and 3 more.
+- [ ] `op/bless` 110, 121.
+- [ ] `op/switch`: crash in `pp_leavegiven`.
+- [ ] `uni/class`: crash in `sv_setsv_flags`, a user-defined property sub
+      called from the regex compiler.
+- [ ] `op/method-combinations`: "disallowed key 'overlay' in the restricted
+      hash %B::" while compiling. COMPAT with B::C.
+- [ ] Overloaded operands: the inlined arithmetic ignores overloading.
+- [ ] Not looked at yet, from the first run: `op/eval` (signal),
+      `op/taint`, `op/utftaint`, `mro/basic_utf8`, `lib/inline`,
+      `lib/locale`, `lib/perl5db`, `lib/overload`, `uni/normalize` (stray
+      `\311` in the C code), `uni/fold`, `lib/Internals`, `lib/Symbol`,
+      `lib/integer`, `lib/overloading`, `op/attrs`, `op/gmagic`,
+      `op/inccode`, `op/incfilter`, `op/infnan`, `op/lvref`, `op/magic`,
+      `op/leaky-magic`, `op/method`, `op/multi`, `op/class`,
+      `op/classnative`, `op/extern`, `comp/require`, `op/hash`, and the
+      rest of the TESTS and PLAN groups.
+- [ ] The background runs stopped twice before the end of their list. Find
+      out why, or resume them.
+
+### B::C -O3 (`C-COMPILED`)
+
+`known_errors_cperl.txt` has 27 entries, 11 of them COMPAT.
+
+- [ ] `lib/inline` 49, 50 and `op/symbolcache` 5: a run-time `undef &sub`
+      or redefinition does not reach the direct call sites.
+- [ ] `re/overload` 86.
+- [ ] `op/write` 578.
+- [ ] `comp/form_scope` 14.
+- [ ] `lib/DB` 12, 23.
+- [ ] `op/leaky-magic` 1, `op/magic` 105.
+- [ ] `uni/greek`, `uni/latin2`: `use encoding`.
+- [ ] Unsupported cperl features: `op/classnative`, `op/extern`,
+      `op/externmini`.
+- [ ] `op/universal` 142 and `op/method` 206 fail with the installed cperl
+      itself (cperl #477, #470). Recheck with a fixed cperl.
+
+### Bytecode
+
+- [ ] Run the core tests with the Bytecode backend, and fix what shows up.
+
+## Core tests, perl 5.44 (`t/CORE/v5.44`)
+
+- [ ] Full run of `C-COMPILED`, fix the failures, write `known_errors`.
+- [ ] Full run of `CC-COMPILED`, same.
+- [ ] Bytecode, same.
+
+## agentzh port
+
+- [ ] Continue the port topic by topic, Bytecode first, then C.
+- [ ] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
+- [ ] `t/agentzh/bytecode.t`: 144 TODO blocks fail with 5.44, 133 with
+      cperl.
+- [ ] To clear with Yichun: the cperl breakage in his fork, the license
+      lines, the ByteLoader format version, the git history.
+
+## ByteLoader
+
+- [ ] Bump the bytecode format version: there are new instructions since
+      1.58_03.
+
+## B::CC
+
+- [ ] `-O1`, `-ffreetmps-each-bblock`: still delays FREETMPS to the end of
+      the basic block, so an object held by a temp is destroyed late
+      there. `-O2` was fixed.
+- [ ] The global `dJMPENV;` printed by `C.pm` is unused since the per-eval
+      JMPENV.
+- [ ] `%need_curcop` is redundant: `doop` always writes `PL_curcop`.
+- [ ] `O.pm`: STDOUT layers set in BEGIN are lost with `-q` and `-qq`.
+
+## Before the release
+
+- [ ] Rerun `t/programs.t`, `t/bytecode.t` and `t/agentzh/bytecode.t` with
+      both perls after the last batches.
+- [ ] Benchmarks with the LTO perls, at a load below 2. Check that the
+      FREETMPS, division and modulo changes of CC cost nothing measurable.
+- [ ] README: report the benchmarks. Tables without the `-nt-lto` suffix,
+      without the threaded perl, without empty cells.
+- [ ] Blog post, with the credit to Stalin for the flow analysis.

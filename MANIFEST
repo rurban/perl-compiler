@@ -64,6 +64,7 @@ Stash/Makefile.PL
 Stash/Stash.pm
 Stash/Stash.xs
 TESTS
+TODO.md
 Todo
 bytecode.pl
 cc_runtime.h
