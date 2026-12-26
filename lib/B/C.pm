@@ -9786,10 +9786,15 @@ sub walksymtable {
           next;
         }
       }
+      # $ref is a copy of the glob: it shares the GP, and a GV saved now
+      # got its GvREFCNT. With GvREFCNT > 1 an assignment of a sub to the
+      # glob does not invalidate the method cache of its package.
+      $ref = undef;
       if (svref_2object(\*$sym)->NAME ne "main::" && $sym ne "<none>::" && &$recurse($sym)) {
         walksymtable(\%$fullname, $method, $recurse, $sym);
       }
     } else {
+      $ref = undef;
       # in two statements: the temp \*glob is freed before the GV is saved
       # with its REFCNT (#197)
       # The glob of the stash for *! *+ *-: looking it up by name loads
