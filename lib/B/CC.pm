@@ -218,7 +218,8 @@ Omits generating code for handling perl's tainting mechanism.
 
 Add PERL_ASYNC_CHECK after every op as in the old Perl runloop before 5.13.
 Without it the signals are checked in the ops which do it themselves,
-and after every inlined C<and>, C<or> and C<unstack>, so in every loop.
+and after every inlined C<nextstate>, C<and>, C<or>, C<cond_expr> and
+C<unstack>, so with every statement and in every loop, as perl does.
 
 perl "Safe signals" check the state of incoming signals after every op.
 See L<http://perldoc.perl.org/perlipc.html#Deferred-Signals-(Safe-Signals)>
@@ -8055,11 +8056,13 @@ sub compile_bblock {
   do {
     my $name = $op->name;
     $op = compile_op($op);
-    # Since 5.13 the ops check for signals themselves. But and, or and
-    # unstack are inlined: a loop without a pp call never saw its alarm.
+    # Since 5.13 the ops check for signals themselves. But and, or, unstack,
+    # nextstate and cond_expr are inlined: a loop without a pp call never
+    # saw its alarm, and the handler of a signal which interrupted a sleep
+    # ran statements later (op/sigsystem.t).
     if ( $opt_slow_signals
       or ( $] < 5.013 ? ( $$op and $async_signals{ $op->name } )
-                      : $name =~ /^(?:and|or|unstack)\z/ ) ) {
+                      : $name =~ /^(?:and|or|unstack|nextstate|cond_expr)\z/ ) ) {
       runtime("if (UNLIKELY(PL_sig_pending)) { PUTBACK; PERL_ASYNC_CHECK(); SPAGAIN; }");
     }
   } while ( defined($op) && $$op && !exists( $leaders->{$$op} ) );
