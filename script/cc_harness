@@ -185,6 +185,10 @@ $ccflags .= " --no-warn"
 $ccflags .= " -DHAVE_INDEPENDENT_COMALLOC" if $B::C::Config::have_independent_comalloc;
 $ccflags .= $B::C::Config::extra_cflags;
 
-my $cccmd = "$Config{cc} $ccflags -I$coredir @ARGV $linkargs";
+# The -I of the caller before CORE: the cc_runtime.h of a B-C build dir
+# and not the installed one.
+my @inc = grep { /^-I./ } @ARGV;
+@ARGV = grep { !/^-I./ } @ARGV;
+my $cccmd = "$Config{cc} $ccflags @inc -I$coredir @ARGV $linkargs";
 print "$cccmd\n" unless $quiet;
 exec $cccmd;

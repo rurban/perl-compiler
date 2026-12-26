@@ -230,8 +230,14 @@
         * CC: << and >> as in perl: a count of 64 or more gives 0, a
           negative count shifts the other way, and << is signed with use
           integer. 1 << 64 was 1.
-        * CC: signals are checked in every loop, after the inlined and, or
-          and unstack. A loop without a call never saw its alarm.
+        * CC: signals are checked with every statement and in every loop,
+          after the inlined nextstate, and, or, cond_expr and unstack, as
+          perl does. A loop without a call never saw its alarm, and the
+          handler of a signal which interrupted a sleep ran too late.
+        * CC: ++ is only inlined for a plain IV, as pp_preinc. A tied
+          scalar was not fetched, IV_MAX wrapped, a readonly value changed.
+        * cc_harness: the -I of the caller come before CORE, for the
+          cc_runtime.h of a build dir instead of an installed one.
         * C: the stash entry of a sub without a glob is the SV of the ops
           which call it, as in perl: undef *name, local *name and a
           redefinition at run-time reach the direct calls.

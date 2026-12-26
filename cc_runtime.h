@@ -29,11 +29,14 @@
         !((mg=mg_find(left, 't')) && mg->mg_len & 1)))\
         TAINT_NOT
 
+/* As pp_preinc: only a plain IV is incremented inline. Not a tied or
+   otherwise magical value (the cached IOK skipped its FETCH), not
+   IV_MAX, a UV, a reference or a readonly value. */
 #define PP_PREINC(sv) do {	\
-	if (SvIOK(sv)) {	\
+	if ((SvFLAGS(sv) & (SVf_THINKFIRST|SVs_GMG|SVf_IVisUV|SVf_IOK|SVf_NOK \
+                            |SVf_POK|SVp_NOK|SVp_POK|SVf_ROK)) == SVf_IOK \
+            && SvIVX(sv) != IV_MAX)	\
             ++SvIVX(sv);	\
-	    SvFLAGS(sv) &= ~(SVf_NOK|SVf_POK|SVp_NOK|SVp_POK); \
-	}			\
 	else			\
 	    sv_inc(sv);		\
 	SvSETMAGIC(sv);		\

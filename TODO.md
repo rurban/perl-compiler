@@ -60,7 +60,17 @@ since then.
       with "Can't find label". The op tree of the sub is not saved, only
       the executed ops.
 - [x] `op/alarm`: passes 5 of 5 since 6c6736e1, signals are checked after
-      the inlined `and`, `or` and `unstack`.
+      the inlined `and`, `or` and `unstack`. Now also after `nextstate`
+      and `cond_expr`, for `op/sigsystem`.
+- [x] Pass now: `mro/c3_with_overload`, `mro/overload_c3`,
+      `mro/overload_dfs`, `mro/vulcan_c3`, `op/coretypes` (the `@ISA` of
+      all packages is saved), `mro/pkg_gen` (GvREFCNT), `op/repeat` and
+      `op/sub_lval` (set magic of an inlined op-assign),
+      `op/tie_fetch_count` (`PP_PREINC`), `op/sigsystem`, `uni/normalize`
+      compiles (ASCII function names; 12078 `NAME_HEK` of a sub stays).
+- [ ] A lexical kept in a C variable is written back only before a call.
+      Magic runs perl code without one: `my $n; sub FETCH { $n++ }`,
+      `$n = 0; ++$tied; print $n` prints 0. At all levels.
 - [ ] `op/die_keeperr` 8-18: "(in cleanup)" warning of a die in DESTROY is
       missing.
 - [ ] `comp/fold` 10, 30: missing warn hook, `1 + undef_constant` outside
@@ -69,7 +79,6 @@ since then.
 - [ ] `op/kvaslice` 10, 12, 13, 28, 29 and `op/kvhslice`: warning "better
       written as" and wrong counts.
 - [ ] `op/hashassign` 219-222.
-- [ ] `op/coretypes` 56, 64: inherited `""` overload with a typed arg.
 - [ ] `comp/parser` 222: line number inside `qq/<newline>${...}/`.
 - [ ] `op/sub` 62 "simple sub stored as CV in stash", and one more.
 - [ ] `op/sort` 153 "sort sub refcnt", and 3 more.
