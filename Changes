@@ -235,6 +235,9 @@
         * C: the stash entry of a sub without a glob is the SV of the ops
           which call it, as in perl: undef *name, local *name and a
           redefinition at run-time reach the direct calls.
+        * C: a \N{name} left in a pattern, as with m'\N{name}', is resolved
+          at init with the charnames handler and aliases of its statement.
+          It died with "Unknown charname" for a custom handler or alias.
         * C: cperl: the inline cache CvINLINE of an inlinable sub is saved.
           undef &name disables the inlined calls, and an eval at run-time
           inlines.

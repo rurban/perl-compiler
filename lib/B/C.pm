@@ -1095,6 +1095,66 @@ sub save_fieldinfo {
   return "&$sym";
 }
 
+# The charnames hints of the current statement as C code, which stores them
+# into the HV hh. In the hints of a cop the handler is only the string
+# CODE(0x...): find the sub with this address, a closure is gone.
+sub charnames_hints {
+  my $rhe = $B::C::cop_hints_hash or return;
+  return unless ref $rhe eq 'B::RHE' and $$rhe;
+  my $hints = $rhe->HASH;
+  my $handler = $hints->{charnames} or return;
+  $handler =~ /^CODE\(0x([0-9a-f]+)\)\z/ or return;
+  my $addr = hex $1;
+  my $code;
+  my ( %seen, @todo ) = ();
+  @todo = ('_charnames::', 'main::');
+  no strict 'refs';
+PKG: while ( defined( my $pkg = shift @todo ) ) {
+    next if $seen{$pkg}++;
+    my $stash = \%{$pkg};
+    for my $name ( keys %$stash ) {
+      if ( $name =~ /::\z/ ) {
+        push @todo, ( $pkg eq 'main::' ? '' : $pkg ) . $name if $name ne 'main::';
+        next;
+      }
+      my $entry = $stash->{$name};
+      my $cv = ref \$entry eq 'GLOB' ? *{$entry}{CODE} : ref $entry eq 'CODE' ? $entry : undef;
+      if ( $cv and 0 + $cv == $addr ) { $code = $cv; last PKG }
+    }
+  }
+  return unless $code;
+  my $c = sprintf( "(void)hv_stores(hh, \"charnames\", newRV_inc((SV*)%s));", svref_2object($code)->save );
+  my $newsv = sub {
+    my ( $cval, $vlen, $utf8 ) = strlen_flags( $_[0] );
+    sprintf( "newSVpvn_flags(%s, %s, %s)", $cval, $vlen, $utf8 || 0 );
+  };
+  # _charnames keeps its aliases as hashes in %^H, and for the run-time
+  # also stringified: only these strings are in the hints of the cop.
+  my %stringified = ( charnames_name_aliases => 'charnames_stringified_names',
+                      charnames_ord_aliases  => 'charnames_stringified_ords',
+                      charnames_inverse_ords => 'charnames_stringified_inverse_ords' );
+  for my $key ( sort grep { /^charnames./ } keys %$hints ) {
+    my $val = $hints->{$key};
+    next unless defined $val;
+    my ( $ckey, $klen ) = strlen_flags($key);
+    if ( $val =~ /^[A-Z]+\(0x[0-9a-f]+\)\z/ ) {
+      my $str = $stringified{$key} or next;
+      my @kv = split /,/, defined $hints->{$str} ? $hints->{$str} : '';
+      pop @kv if @kv % 2;
+      $c .= " { HV *al = newHV();";
+      while ( my ( $k, $v ) = splice @kv, 0, 2 ) {
+        my ( $ck, $kl, $kutf8 ) = strlen_flags($k);
+        $c .= sprintf( " (void)hv_store(al, %s, %s%d, %s, 0);", $ck, $kutf8 ? '-' : '', $kl, $newsv->($v) );
+      }
+      $c .= sprintf( " (void)hv_store(hh, %s, %d, newRV_noinc((SV*)al), 0); }", $ckey, $klen );
+    }
+    else {
+      $c .= sprintf( " (void)hv_store(hh, %s, %d, %s, 0);", $ckey, $klen, $newsv->($val) );
+    }
+  }
+  return $c;
+}
+
 sub savestashpv {
   my $name = shift;
   return savestash_flags($name, strlen_flags($name));
@@ -3033,8 +3093,9 @@ sub B::PADOP::save {
 
 sub B::COP::save {
   my ( $op, $level ) = @_;
-  # the package of the statement, for a pattern saved next
+  # the package and the hints of the statement, for a pattern saved next
   $B::C::cop_stashpv = $op->stashpv;
+  $B::C::cop_hints_hash = $PERL510 ? $op->hints_hash : undef;
   my $sym = objsym($op);
   return $sym if defined $sym;
 
@@ -3528,6 +3589,13 @@ sub B::PMOP::save {
           . "PL_curstash = $in_pkg; CopSTASH_set(&PL_compiling, $in_pkg); $regcomp "
           . "PL_curstash = curstash_sav; CopSTASH_set(&PL_compiling, copstash_sav); }"
           if $in_pkg;
+        # A \N{name} left in the pattern, as with m'\N{name}', is resolved by
+        # the regex compiler with the charnames handler of %^H.
+        my $charnames = $qre =~ /\\\\N\{(?!U\+)/ ? charnames_hints() : undef;
+        $regcomp = "{ U32 hints_sav = PL_hints; HV *hh_sav = GvHV(PL_hintgv); "
+          . "HV *hh = GvHV(PL_hintgv) = newHV(); PL_hints |= HINT_LOCALIZE_HH; $charnames $regcomp "
+          . "GvHV(PL_hintgv) = hh_sav; SvREFCNT_dec((SV*)hh); PL_hints = hints_sav; }"
+          if $charnames;
         $initpm->add($regcomp);
       } else {
         $initpm->add

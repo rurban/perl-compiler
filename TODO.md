@@ -103,9 +103,9 @@ since then.
 - [ ] `op/write` 578.
 - [ ] `comp/form_scope` 14.
 - [ ] `lib/DB` 12, 23.
-- [ ] `re/pat_advanced`: dies at start with "Unknown charname 'EVIL'", a
-      regex with a `\N{}` of a custom `use charnames` translator is
-      compiled at init, without `%^H`.
+- [x] `re/pat_advanced` runs: the charnames hints of the statement are
+      restored for a pattern with `\N{name}` compiled at init. 800 and 801
+      stay: the handler EVIL counts its calls, and is called again at init.
 - [ ] `op/leaky-magic` 1, `op/magic` 105.
 - [ ] `uni/greek`, `uni/latin2`: `use encoding`.
 - [x] cperl ffi: `op/classnative`, `op/extern`, `op/externmini` pass
