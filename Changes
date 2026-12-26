@@ -4,6 +4,10 @@
 	and worked quite fine with Perl 5.6 and 5.8.
 
 1.58_04
+        * C, CC: cperl extern subs (ffi), extern sub f() :symbol(), sub f()
+          :native: the C symbol is resolved and the ffi call prepared again
+          at init, with the signature op. \&f was a reference to nothing,
+          and crashed in sv_2cv (op/extern.t, op/externmini.t).
         * t/agentzh: the test programs of agentzh's B-C-1.57_01-20261221
           fork which fail with 1.58_03 on perl 5.44 or cperl 5.32, 287 of
           his 489 blocks, with the still failing backends as TODO.

@@ -1607,6 +1607,7 @@ sub class_accessor {
 # user's name, and stores the hash key in a malloced struct in XSANY.
 # Map their XSUB ptrs via probe accessors and re-create them in init2. #400
 my %cxsa_xsub;
+my $ffi_decl;
 sub cxsa_accessor {
   my ($fullname, $cv) = @_;
   return unless $INC{'Class/XSAccessor.pm'} and defined &Class::XSAccessor::newxs_getter;
@@ -5146,6 +5147,11 @@ sub B::CV::save {
   # XXX TODO need to save the gv stash::AUTOLOAD if exists
   my $root    = $cv->ROOT;
   my $cvxsub  = $cv->XSUB;
+  # cperl extern sub (CVf_EXTERN): its C symbol and ffi_cif are rebuilt in
+  # init2, save it as a sub without body with its padlist and sigop.
+  my $ffi = ($CPERL52 and $CvFLAGS & 0x800000) ? 1 : 0;
+  # B::CV::ROOT returns the CvXFFI pointer of an extern sub
+  ($cvxsub, $root) = (0, bless(\(my $nullroot = 0), "B::NULL")) if $ffi;
   my $isconst;
   { no strict 'subs';
     $isconst = $PERL56 ? 0 : $CvFLAGS & CVf_CONST;
@@ -5347,7 +5353,7 @@ sub B::CV::save {
     }
   }
 
-  if (!$$root && !$cvxsub) {
+  if (!$$root && !$cvxsub && !$ffi) {
     my $reloaded;
     if ($cvstashname =~ /^(bytes|utf8)$/) { # no autoload, force compile-time
       force_heavy($cvstashname);
@@ -5383,7 +5389,7 @@ sub B::CV::save {
       $cvxsub  = $cv->XSUB;
     }
   }
-  if ( !$$root && !$cvxsub ) {
+  if ( !$$root && !$cvxsub && !$ffi ) {
     if ( my $auto = try_autoload( $cvstashname, $cvname ) ) {
       if (ref $auto eq 'B::CV') { # explicit goto or UNIVERSAL
         $root   = $auto->ROOT;
@@ -5556,6 +5562,12 @@ sub B::CV::save {
       }
     }
     warn $fullname."\n" if $debug{sub};
+  }
+  elsif ($ffi) {
+    if ($$padlist) {
+      $padlistsym = $padlist->save($fullname.' :pad', $cv);
+      $init->add( "CvPADLIST($sym) = $padlistsym;" );
+    }
   }
   elsif ($cv->is_named) {
     ;
@@ -5940,8 +5952,13 @@ sub B::CV::save {
     my $sigop = $cv->SIGOP;
     # by address: B::CC saves the op later, with the sub. Without it
     # prototype(\&sub) was undef there (op/signatures.t)
-    $init->add( sprintf( "CvSIGOP(%s) = (UNOP_AUX*)s\\_%x;", $sym, $$sigop ) )
-      if $sigop && $$sigop;
+    # The sigop of an extern sub is not in an optree, it is the only op.
+    if ($ffi and $sigop and $$sigop) {
+      B::C::ffi_sigop_unlink($cv) if defined &B::C::ffi_sigop_unlink;
+      $init->add( sprintf( "CvSIGOP(%s) = (UNOP_AUX*)%s;", $sym, $sigop->save ) );
+    } elsif ($sigop and $$sigop) {
+      $init->add( sprintf( "CvSIGOP(%s) = (UNOP_AUX*)s\\_%x;", $sym, $$sigop ) );
+    }
   }
   # a multi candidate NAME(TYPES): recreate the dispatcher proto under
   # the short name at boot [cperl #16]
@@ -5952,6 +5969,81 @@ sub B::CV::save {
   # method: recreate the proto under NAME at boot [cperl #98]
   elsif ($CPERL52 and $CvFLAGS & 0x80000000 and !$cvxsub and $cvname) {
     $init2->add( sprintf( "Perl_mcomb_add(aTHX_ (CV*)%s);", $sym ) );
+  }
+  if ($ffi) {
+    # The C function by the name of its address, else by its :symbol(), else
+    # by its name. :native($lib) loaded a library. Without a symbol
+    # (miniperl) it stays a null extern sub.
+    my $xffi = $cv->XFFI;
+    my ($symname, $lib) = ($xffi and $$xffi and defined &B::C::ffi_dladdr)
+      ? B::C::ffi_dladdr($$xffi) : ();
+    if ($xffi and $$xffi) {
+      # in libc, libperl or perl itself: found in the compiled program as is
+      undef $lib if defined $lib and ($lib =~ /\blibperl\b|\blibc\.so/
+                                      or (require Cwd and (Cwd::realpath($lib) || $lib) eq Cwd::realpath($^X)));
+      unless ($ffi_decl++) {
+        $decl->add(<<'EOT');
+#ifdef I_DLFCN
+#include <dlfcn.h>
+#endif
+/* cperl extern sub: resolve the C symbol and prepare the ffi call again.
+   By the name of its address at compile-time, else by its name, as the
+   name of an IFUNC implementation may not be found. */
+static void bc_extern_init(pTHX_ CV *cv, const char *addrname, const char *name,
+                           const char *lib) {
+    const char *syms[2];
+    const bool haspv = SvCUR(cv) > 0;
+    int i;
+    syms[0] = addrname; syms[1] = name;
+    for (i = 0; i < 2 && !CvXFFI(cv); i++) {
+        dSP;
+        if (i && strEQ(syms[0], syms[1]))
+            break;
+        /* :symbol() sets the prototype slot, and croaks if set */
+        SvPV_set(cv, NULL);
+        SvCUR_set(cv, 0);
+        SvLEN_set(cv, 0);
+        SvIsCOW_off(cv);
+        CvFFILIB(cv) = 0;
+        CvFFILIB_HANDLE_off(cv);
+#ifdef I_DLFCN
+        if (lib) { /* the library of :native($lib) */
+            void *h = dlopen(lib, RTLD_LAZY|RTLD_GLOBAL);
+            if (h) {
+                CvFFILIB(cv) = PTR2IV(h);
+                CvFFILIB_HANDLE_on(cv);
+            }
+        }
+#endif
+        ENTER;
+        SAVETMPS;
+        PUSHMARK(SP);
+        mXPUSHs(newRV_inc((SV*)cv));
+        mXPUSHs(newSVpvf("symbol(%s)", syms[i]));
+        PUTBACK;
+        call_pv("attributes::_modify_attrs", G_DISCARD);
+        FREETMPS;
+        LEAVE;
+    }
+    if (!haspv) {
+        SvPV_set(cv, NULL);
+        SvCUR_set(cv, 0);
+        SvIsCOW_off(cv);
+    }
+}
+EOT
+      }
+      # :symbol(NAME) is kept in the prototype slot, without SVf_POK
+      my $name = ($cv->CUR and defined $cv->PVX) ? $cv->PVX : ($cv->is_named ? $cv->NAME_HEK : $cvname);
+      $name =~ s/^.*:://;
+      $symname = $name unless defined $symname;
+      $init->add( sprintf( "CvXFFI(%s) = NULL; CvFFILIB(%s) = 0;", $sym, $sym ) );
+      $init2->add( sprintf( "bc_extern_init(aTHX_ (CV*)%s, %s, %s, %s);", $sym,
+                            cstring($symname), cstring($name),
+                            defined $lib ? cstring($lib) : 'NULL' ) );
+    } else {
+      $init->add( sprintf( "CvXFFI(%s) = NULL; CvFFILIB(%s) = 0;", $sym, $sym ) );
+    }
   }
   return $sym;
 }

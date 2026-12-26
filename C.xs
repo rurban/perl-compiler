@@ -1,7 +1,13 @@
 #define PERL_NO_GET_CONTEXT
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* dladdr */
+#endif
 #include <EXTERN.h>
 #include <perl.h>
 #include <XSUB.h>
+#if defined(HAS_DLADDR) && defined(I_DLFCN)
+#include <dlfcn.h>
+#endif
 
 #ifdef __cplusplus
 /* Static OP* initialization 2x */
@@ -1237,6 +1243,41 @@ is_offset(sv)
 #endif
 
 MODULE = B__C		PACKAGE = B::C
+
+#ifdef CVf_EXTERN
+
+# The signature op of a cperl extern sub is no body: it is not run, and its
+# op_next points into the freed ops of the declaration. Unlink it before
+# it is saved.
+
+void
+ffi_sigop_unlink(cv)
+    B::OBJ cv;
+  CODE:
+    if (SvTYPE(cv) == SVt_PVCV && CvEXTERN((CV*)cv) && CvSIGOP((CV*)cv))
+        CvSIGOP((CV*)cv)->op_next = NULL;
+
+#endif
+
+#if defined(HAS_DLADDR) && defined(I_DLFCN)
+
+# The symbol name and the shared object of the C function of a cperl
+# extern sub, CvXFFI, to resolve it again in the compiled program.
+
+void
+ffi_dladdr(addr)
+    UV addr;
+  PPCODE:
+  {
+    Dl_info info;
+    if (addr && dladdr(INT2PTR(void*, addr), &info) && info.dli_sname
+        && info.dli_saddr == INT2PTR(void*, addr)) {
+        mXPUSHs(newSVpv(info.dli_sname, 0));
+        mXPUSHs(info.dli_fname ? newSVpv(info.dli_fname, 0) : newSV(0));
+    }
+  }
+
+#endif
 
 #if PERL_VERSION >= 10
 

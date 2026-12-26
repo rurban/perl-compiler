@@ -2645,7 +2645,8 @@ sub native_functions {
     return unless ref $padlist and $$padlist and $padlist->can('ARRAY');
     my ( $names, @pads ) = $padlist->ARRAY;
     @pads = grep { ref $_ and $$_ and $_->can('ARRAY') } @pads;
-    $root ||= $cv->ROOT;
+    # the ROOT of a cperl extern sub is its C function, CvXFFI
+    $root ||= ( $Config{usecperl} and $cv->CvFLAGS & 0x800000 ) ? undef : $cv->ROOT;
     push @funcs, [ $cv, $root, $names, $pads[0], \@pads, $runs && $root && $$root ];
     foreach my $pad (@pads) {
       $add->( $_, 1 ) for grep { ref $_ and $$_ and $_->isa('B::CV') } $pad->ARRAY;
