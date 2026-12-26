@@ -83,7 +83,12 @@ sub walk_bblocks_obj {
   walk_bblocks( $cv->ROOT, $cv->START );
 }
 
-sub B::OP::mark_if_leader { }
+# unstack jumps back: the head of a loop without loop op and condition,
+# as 1 while 1; had no leader, and compile_bblock of B::CC did not end.
+sub B::OP::mark_if_leader {
+  my $op = shift;
+  mark_leader( $op->next ) if $op->name eq "unstack";
+}
 
 sub B::COP::mark_if_leader {
   my $op = shift;

@@ -7508,6 +7508,9 @@ sub pp_entertry {
   } else {
     push_label($op->other, 'leavetry') if $op->can("other");
   }
+  # The code after the eval, also if its leavetry is not reached, only a
+  # die: eval { 1 while 1 } with an alarm. Its label was not defined.
+  push @bblock_todo, $next if $$next;
   invalidate_lexicals( REGISTER | TEMPORARY );
   return $op->next;
 }
