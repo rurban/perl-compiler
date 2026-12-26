@@ -3874,6 +3874,33 @@ cc_idiv(pTHX_ IV left, IV right)
     return right == -1 ? (IV)(0 - (UV)left) : left / right;
 }
 EOT
+  $c .= <<'EOT' if $direct_helper{cc_shift};
+
+/* pp_left_shift and pp_right_shift */
+PERL_STATIC_INLINE UV
+cc_UV_shift(UV uv, IV shift, bool left)
+{
+    if (shift < 0) {
+	shift = -shift;
+	left = !left;
+    }
+    if (UNLIKELY(shift < 0 || shift >= (IV)(IVSIZE * 8)))
+	return 0;
+    return left ? uv << shift : uv >> shift;
+}
+
+PERL_STATIC_INLINE IV
+cc_IV_shift(IV iv, IV shift, bool left)
+{
+    if (shift < 0) {
+	shift = -shift;
+	left = !left;
+    }
+    if (UNLIKELY(shift < 0 || shift >= (IV)(IVSIZE * 8)))
+	return iv < 0 && !left ? -1 : 0;
+    return left ? (IV)((UV)iv << shift) : iv >> shift;
+}
+EOT
   $c .= <<'EOT' if $direct_helper{cc_imod};
 
 /* pp_i_modulo */
@@ -6950,9 +6977,20 @@ BEGIN {
     $curcop->write_back if $curcop and $curcop->[0];    # the line of the die
     int_binop( $op, $operator );
   };
-  my $lshift_op   = infix_op("<<");
-  my $rshift_op   = infix_op(">>");
-  my $urshift_op  = sub { "(UV)($_[0]) >> $_[1]" };
+  # as S_uv_shift and S_iv_shift of pp.c: a negative count shifts the other
+  # way, and a count of the width or more is 0, or -1 for a negative IV
+  # shifted right. In C both are undefined: 1 << 64 was 1.
+  my $shift_op = sub {
+    my ( $type, $left ) = @_;
+    return sub {
+      $direct_helper{cc_shift} = 1;
+      "cc_${type}_shift(($type)($_[0]), $_[1], $left)";
+    };
+  };
+  my $lshift_op   = $shift_op->( 'IV', 1 );
+  my $rshift_op   = $shift_op->( 'IV', 0 );
+  my $ulshift_op  = $shift_op->( 'UV', 1 );
+  my $urshift_op  = $shift_op->( 'UV', 0 );
   my $OPpUSEINT   = defined(&B::OPpUSEINT) ? B::OPpUSEINT() : 1; # HINT_INTEGER
   my $scmp_op     = prefix_op("sv_cmp");
   my $seq_op      = prefix_op("sv_eq");
@@ -6984,7 +7022,11 @@ BEGIN {
   # http://perldoc.perl.org/perlop.html#Shift-Operators:
   # If use integer is in force then signed C integers are used,
   # else unsigned C integers are used.
-  sub pp_left_shift  { int_binop( $_[0], $lshift_op, VALID_UNSIGNED ) }
+  sub pp_left_shift  {
+    $_[0]->private & $OPpUSEINT
+      ? int_binop( $_[0], $lshift_op )
+      : int_binop( $_[0], $ulshift_op, VALID_UNSIGNED )
+  }
   sub pp_right_shift {
     $_[0]->private & $OPpUSEINT
       ? int_binop( $_[0], $rshift_op )
@@ -7924,6 +7966,39 @@ sub default_pp {
   return $op->next;
 }
 
+# cperl: the signature op skips the default expressions of the given args.
+# These are its siblings, in pairs of a nextstate and the expression, and it
+# returns the op_next of the last skipped one. So save the siblings, which
+# are not executed, and jump to these ops: sub ($a = do { ... }) crashed
+# in pp_signature (op/signatures.t).
+sub pp_signature {
+  my $op = shift;
+  write_back_lexicals();
+  write_back_stack();
+  my $sym = doop($op);
+  invalidate_lexicals();
+  my ( $o, %seen ) = ($op);
+  # at most one pair for each optional arg, the body follows as siblings
+  my ($params) = eval { $op->aux_list(curcv) };
+  my $opt = defined $params && $params =~ /^\d+\z/ ? $params & 0x7fff : 0;
+  while ( $opt-- > 0 and $o->can('moresib') and $o->moresib ) {
+    my $cop = $o->sibling;
+    last unless $$cop;
+    $cop->save;
+    last unless $cop->moresib;
+    $o = $cop->sibling;
+    last unless $$o;
+    $o->save;
+    my $t = $o->next;
+    next if !$$t or $$t == ${ $op->next } or $seen{$$t}++;
+    my $tsym = $t->save;
+    unshift( @bblock_todo, $t );
+    save_or_restore_lexical_state($$t);
+    runtime( sprintf( "if (PL_op == (OP*)%s) goto %s;", $tsym, label($t) ) );
+  }
+  return $op->next;
+}
+
 # keys %h in scalar context is a padhv or rv2hv with OPpPADHV_ISKEYS, which
 # takes its targ from its parent, the unused keys op. Only the ops which
 # are executed are saved here, so save it: pp_padhv crashed with a NULL
@@ -8124,6 +8199,15 @@ sub cc_main {
     # forbid run-time extends of curpad syms, names and INC
     warn "save context:\n" if $verbose;
     $init->add("/* save context */");
+    # as B::C::save_context: the -w and -T of the command-line or #! line
+    $init->add( "/* honor -w */",
+      sprintf "PL_dowarn = ( %s ) ? G_WARN_ON : G_WARN_OFF;", $^W );
+    if ($^{TAINT}) {
+      $init->add( "/* honor -Tt */",
+                  "PL_tainting = TRUE;",
+                  "PL_taint_warn = ".($^{TAINT} < 0 ? "FALSE" : "TRUE").";");
+    }
+    B::C::make_c3('main') if B::C::is_using_mro() and mro::get_mro("main") eq 'c3';
     $init->add('/* %INC */');
     inc_cleanup();
     my $inc_gv = svref_2object( \*main::INC );

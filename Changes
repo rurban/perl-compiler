@@ -227,6 +227,13 @@
         * CC: % has the sign of its right operand as in perl, not as in C:
           3 % -10 is -7. % and / by zero die, also with use integer,
           instead of a floating point exception or inf.
+        * CC: << and >> as in perl: a count of 64 or more gives 0, a
+          negative count shifts the other way, and << is signed with use
+          integer. 1 << 64 was 1.
+        * CC: the -w and -T of the command-line or the #! line are honored,
+          as with B::C.
+        * CC: cperl: a sub with a default expression in its signature,
+          sub ($a = do { ... }), crashed when it was called.
         * CC: a number assigned to a lexical which holds an object destroys
           it at once: my $o = bless []; $o = 1; called DESTROY later.
         * C, CC: the packages below main were saved a second time as
