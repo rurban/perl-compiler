@@ -36,7 +36,8 @@ sub mark_leader {
 sub remove_sortblock {
   foreach ( keys %$bblock ) {
     my $leader = $$bblock{$_};
-    delete $$bblock{$_} if ( $leader == 0 );
+    # not == 0: the program may overload the B classes (lib/overload.t)
+    delete $$bblock{$_} unless ref $leader and $$leader;
   }
 }
 
