@@ -142,9 +142,11 @@ Enabled with B<-O1>.
 
 =item B<-ffreetmps-each-loop>
 
-Delays FREETMPS from the end of each statement to the end of the group
-of basic blocks forming a loop. At most one of the freetmps-each-*
-options can be used.
+Omits the FREETMPS of a statement, if the statement before it in its
+basic block consists only of inlined ops, which leave no temporaries.
+Before 1.58_04 it delayed FREETMPS to the end of the group of basic
+blocks forming a loop, which destroyed objects too late.
+At most one of the freetmps-each-* options can be used.
 
 Enabled with B<-O2>.
 
@@ -427,7 +429,7 @@ my $know_op       = 0;	# Set when C variable op already holds the right op
 my $compile_op;		# the op which is compiled now, for its warnings
 my $OP_CUSTOM = B::opnumber('custom');
 my $cc_null_op;		# the op_next of the fake op of a sub
-my ( $scope_exit, $after_scope_exit );	# leave, leaveloop or leavetry was compiled
+my $tmps_dirty = 1;	# a pp function was called since the last FREETMPS
 my $curcop;		# the cop of the statement, written to PL_curcop when needed
 my $errors        = 0;	# Number of errors encountered
 my $op_count      = 0;	# for B::compile_stats on verbose
@@ -843,6 +845,8 @@ PP(pp_aelem_nolval)
 # are written lazily, so an inlined op under no warnings warned with the
 # cop of an earlier statement, "in next statement".
 sub runtime {
+  # only the inlined ops, on C variables or with the sv macros, leave no temps
+  $tmps_dirty ||= grep { /\(aTHX|mortal|\bPP_|\bDOOP\b|call_/ } @_;
   if ( $compile_op and $curcop and grep { /\bSv[INU]Vx?\(/ } @_ ) {
     my $op = $compile_op;
     undef $compile_op;    # not for the lines written here
@@ -5837,12 +5841,17 @@ sub pp_nextstate {
   debug( sprintf( "CopLABEL %s\n", $op->label ) ) if $op->label and $debug{cxstack};
   runtime("TAINT_NOT;") if $opt_taint; # TODO Not always needed (resets PL_taint = 0)
   runtime("sp = PL_stack_base + cxstack[cxstack_ix].blk_oldsp;"); # TODO reset sp not needed always
-  if ( $freetmps_each_loop and $after_scope_exit ) {
-    # The statement after a block or loop: an object of it which is only
-    # held by a temp is destroyed now, not at the end of the next loop.
-    runtime("FREETMPS;");
+  if ($freetmps_each_loop) {
+    # Only after a statement which called a pp function, or at the start
+    # of a basic block. Not delayed to the end of the loop: an object which
+    # is held by a temp, as the result of a new, must be destroyed with the
+    # statement as in perl. my $o = C->new; undef $o; did not call DESTROY.
+    if ($tmps_dirty) {
+      runtime("FREETMPS;");
+      $tmps_dirty = 0;
+    }
   }
-  elsif ( $freetmps_each_bblock || $freetmps_each_loop ) {
+  elsif ($freetmps_each_bblock) {
     $need_freetmps = 1;
   }
   else {
@@ -7867,9 +7876,6 @@ sub compile_op {
   }
   no strict 'refs';
   # the ops which are only compiled here for a native array
-  # for pp_nextstate: was the op before it the end of a block?
-  $after_scope_exit = $scope_exit;
-  $scope_exit = $ppname =~ /^pp_leave(?:loop|try)?$/ ? 1 : 0;
   # PL_op is the inlined op before, which was written for its numeric
   # conversion: pp_match was called with the add before it (op/coresubs.t)
   $know_op = 0 if $know_op == 2;
@@ -7889,6 +7895,7 @@ sub compile_bblock {
   save_or_restore_lexical_state($$op);
   write_label($op);
   $know_op = 0;
+  $tmps_dirty = 1;
   do {
     $op = compile_op($op);
     if ($] < 5.013 and ($opt_slow_signals or ($$op and $async_signals{$op->name}))) {
@@ -7963,11 +7970,6 @@ sub cc {
         $need_freetmps = 0;
       }
     } while defined($op) && $$op && !$done{$$op};
-    if ( $need_freetmps && $freetmps_each_loop
-         && defined($op) && $$op && $op->isa('B::COP') ) {
-      runtime("FREETMPS;");
-      $need_freetmps = 0;
-    }
     if ( !$$op ) {
       runtime( "PUTBACK;",
                "return NULL;" );

@@ -182,9 +182,11 @@
         * CC: the three dot flip-flop ($x...$y) was never true, and the
           flip-flop with a line number crashed without a read handle.
         * CC: an object whose DESTROY is an AUTOLOAD crashed at exit.
-        * CC: -O2: the temps of a block or loop are freed with the statement
-          after it. An object which was only held by a temp, as a bless []
-          assigned to a lexical of the block, was destroyed much later.
+        * CC: -O2, -ffreetmps-each-loop: the temps are freed with every
+          statement again, as in perl, only not after a statement of
+          inlined ops. Delayed to the end of the loop an object which was
+          held by a temp, as the result of a new, was destroyed much later:
+          my $o = C->new; undef $o; did not call DESTROY.
         * CC: stacked filetests, -f -w $file, skip the rest when one is
           false. sort { -d -d } crashed.
         * CC: a string constant as condition, after it was pushed, gave the
@@ -205,6 +207,8 @@
           format recursed endlessly for its line number.
         * CC: any sub as destructor: an anon sub assigned to *DESTROY
           crashed when the object was freed.
+        * CC: cperl: prototype(\&sub) of a sub with a signature was undef,
+          the signature op of the sub was not set.
         * CC: scalar(keys %h) crashed in pp_padhv with cperl 5.32: the
           unused keys op, which has the targ, was not saved.
         * C: a user-defined property \p{IsMine} in a pattern of another

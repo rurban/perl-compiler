@@ -5938,9 +5938,10 @@ sub B::CV::save {
   # dispatch decodes the param types of the candidates from it [cperl #456]
   if ($CPERL52 and $CvFLAGS & 0x40000 and !$cvxsub and $cv->can('SIGOP')) { # CVf_HASSIG
     my $sigop = $cv->SIGOP;
-    my $sigsym = $sigop && $$sigop ? objsym($sigop) : undef;
-    $init->add( sprintf( "CvSIGOP(%s) = (UNOP_AUX*)%s;", $sym, $sigsym ) )
-      if $sigsym;
+    # by address: B::CC saves the op later, with the sub. Without it
+    # prototype(\&sub) was undef there (op/signatures.t)
+    $init->add( sprintf( "CvSIGOP(%s) = (UNOP_AUX*)s\\_%x;", $sym, $$sigop ) )
+      if $sigop && $$sigop;
   }
   # a multi candidate NAME(TYPES): recreate the dispatcher proto under
   # the short name at boot [cperl #16]
