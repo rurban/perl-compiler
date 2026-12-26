@@ -280,7 +280,6 @@ EOT
 package B::C;
 use strict;
 use Exporter ();
-use Errno (); #needed since 5.14
 our %Regexp;
 
 { # block necessary for caller to work
@@ -9791,7 +9790,10 @@ sub walksymtable {
     } else {
       # in two statements: the temp \*glob is freed before the GV is saved
       # with its REFCNT (#197)
-      my $gvobj = svref_2object(\*$fullname);
+      # The glob of the stash for *! *+ *-: looking it up by name loads
+      # Errno resp. Tie::Hash::NamedCapture, as with %!
+      my $gvobj = ( $sym =~ /^[-+!]\z/ and ref( \$symref->{$sym} ) eq 'GLOB' )
+        ? svref_2object( \$symref->{$sym} ) : svref_2object(\*$fullname);
       $gvobj->$method();
     }
   }
@@ -10852,7 +10854,10 @@ sub save_context {
     #  delete_unsaved_hashINC('Tie::Hash::NamedCapture');
     #}
     no strict 'refs';
-    if ( defined(objsym(svref_2object(\*{'main::!'}))) ) {
+    # Errno is only loaded if the program uses %!, B::C does not load it:
+    # a program which only uses $! got Errno saved (op/leaky-magic.t 1).
+    if ( exists $INC{'Errno.pm'} and ref( \$main::{'!'} ) eq 'GLOB'
+         and defined( objsym( svref_2object( \$main::{'!'} ) ) ) ) {
       use strict 'refs';
       if (!$module and !$include_package{'Errno'}) {
 	$init->add("/* force saving of Errno */");

@@ -94,20 +94,29 @@ since then.
 
 ### B::C -O3 (`C-COMPILED`)
 
-`known_errors_cperl.txt` has 20 entries, 11 of them COMPAT: full run with
-`cperl5.32.0d-nt-nolto@fe455e15`, 526 of 546 pass.
+`known_errors_cperl.txt` has 17 entries, 15 of them COMPAT: full run with
+`cperl5.32.0d-nt-nolto@fe455e15`, and reruns of the fixed tests. 529 of
+546 pass.
 
 - [x] `lib/inline` and `op/symbolcache` pass: the stash entry of a sub is
       the SV of its calling ops, and `CvINLINE` is saved.
-- [ ] `re/overload` 86.
-- [ ] `op/write` 578.
-- [ ] `comp/form_scope` 14.
-- [ ] `lib/DB` 12, 23.
+- [ ] `re/overload` 86: `m{^(??{ $x_var })$}` with an `overload::constant
+      qr` handler and a concat overload which rewrites the pattern to
+      `$y_var`. The pattern must be compiled again from the new string.
+- [x] `op/write` 578 is COMPAT: a leak test, a static FORMAT is not freed.
+- [x] `comp/form_scope` passes.
+- [x] `lib/DB` 13, 24 are COMPAT: they compare `$0`, the binary, with the
+      source file of `caller`.
 - [x] `re/pat_advanced` runs: the charnames hints of the statement are
       restored for a pattern with `\N{name}` compiled at init. 800 and 801
       stay: the handler EVIL counts its calls, and is called again at init.
-- [ ] `op/leaky-magic` 1, `op/magic` 105.
-- [ ] `uni/greek`, `uni/latin2`: `use encoding`.
+- [x] `op/leaky-magic` and `op/magic` pass: B::C does not load Errno
+      anymore, only a program which uses `%!` has it.
+- [ ] `uni/greek`, `uni/latin2` are COMPAT for now: `use encoding`, cperl
+      only. The patterns are compiled at init without `PL_lex_encoding`
+      and the hints of their cop. To fix it: an XS accessor for
+      `PL_lex_encoding`, `Encode::find_encoding` in init2, and the regcomp
+      of these patterns there with their cop as `PL_curcop`.
 - [x] cperl ffi: `op/classnative`, `op/extern`, `op/externmini` pass
       (10e94c5a, db2198db, b0c16c31). `:nativeconv()` is not saved.
 - [x] `op/universal` and `op/method` pass with cperl fe455e15.
