@@ -440,7 +440,7 @@ sub asm ($;$$) {
   if ( defined $_[1] ) {
     return
       if $_[1] eq "0"
-        and $_[0] !~ /^(?:ldsv|stsv|newsvx?|newpad.*|av_pushx?|av_extend|xav_flags|padnl_push|unop_aux_\w+|pregcomp_sv|xhv_class_new|padn_fieldinfo|xobj_field)$/;
+        and $_[0] !~ /^(?:ldsv|stsv|newsvx?|newpad.*|av_pushx?|av_extend|xav_flags|padnl_push|unop_aux_\w+|pregcomp_sv|xhv_class_new|padn_fieldinfo|xobj_field|xhv_native_new|xhv_native_field|xcv_mu_xsub)$/;
     return if $_[1] eq "1" and $]>5.007 and $_[0] =~ /^(?:sv_refcnt)$/;
   }
   my ( $insn, $arg, $comment ) = @_;

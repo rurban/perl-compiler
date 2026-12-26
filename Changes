@@ -11,6 +11,12 @@
         * C, CC: cperl native classes, class :native, is repr(CStruct),
           repr(CUnion), repr(CPointer): their C layout is saved. ffi::sizeof
           died with "Usage: ffi::sizeof(native class)" (op/classnative.t).
+        * Bytecode: cperl extern subs and native classes, with the new
+          instructions xcv_sigop, xcv_ffi_lib, xcv_ffi_symbol, newpadn_empty
+          (the return type of an extern sub) and xhv_native_*. And the cperl
+          class field accessors, xcv_mu_xsub: pp_enterxssub asserted
+          CvXSUB. A PV with SvOOK is loaded without it, e.g. the "labs" of
+          :symbol("labs"): sv_clear asserted.
         * t/agentzh: the test programs of agentzh's B-C-1.57_01-20261221
           fork which fail with 1.58_03 on perl 5.44 or cperl 5.32, 287 of
           his 489 blocks, with the still failing backends as TODO.

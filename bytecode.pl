@@ -409,7 +409,7 @@ for (@data) {
 	}
     }
     # warn "unsupported $idx\t$ver\t$insn\n" if $unsupp;
-    if (!$unsupp or ($] >= 5.007 and $insn !~ /pad|cop_seq|xcv_name_hek|unop_aux|xhv_aux|xhv_field|xhv_class|xobj_/)) {
+    if (!$unsupp or ($] >= 5.007 and $insn !~ /pad|cop_seq|xcv_name_hek|unop_aux|xhv_aux|xhv_field|xhv_class|xhv_native|xcv_sigop|xcv_ffi|xcv_mu_xsub|newpadn_empty|xobj_/)) {
 	$insn_name[$insn_num] = $insn;
 	push @insndata, [$insn_num, $unsupp, $insn, $lvalue, $rvalcast, $argtype, $flags];
 	# Find the next unused instruction number
@@ -1184,3 +1184,23 @@ __END__
 0   18	pregcomp_code	PL_op					opindex		x
 0   18	pregcomp_code_eval PL_op				opindex		x
 0   18	re_qr_anoncv	PL_op					svindex		x
+# cperl native classes: the C layout. xhv_native_new allocates it with the
+# number of fields, xhv_native_field selects the field the next ones set.
+0   22	xhv_native_new	bstate->u.bs_sv				U32		x
+0   22	xhv_native_size	bstate->u.bs_sv				U32		x
+0   22	xhv_native_align	bstate->u.bs_sv				U32		x
+0   22	xhv_native_field	bstate->u.bs_sv				U32		x
+0   22	xhv_native_offset	bstate->u.bs_sv				U32		x
+0   22	xhv_native_fsize	bstate->u.bs_sv				U32		x
+0   22	xhv_native_ftype	bstate->u.bs_sv				U32		x
+0   22	xhv_native_klass	bstate->u.bs_sv				svindex		x
+# cperl extern subs: the signature op, the library of :native($lib), and
+# the C symbol, resolved with the ffi call prepared, unless already found
+0   22	xcv_sigop	bstate->u.bs_sv				opindex		x
+0   22	xcv_ffi_lib	bstate->u.bs_sv				pvindex		x
+0   22	xcv_ffi_symbol	bstate->u.bs_sv				pvindex		x
+# the nameless typed [0] of a cperl extern sub, not &PL_padname_const
+0   22	newpadn_empty	bstate->u.bs_padn				none		x
+# cperl class field accessor: the XSUB Mu_sv_xsub or Mu_av_xsub (bit 0) with
+# the field index (arg >> 1)
+0   22	xcv_mu_xsub	bstate->u.bs_sv				U32		x

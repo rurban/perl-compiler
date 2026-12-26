@@ -287,6 +287,9 @@ sub B::SV::ix($) {
     B::Assembler::maxsvix($tix) if $debug{A};
     my $flags = $sv->FLAGS;
     my $type = $flags & 0xff; # SVTYPEMASK
+    # The PV is loaded without the offset of SvOOK, e.g. "labs" chopped
+    # from "\"labs\"" in the attribute args of extern sub f() :symbol("labs")
+    $flags &= ~0x02000000 if $PERL510 and grep { $type == $_ } 3, 5, 6, 7, 10; # SVf_OOK
     # Set TMP_on, MY_off, not to be tidied (test 48),
     # otherwise pad_tidy will set PADSTALE_on and assert. Since 5.16 TMP and STALE share the same bit.
     #if (ref $sv eq 'B::NULL' and $sv->REFCNT > 1 and $] >= 5.016) {
@@ -344,14 +347,21 @@ sub B::PADNAME::ix {
   my $ix = $svtab{$$pn};
   defined($ix) ? $ix : do {
     my $pv = $pn->PVX;
+    # the nameless [0] of a cperl typed sub, extern sub f() :int, has the
+    # return type
+    my $typed = !length($pv) && $Config{usecperl} && ${ $pn->TYPE };
     # &PL_padname_undef, the name of the temporaries: pushed as 0
-    return 0 unless defined $pv;
+    return 0 unless defined $pv or $typed;
     nice '[' . B::class($pn) . " $tix]";
     B::Assembler::maxsvix($tix) if $debug{A};
     # "" is &PL_padname_const, the name of the constants (threaded)
-    asm "newpadnx", cstring $pv;
+    if ($typed) {
+      asm "newpadn_empty";
+    } else {
+      asm "newpadnx", cstring $pv;
+    }
     $svtab{$$pn} = $varix = $ix = $tix++;
-    $pn->bsave($ix) if length $pv;
+    $pn->bsave($ix) if length $pv or $typed;
     $ix;
   }
 }
@@ -552,8 +562,15 @@ sub B::HV::save_class {
   my ( $hv, $ix ) = @_;
   my $auxflags = $hv->AUX_FLAGS;
   my $fields = $hv->FIELDS_buf;
-  return unless defined $fields or $auxflags & 0x20;
-  bwarn("native class ".$hv->NAME." not supported") if $auxflags & 0x1c0; # HvAUXf_NATIVE
+  return unless defined $fields or $auxflags & 0x1e0; # HvAUXf_ROLE|HvAUXf_NATIVE
+  # the C layout of a native class: repr, size, align, then per field
+  # offset, size, type and the name of its repr(CPointer) class
+  my @native = $hv->can('NATIVE_LAYOUT_list') ? $hv->NATIVE_LAYOUT_list : ();
+  my ($repr, $nsize, $nalign) = splice @native, 0, 3;
+  for (my $i = 3; $i < @native; $i += 4) {
+    no strict 'refs';
+    $native[$i] = B::svref_2object(\%{$native[$i].'::'})->ix if defined $native[$i];
+  }
   # (padname, \default) pairs, cperl 5.32 onwards
   my @info = $hv->can('FIELDINFO_list') ? $hv->FIELDINFO_list : ();
   my @infoix;
@@ -562,7 +579,23 @@ sub B::HV::save_class {
   }
   nice "-CLASS-",
     asm "ldsv", $varix = $ix unless $ix == $varix;
-  asm "xhv_aux_flags", $auxflags & 0x20 if $auxflags & 0x20; # HvAUXf_ROLE
+  asm "xhv_aux_flags", $auxflags & 0x1e0 if $auxflags & 0x1e0; # HvAUXf_ROLE|HvAUXf_NATIVE
+  if ($repr) {
+    my $n = @native / 4;
+    asm "xhv_native_new", $n;
+    asm "xhv_native_size", $nsize;
+    asm "xhv_native_align", $nalign;
+    # repr(CPointer) has no fields, the pointer size is in the first
+    asm "xhv_native_fsize", $nsize unless $n;
+    for my $i (0 .. $n - 1) {
+      my ($off, $fsize, $type, $klassix) = @native[4*$i .. 4*$i+3];
+      asm "xhv_native_field", $i;
+      asm "xhv_native_offset", $off;
+      asm "xhv_native_fsize", $fsize;
+      asm "xhv_native_ftype", $type;
+      asm "xhv_native_klass", $klassix if $klassix;
+    }
+  }
   if (defined $fields) {
     asm "newpv", pvstring $fields;
     asm "xhv_fields";
@@ -910,11 +943,22 @@ sub B::CV::bsave($$) {
     ? $cv->GV->ix : 0;
   my $padlistix = $cv->PADLIST->ix;
   my $outsideix = $cv->OUTSIDE->ix;
-  # there's no main_cv->START optree since 5.18
-  my $startix   = $cv->START->opwalk if $] < 5.018 or $$cv != ${main_cv()};
-  my $rootix    = $cv->ROOT->ix;
+  # cperl extern sub: ROOT is its C function CvXFFI, START its ffi_cif.
+  # Without the signature op as body.
+  my $ffi = ($Config{usecperl} and $cv->CvFLAGS & 0x800000) ? 1 : 0; # CVf_EXTERN
+  my ($startix, $rootix, $sigopix) = (0, 0, 0);
+  if ($ffi) {
+    B::C::ffi_sigop_unlink($cv) if defined &B::C::ffi_sigop_unlink;
+    my $sigop = $cv->SIGOP;
+    $sigopix = $sigop->ix if $sigop and $$sigop;
+  } else {
+    # there's no main_cv->START optree since 5.18
+    $startix = $cv->START->opwalk if $] < 5.018 or $$cv != ${main_cv()};
+    $rootix  = $cv->ROOT->ix;
+  }
   # TODO 5.14 will need CvGV_set to add backref magic
   my $xsubanyix  = ($cv->CONST and !$PERL56) ? $cv->XSUBANY->ix : 0;
+  my $muarg = mu_accessor($cv, $name_hek);
 
   $cv->B::PVMG::bsave($ix);
   asm "xcv_stash",       $stashix if $stashix;
@@ -922,6 +966,8 @@ sub B::CV::bsave($$) {
   asm "xcv_root",        $rootix if $rootix;
   asm "xcv_xsubany",     $xsubanyix if !$PERL56 and $xsubanyix;
   asm "xcv_padlist",     $padlistix;
+  asm "xcv_sigop",       $sigopix if $sigopix;
+  asm "xcv_mu_xsub",     $muarg if defined $muarg;
   asm "xcv_outside",     $outsideix if $outsideix;
   asm "xcv_outside_seq", $cv->OUTSIDE_SEQ if !$PERL56 and $cv->OUTSIDE_SEQ;
   asm "xcv_depth",       $cv->DEPTH if $cv->DEPTH;
@@ -945,6 +991,55 @@ sub B::CV::bsave($$) {
   #  asm "xcv_name_hek",  pvix "_";
   }
   asm "xcv_file",        pvix $cv->FILE if $cv->FILE;    # XXX AD
+  bsave_extern($cv) if $ffi;
+}
+
+# A cperl class field accessor is the XSUB Mu_sv_xsub or Mu_av_xsub with
+# the field index in XSUBANY. Returns the arg of xcv_mu_xsub, the index
+# shifted left with bit 0 for an array field.
+sub mu_accessor {
+  my ($cv, $name_hek) = @_;
+  return unless $Config{usecperl} and !defined $name_hek and $cv->XSUB and !$cv->CONST;
+  my $gv = $cv->GV;
+  return unless ref $gv eq 'B::GV';
+  my $stash = $gv->STASH;
+  return unless ref $stash eq 'B::HV' and $stash->can('FIELDS_buf')
+    and $stash->can('FIELDINFO_list');
+  my $fields = $stash->FIELDS_buf;
+  return unless defined $fields and length $fields;
+  # the pad size byte, then "name\0" with the pad offset bytes
+  my $padsize = ord substr($fields, 0, 1);
+  my ($p, @names) = (1);
+  while ($p < length($fields) and substr($fields, $p, 1) ne "\0") {
+    my $end = index($fields, "\0", $p);
+    push @names, substr($fields, $p, $end - $p);
+    $p = $end + 1 + $padsize;
+  }
+  my $ix = $cv->XSUBANY;
+  return unless defined $names[$ix] and $names[$ix] eq $gv->NAME;
+  my $pn = ($stash->FIELDINFO_list)[2 * $ix];
+  my $array = ($pn and $$pn and substr($pn->PVX, 0, 1) eq '@') ? 1 : 0;
+  return $ix << 1 | $array;
+}
+
+# cperl extern sub: the C symbol is found again by the name of its
+# compile-time address, else by its name, as the name of an IFUNC
+# implementation may not be found. Without (miniperl) it stays null.
+sub bsave_extern {
+  my $cv = shift;
+  my $xffi = $cv->XFFI;
+  return unless $xffi and $$xffi;
+  my ($addrname, $lib) = defined &B::C::ffi_dladdr ? B::C::ffi_dladdr($$xffi) : ();
+  # :symbol(NAME) is kept in the prototype slot, without SVf_POK
+  my $name = ($cv->CUR and defined $cv->PVX) ? $cv->PVX
+    : $cv->NAME_HEK // ($cv->GV and ref($cv->GV) ne 'B::SPECIAL' ? $cv->GV->NAME : '');
+  $name =~ s/^.*:://;
+  # in libc, libperl or perl itself: found as is
+  undef $lib if defined $lib and ($lib =~ /\blibperl\b|\blibc\.so/
+    or (require Cwd and (Cwd::realpath($lib) || $lib) eq Cwd::realpath($^X)));
+  asm "xcv_ffi_lib", pvix $lib if defined $lib;
+  asm "xcv_ffi_symbol", pvix $addrname if defined $addrname;
+  asm "xcv_ffi_symbol", pvix $name if length $name and ($addrname // '') ne $name;
 }
 
 sub B::FM::bsave($$) {

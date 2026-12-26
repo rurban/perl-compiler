@@ -955,6 +955,12 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
         pn = &PL_padname_const;               \
     BSET_OBJ_STOREX(pn);                      \
   } STMT_END
+/* cperl: the nameless [0] with the return type of an extern sub */
+#define BSET_newpadn_empty(pn) STMT_START {   \
+    pn = newPADNAMEpvn("", 0);                \
+    PadnameFLAGS(pn) = 0;                     \
+    BSET_OBJ_STOREX(pn);                      \
+  } STMT_END
 /* The name was already set by newpadnx */
 #define BSET_padn_pv(pn, pv)    PERL_UNUSED_VAR(pv)
 #define BSET_newpadnlx(padnl, max)  STMT_START {        \
@@ -1251,6 +1257,114 @@ XS_EXTERNAL(injected_constructor); /* class.c */
  *       Just need to verify the valid opcode version table (syntax enhancement 8-10 ?), 
  *       the perl opnum table and to define the converters.
  */
+
+/* cperl class field accessor, made by the class. Its XSUBs are exported
+   since cperl 5.32, with the field infos. */
+#ifdef HvFIELDINFO
+PERL_CALLCONV void Perl_Mu_sv_xsub(pTHX_ CV* cv);
+PERL_CALLCONV void Perl_Mu_av_xsub(pTHX_ CV* cv);
+#define BSET_xcv_mu_xsub(cv, arg)  STMT_START {                          \
+    CvXSUB((CV*)(cv)) = ((arg) & 1) ? Perl_Mu_av_xsub : Perl_Mu_sv_xsub; \
+    CvXSUBANY((CV*)(cv)).any_u32 = (U32)(arg) >> 1;                     \
+    CvISXSUB_on((CV*)(cv));                                             \
+  } STMT_END
+#else
+#define BSET_xcv_mu_xsub(cv, arg)  \
+    Perl_croak(aTHX_ "No class field accessors in this perl")
+#endif
+
+/* cperl native classes: the C layout, computed at compile-time from the
+   pad of the class block */
+#ifdef HvAUXf_NATIVE
+static U16 bc_native_field;
+#define BcNATIVE(hv)  HvAUX((HV*)(hv))->xhv_aux_native
+#define BSET_xhv_native_new(hv, arg)  STMT_START {                      \
+    NATIVE_LAYOUT * const l = (NATIVE_LAYOUT*)PerlMemShared_calloc(1,   \
+        STRUCT_OFFSET(NATIVE_LAYOUT, fields)                            \
+        + ((arg) ? (arg) : 1) * sizeof(struct native_field));           \
+    l->nfields = (U16)(arg);                                            \
+    if (!SvOOK(hv)) { hv_iterinit((HV*)(hv)); SvOOK_on(hv); }           \
+    if (BcNATIVE(hv))                                                   \
+        PerlMemShared_free(BcNATIVE(hv));                               \
+    BcNATIVE(hv) = l;                                                   \
+    bc_native_field = 0;                                                \
+  } STMT_END
+#define BSET_xhv_native_size(hv, arg)   BcNATIVE(hv)->size = (U32)(arg)
+#define BSET_xhv_native_align(hv, arg)  BcNATIVE(hv)->align = (U16)(arg)
+#define BSET_xhv_native_field(hv, arg)  bc_native_field = (U16)(arg)
+#define BSET_xhv_native_offset(hv, arg) \
+    BcNATIVE(hv)->fields[bc_native_field].offset = (U32)(arg)
+#define BSET_xhv_native_fsize(hv, arg)  \
+    BcNATIVE(hv)->fields[bc_native_field].size = (U16)(arg)
+#define BSET_xhv_native_ftype(hv, arg)  \
+    BcNATIVE(hv)->fields[bc_native_field].type = (U8)(arg)
+#define BSET_xhv_native_klass(hv, arg)  \
+    BcNATIVE(hv)->fields[bc_native_field].klass = (HV*)(arg)
+#else
+#define BSET_xhv_native_new(hv, arg)    \
+    Perl_croak(aTHX_ "No native classes in this perl")
+#define BSET_xhv_native_size(hv, arg)   BSET_xhv_native_new(hv, 0)
+#define BSET_xhv_native_align(hv, arg)  BSET_xhv_native_new(hv, 0)
+#define BSET_xhv_native_field(hv, arg)  BSET_xhv_native_new(hv, 0)
+#define BSET_xhv_native_offset(hv, arg) BSET_xhv_native_new(hv, 0)
+#define BSET_xhv_native_fsize(hv, arg)  BSET_xhv_native_new(hv, 0)
+#define BSET_xhv_native_ftype(hv, arg)  BSET_xhv_native_new(hv, 0)
+#define BSET_xhv_native_klass(hv, arg)  BSET_xhv_native_new(hv, 0)
+#endif
+
+/* cperl extern subs: the C function and the ffi call are found and
+   prepared again, as by attributes. With :native($lib) its library. */
+#ifdef CVf_EXTERN
+#define BSET_xcv_sigop(cv, arg)  (CvSIGOP((CV*)(cv)) = (UNOP_AUX*)(arg))
+#define BSET_xcv_ffi_lib(cv, arg)	bl_ffi_lib(aTHX_ (CV*)(cv), arg)
+#define BSET_xcv_ffi_symbol(cv, arg)	bl_ffi_symbol(aTHX_ (CV*)(cv), arg)
+#ifdef I_DLFCN
+#include <dlfcn.h>
+#endif
+static void
+bl_ffi_lib(pTHX_ CV *cv, const char *lib)
+{
+#ifdef I_DLFCN
+    void * const h = dlopen(lib, RTLD_LAZY|RTLD_GLOBAL);
+    if (h && !CvXFFI(cv)) {
+        CvFFILIB(cv) = PTR2IV(h);
+        CvFLAGS(cv) |= CVf_FFILIB_HANDLE;
+    }
+#endif
+}
+/* The prototype slot is left empty, as before the attributes are applied:
+   the BEGIN block of use attributes runs again and sets it with :symbol(),
+   which croaks if set. */
+static void
+bl_ffi_symbol(pTHX_ CV *cv, const char *sym)
+{
+    dSP;
+    if (CvXFFI(cv))
+        return;
+    /* :symbol() sets the prototype slot, and croaks if set */
+    SvPV_set(cv, NULL);
+    SvCUR_set(cv, 0);
+    SvLEN_set(cv, 0);
+    SvIsCOW_off(cv);
+    ENTER;
+    SAVETMPS;
+    PUSHMARK(SP);
+    mXPUSHs(newRV_inc((SV*)cv));
+    mXPUSHs(Perl_newSVpvf(aTHX_ "symbol(%s)", sym));
+    PUTBACK;
+    call_pv("attributes::_modify_attrs", G_DISCARD);
+    FREETMPS;
+    LEAVE;
+    SvPV_set(cv, NULL);
+    SvCUR_set(cv, 0);
+    SvIsCOW_off(cv);
+}
+#else
+#define BSET_xcv_sigop(cv, arg)	\
+    Perl_croak(aTHX_ "No extern subs in this perl")
+#define BSET_xcv_ffi_lib(cv, arg)	BSET_xcv_sigop(cv, 0)
+#define BSET_xcv_ffi_symbol(cv, arg)	BSET_xcv_sigop(cv, 0)
+#endif
 
 #define HEADER_FAIL(f)	\
 	Perl_croak(aTHX_ "ERROR Invalid bytecode: " f)
