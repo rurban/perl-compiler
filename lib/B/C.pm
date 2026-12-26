@@ -5598,6 +5598,8 @@ sub B::CV::save {
     if ($cv->is_named) {
       my $name = $cv->can('NAME_HEK') ? $cv->NAME_HEK : "anonlex";
       $ppname = "pp_lexsub_".$name;
+      # a C identifier: sub \x{c9} {} was a stray \311 in the C code of CC
+      $ppname =~ s/([^A-Za-z0-9_])/sprintf("0x%x", ord($1))/ge;
       $fullname = "<lex>".$name;
     }
     elsif ($gv and $$gv) {
@@ -5609,7 +5611,7 @@ sub B::CV::save {
       if ( $gvname ne "__ANON__" ) {
         $ppname .= ( $stashname eq "main" ) ? $gvname : "$stashname\::$gvname";
         $ppname =~ s/::/__/g;
-        $ppname =~ s/(\W)/sprintf("0x%x", ord($1))/ge;
+        $ppname =~ s/([^A-Za-z0-9_])/sprintf("0x%x", ord($1))/ge;
         if ( $gvname eq "INIT" ) {
           $ppname .= "_$initsub_index";
           $initsub_index++;

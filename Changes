@@ -243,6 +243,8 @@
         * C: cperl: the inline cache CvINLINE of an inlinable sub is saved.
           undef &name disables the inlined calls, and an eval at run-time
           inlines.
+        * CC: a sub with a non-ASCII name got a C function with this name,
+          a stray byte for gcc. The name is mangled to ASCII now.
         * CC: the cperl native ops (int_multiply, int_gt, ...) are called
           with the stack synced. cperl unrolls small loops to these ops, and
           OA_BOXRET shares its bit with the stackless flag of Opcodes.

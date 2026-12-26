@@ -102,7 +102,9 @@ since then.
       the SV of its calling ops, and `CvINLINE` is saved.
 - [ ] `re/overload` 86: `m{^(??{ $x_var })$}` with an `overload::constant
       qr` handler and a concat overload which rewrites the pattern to
-      `$y_var`. The pattern must be compiled again from the new string.
+      `$y_var`. B::C compiles the new string at init, where the block sees
+      the global `$y_var`, not the lexical. It needs the regcomp at the
+      first run of the match, in its sub. Both perls.
 - [x] `op/write` 578 is COMPAT: a leak test, a static FORMAT is not freed.
 - [x] `comp/form_scope` passes.
 - [x] `lib/DB` 13, 24 are COMPAT: they compare `$0`, the binary, with the
