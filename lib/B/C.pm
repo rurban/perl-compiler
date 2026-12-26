@@ -1505,7 +1505,35 @@ sub save_class_fields {
     }
     $init->add(@init, "}");
   }
+  save_native_layout($hv, $sym);
   $init->split;
+}
+
+# cperl native class: its C layout is computed from the pad of the class
+# block at compile-time, it is saved as is. (op/classnative.t)
+sub save_native_layout {
+  my ($hv, $sym) = @_;
+  return unless $hv->can('NATIVE_LAYOUT_list');
+  my ($repr, $size, $align, @f) = $hv->NATIVE_LAYOUT_list;
+  return unless $repr;
+  my $n = @f / 4;
+  my @init = ("{", "\tNATIVE_LAYOUT *l;",
+              "\tif (!SvOOK($sym)) { hv_iterinit($sym); SvOOK_on($sym); }",
+              sprintf("\tHvAUX(%s)->xhv_aux_flags |= 0x%x;", $sym, $repr),
+              sprintf("\tl = (NATIVE_LAYOUT*)PerlMemShared_calloc(1, STRUCT_OFFSET(NATIVE_LAYOUT, fields)"
+                      ." + %d * sizeof(struct native_field));", $n || 1),
+              "\tl->size = $size; l->align = $align; l->nfields = $n;");
+  # repr(CPointer) has no fields, the pointer size is in the first
+  push @init, "\tl->fields[0].size = $size;" unless $n;
+  for my $i (0 .. $n - 1) {
+    my ($off, $fsize, $type, $klass) = @f[4*$i .. 4*$i+3];
+    no strict 'refs';
+    push @init, sprintf("\tl->fields[%d].offset = %u; l->fields[%d].size = %u; l->fields[%d].type = %u;",
+                        $i, $off, $i, $fsize, $i, $type);
+    push @init, sprintf("\tl->fields[%d].klass = %s;", $i,
+                        svref_2object(\%{$klass.'::'})->save) if defined $klass;
+  }
+  $init->add(@init, "\tHvAUX($sym)->xhv_aux_native = l;", "}");
 }
 
 # The names of the class fields, in field order, from the B::HV::FIELDS

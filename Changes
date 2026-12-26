@@ -8,6 +8,9 @@
           :native: the C symbol is resolved and the ffi call prepared again
           at init, with the signature op. \&f was a reference to nothing,
           and crashed in sv_2cv (op/extern.t, op/externmini.t).
+        * C, CC: cperl native classes, class :native, is repr(CStruct),
+          repr(CUnion), repr(CPointer): their C layout is saved. ffi::sizeof
+          died with "Usage: ffi::sizeof(native class)" (op/classnative.t).
         * t/agentzh: the test programs of agentzh's B-C-1.57_01-20261221
           fork which fail with 1.58_03 on perl 5.44 or cperl 5.32, 287 of
           his 489 blocks, with the still failing backends as TODO.

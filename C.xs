@@ -1223,6 +1223,37 @@ HvFIELDINFO_list(hv)
 
 #endif
 
+#ifdef HvAUXf_NATIVE
+
+# The C layout of a cperl native class: repr, size, align, then per field
+# offset, size, type and the name of its repr(CPointer) class or undef.
+# Computed at compile-time from the pad of the class block, it is saved.
+
+void
+HvNATIVE_LAYOUT_list(hv)
+	B::HV	hv
+    PREINIT:
+	const NATIVE_LAYOUT *l;
+	U16 i;
+    PPCODE:
+	if (HvNATIVE(hv) && (l = HvNATIVE_LAYOUT(hv))) {
+	    mXPUSHu(HvNATIVE(hv));
+	    mXPUSHu(l->size);
+	    mXPUSHu(l->align);
+	    for (i = 0; i < l->nfields; i++) {
+		const struct native_field *f = &l->fields[i];
+		mXPUSHu(f->offset);
+		mXPUSHu(f->size);
+		mXPUSHu(f->type);
+		if (f->klass && HvNAME_HEK(f->klass))
+		    mXPUSHs(newSVhek(HvNAME_HEK(f->klass)));
+		else
+		    XPUSHs(&PL_sv_undef);
+	    }
+	}
+
+#endif
+
 #endif
 
 MODULE = B	PACKAGE = B::INVLIST
