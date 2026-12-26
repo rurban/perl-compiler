@@ -230,6 +230,8 @@
         * CC: << and >> as in perl: a count of 64 or more gives 0, a
           negative count shifts the other way, and << is signed with use
           integer. 1 << 64 was 1.
+        * CC: signals are checked in every loop, after the inlined and, or
+          and unstack. A loop without a call never saw its alarm.
         * CC: the -w and -T of the command-line or the #! line are honored,
           as with B::C.
         * CC: cperl: a sub with a default expression in its signature,
