@@ -9863,12 +9863,27 @@ sub save_proxy_const {
                      $stsym, $cname, $utf8 ? '-' : '', $cur, $vsym));
 }
 
+# If the package exists, without creating its stash or the entries to it.
+sub stash_exists {
+  my $stash = \%main::;
+  foreach my $part ( split /::/, shift ) {
+    return 0 unless exists $stash->{"$part\::"};
+    my $glob = \$stash->{"$part\::"};
+    return 0 unless ref $glob eq 'GLOB';
+    $stash = *{$glob}{HASH} or return 0;
+  }
+  return 1;
+}
+
 sub walk_syms {
   my $package = shift;
   no strict 'refs';
   return if $dumped_package{$package};
+  # The class of a method call may not exist: \%{"Foo::"} created the
+  # package Foo of Foo->can("x") with B::CC (op/method.t)
   warn "walk_syms $package\n" if $debug{pkg} and $verbose;
   $dumped_package{$package} = 1;
+  return unless stash_exists($package);
   # main without prefix: its packages were saved as main::PQR, and a stash
   # which is first created by that name keeps it: caller returned the
   # package main::PQR (comp/package.t with B::CC -O2)

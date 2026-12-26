@@ -69,6 +69,12 @@ since then.
       `op/tie_fetch_count` (`PP_PREINC`), `op/sigsystem`, `uni/normalize`
       compiles (ASCII function names; 12078 `NAME_HEK` of a sub stays),
       `op/hash` (a package `Class` was taken for one of the compiler).
+- [ ] `op/universal` 78-80: `UNIVERSAL::can(*STDOUT, "turn")` with `sub
+      IO::Handle::turn {}` fails after `ok UNIVERSAL::can(23, "can")` of
+      test.pl, lines 116-121. Not reproduced without test.pl.
+- [ ] `op/gv` 280, 281 "gv_downgrade". `op/method` 175, 198: cperl static
+      XS method call with `local *name` and after `delete $Class::{name}`
+      (the other 9 are fixed: the class of a method call was created).
 - [ ] A lexical kept in a C variable is written back only before a call.
       Magic runs perl code without one: `my $n; sub FETCH { $n++ }`,
       `$n = 0; ++$tied; print $n` prints 0. At all levels.

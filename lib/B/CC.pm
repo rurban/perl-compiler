@@ -3442,7 +3442,8 @@ sub ipo_analysis {
       next if $isa{$pkg}++;
       my $stash = \%main::;    # does not create the globs of a string
       foreach my $part ( split /::/, $pkg ) {
-        my $glob = $stash && \$stash->{"$part\::"};
+        # nor the stash entry: Foo->can("x") created the package Foo
+        my $glob = $stash && exists $stash->{"$part\::"} && \$stash->{"$part\::"};
         $stash = $glob && ref $glob eq 'GLOB' ? *{$glob}{HASH} : undef;
       }
       my $glob = $stash && exists $stash->{ISA} && \$stash->{ISA};

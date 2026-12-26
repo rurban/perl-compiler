@@ -241,6 +241,8 @@
         * C: the stash entry of a sub without a glob is the SV of the ops
           which call it, as in perl: undef *name, local *name and a
           redefinition at run-time reach the direct calls.
+        * C, CC: the class of a method call is not created if it does not
+          exist: with CC Foo->can("x") made the package Foo.
         * C, CC: a name which is only the prefix of a package of the
           compiler, as Class of Class::XSAccessor, is no package of the
           compiler: a package Class of the program was not saved by CC.
