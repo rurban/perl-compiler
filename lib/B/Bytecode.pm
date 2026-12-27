@@ -457,6 +457,7 @@ sub B::GV::ix {
       # scalars they were undef, or the value of compile-time
       $svix = $name =~ /^main::(?:\d+|[^\w\@:]|\cPREMATCH|\cMATCH|\cPOSTMATCH
                                  |\cGLOBAL_PHASE|\cCHILD_ERROR_NATIVE|\cLAST_FH|\cTAINT
+                                 |\cLAST_SUCCESSFUL_PATTERN|\cMAX_NESTED_EVAL_BEGIN_BLOCKS
                                  |\cUNICODE|\cUTF8LOCALE|\cUTF8CACHE|\cSAFE_LOCALES
                                  |\cENCODING|\cOPEN|\cWARNING_BITS)\z/x
         ? 0 : $gv->SV->ix;
