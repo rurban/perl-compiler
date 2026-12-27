@@ -57,6 +57,9 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: a sub of the main program in a package of the compiler, as
+          sub IO::Handle::self {}, is saved when subs of main are required
+          from another file.
         * CC: push @{$self->[0]}, $key; vivifies the element, it died with
           Can't use an undefined value as an ARRAY reference.
         * CC: a format which closes over a lexical is cloned with each write:

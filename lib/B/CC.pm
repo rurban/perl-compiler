@@ -8334,6 +8334,7 @@ sub cc_obj {
 sub cc_main {
   # as B::C::save_main: BEGIN { $_ = 'foo' }, before the compiler uses it
   my $defsv = $_;
+  B::C::init_mainfile();
   # with -m all other packages are extern
   B::C::module($module) if $module;
   B::C::init_extern_pkgs();

@@ -11211,6 +11211,19 @@ sub count_begin_refs {
   };
 }
 
+# The file of the main program, to save the subs which it defines in other
+# packages: by its first cop, not by the first saved cop of package main,
+# which is of a required file with B::CC (./test.pl: sub IO::Handle::self
+# of op/method.t was not saved).
+sub init_mainfile {
+  return if $mainfile or $module;
+  for ( my $o = main_start; $$o; $o = $o->next ) {
+    next unless $o->isa('B::COP');
+    $mainfile = $o->file;
+    last;
+  }
+}
+
 # The $_ of a BEGIN block, as string. Also for B::CC.
 sub save_defsv {
   my $defsv = shift;
@@ -11225,6 +11238,7 @@ sub save_main {
   # and here it is not yet used by the compiler.
   my $defsv = $_;
   # before anything saves a lexical array of the main program
+  init_mainfile();
   mark_pad_lexicals(( comppadlist->ARRAY )[1]) if $CPERL52;
   count_begin_refs();
   init_extern_pkgs();
