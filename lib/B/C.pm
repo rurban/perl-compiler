@@ -8306,6 +8306,11 @@ EOT0
     print "#ifndef RXf_PMf_COMPILETIME\n";
     print "# define RXf_PMf_COMPILETIME (~0)\n";
     print "#endif\n";
+    # 5.38 renamed CVf_METHOD, the :method attribute. The old name is only
+    # there without PERL_CORE.
+    print "#if !defined(CvMETHOD_on) && defined(CvNOWARN_AMBIGUOUS_on)\n";
+    print "# define CvMETHOD_on(cv) CvNOWARN_AMBIGUOUS_on(cv)\n";
+    print "#endif\n";
     print "#define BC_RX_OPTFLAGS (RXf_USE_INTUIT|RXf_INTUIT_TAIL|RXf_CHECK_ALL)\n";
     print "#define BC_RX_EXTFLAGS(rx, saved) \\\n";
     print "  RX_EXTFLAGS(rx) = ((saved) & ~BC_RX_OPTFLAGS) | (RX_EXTFLAGS(rx) & BC_RX_OPTFLAGS)\n";
@@ -9728,7 +9733,7 @@ sub walksymtable {
     # The constant is already inlined at its call sites.
     next if ref($ref) and $sym =~ /^(?:BEGIN|INIT|CHECK|UNITCHECK|END)$/;
     if (ref($ref) eq 'SCALAR' and $method eq 'savecv' and $sym !~ /::$/) {
-      my $package = $prefix =~ /^(.+)::$/ ? $1 : 'main';
+      my $package = $prefix eq '::' ? 'main::' : $prefix =~ /^(.+)::$/ ? $1 : 'main';
       # not the constants of an XS module, its boot function creates them,
       # as IO does it for IO::Handle and IO::Seekable
       if (($package eq 'main' or $include_package{$package})
@@ -9739,10 +9744,33 @@ sub walksymtable {
         next;
       }
     }
+    # A sub declaration without a glob, sub name; or sub name($$); its stash
+    # holds -1 or the prototype. \*name upgraded it to a glob, and the
+    # prototype of a package with nothing else was lost (comp/parser.t).
+    if ($PERL510 and !ref($ref) and ref(\$ref) eq 'SCALAR' and defined $ref
+        and $method eq 'savecv' and $sym !~ /::$/) {
+      my $package = $prefix eq '::' ? 'main::' : $prefix =~ /^(.+)::$/ ? $1 : 'main';
+      if (($package eq 'main' or $include_package{$package})
+          and !$extern_pkg{$package} and !skip_pkg($package) and !$module) {
+        my $stsym = savestashpv($package);
+        my ($cname, $cur, $utf8) = strlen_flags($sym);
+        my $klen = $utf8 ? -$cur : $cur;
+        my $val;
+        if ($ref =~ /^-1\z/) {
+          $val = "newSViv(-1)";
+        } else {
+          my ($cproto, $plen, $putf8) = strlen_flags("$ref");
+          $val = sprintf("newSVpvn_flags(%s, %s, %s)", $cproto, $plen, $putf8 ? 'SVf_UTF8' : '0');
+        }
+        $init->add(sprintf("if (!hv_exists(%s, %s, %d)) (void)hv_store(%s, %s, %d, %s, 0);",
+                           $stsym, $cname, $klen, $stsym, $cname, $klen, $val));
+        next;
+      }
+    }
     # A sub without a glob, its stash holds a reference to it. Save it as
     # such, \*name would upgrade it to a glob. See B::CV::save.
     if (ref($ref) eq 'CODE' and $method eq 'savecv' and $sym !~ /::$/) {
-      my $package = $prefix =~ /^(.+)::$/ ? $1 : 'main';
+      my $package = $prefix eq '::' ? 'main::' : $prefix =~ /^(.+)::$/ ? $1 : 'main';
       my $cv = svref_2object($ref);
       if (ref($cv) eq 'B::CV' and $cv->is_named and !$cv->XSUB
           and ($package eq 'main' or $include_package{$package})
@@ -9793,9 +9821,15 @@ sub walksymtable {
       # $ref is a copy of the glob: it shares the GP, and a GV saved now
       # got its GvREFCNT. With GvREFCNT > 1 an assignment of a sub to the
       # glob does not invalidate the method cache of its package.
+      # The stash $main::{"::"}, as of sub main::::flomp {}, by its glob: its
+      # name main:::: may resolve to main, then its subs were not saved
+      # (op/method.t with 5.44)
+      my $subhash = ( $sym eq '::' and !ref($ref) and ref(\$ref) eq 'GLOB' ) ? *{$ref}{HASH} : undef;
+      undef $subhash if $subhash and $subhash == \%main::;
       $ref = undef;
-      if (svref_2object(\*$sym)->NAME ne "main::" && $sym ne "<none>::" && &$recurse($sym)) {
-        walksymtable(\%$fullname, $method, $recurse, $sym);
+      # *{"::"} is *main::main::, but not this stash
+      if (($subhash || svref_2object(\*$sym)->NAME ne "main::") && $sym ne "<none>::" && &$recurse($sym)) {
+        walksymtable($subhash || \%$fullname, $method, $recurse, $sym);
       }
     } else {
       $ref = undef;
@@ -9803,7 +9837,8 @@ sub walksymtable {
       # with its REFCNT (#197)
       # The glob of the stash for *! *+ *-: looking it up by name loads
       # Errno resp. Tie::Hash::NamedCapture, as with %!
-      my $gvobj = ( $sym =~ /^[-+!]\z/ and ref( \$symref->{$sym} ) eq 'GLOB' )
+      # And in the stash $main::{"::"}, see above.
+      my $gvobj = ( ( $sym =~ /^[-+!]\z/ or $prefix eq '::' ) and ref( \$symref->{$sym} ) eq 'GLOB' )
         ? svref_2object( \$symref->{$sym} ) : svref_2object(\*$fullname);
       $gvobj->$method();
     }
@@ -10371,6 +10406,9 @@ sub should_save {
   no strict qw(vars refs);
   my $package = shift;
   $package =~ s/::$//;
+  # The stash $main::{"::"}, as with sub main::::flomp {}, has the name
+  # main::. By the name "::" it is main.
+  $package = 'main::' if $package eq '';
   if ( skip_pkg($package) ) {
     delete_unsaved_hashINC($package) if can_delete($package);
     return 0;
@@ -10437,6 +10475,8 @@ sub should_save {
       next if $sym =~ /::\z/;
       # defined &FOO upgrades the proxy of a constant to a glob
       next if ref(${$package.'::'}{$sym}) eq 'SCALAR';
+      # and a sub declaration, -1 or its prototype
+      next if ref(\${$package.'::'}{$sym}) eq 'SCALAR';
       if (defined &{$package.'::'.$sym}) {
 	# compare cv->FILE to $mainfile
 	my $cv = svref_2object(\&{$package.'::'.$sym});
@@ -10613,6 +10653,7 @@ sub save_mainfile_subs {
     if ( $sym =~ /::$/ ) {
       my $stash = $prefix . $sym;
       next if $stash eq 'main::' or $stash eq '<none>::' or $stash =~ /^B::(C|CC)::/;
+      next if $stash eq '::';    # by its name it is main, see walksymtable
       # via the glob: cperl dies with a symbolic reference to a unicode
       # name of another script than declared
       my $hash = ref( \$symref->{$sym} ) eq 'GLOB' ? *{ $symref->{$sym} }{HASH}
@@ -10620,7 +10661,8 @@ sub save_mainfile_subs {
       save_mainfile_subs( $hash, $stash, $seen ) if $hash;
     }
     elsif ( $prefix and !$include_package{$package}
-            and ref($symref->{$sym}) ne 'SCALAR' and defined &{$prefix.$sym} ) {
+            and ref($symref->{$sym}) ne 'SCALAR' and ref(\$symref->{$sym}) ne 'SCALAR'
+            and defined &{$prefix.$sym} ) {
       my $cv = svref_2object( \&{$prefix.$sym} );
       # cperl 5.30: the CV of the import@ GVs, e.g. File::Spec::import@, is freed
       next unless $cv->isa('B::CV');
