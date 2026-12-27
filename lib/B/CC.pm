@@ -8798,12 +8798,7 @@ sub cc_main {
                   "PL_taint_warn = ".($^{TAINT} < 0 ? "FALSE" : "TRUE").";");
     }
     B::C::make_c3('main') if B::C::is_using_mro() and mro::get_mro("main") eq 'c3';
-    $init->add('/* %INC */');
-    inc_cleanup();
     my $inc_gv = svref_2object( \*main::INC );
-    $inc_hv    = $inc_gv->HV->save('main::INC');
-    $init->add( sprintf( "GvHV(%s) = %s;",
-			 $inc_gv->save('main::INC'), $inc_hv ) );
     local ($B::C::const_strings);
     $B::C::const_strings = 1 if $B::C::ro_inc;
     if ($cross) {
@@ -8855,6 +8850,21 @@ sub cc_main {
     %loop_roots = ();
     B::walkoptree( $_, "save" ) for @roots;
     cc_recurse();
+  }
+  if ( !defined($module) ) {
+    # %INC after all subs are compiled: inc_cleanup omits the files of the
+    # packages which are not saved, to require them at run-time. A package
+    # which was first used by a sub compiled above was saved after it,
+    # without its file: use warnings in an eval loaded warnings.pm again,
+    # Subroutine Croaker redefined (re/reg_mesg.t).
+    $init->add('/* %INC */');
+    inc_cleanup();
+    cc_recurse();
+    local ($B::C::const_strings);
+    $B::C::const_strings = 1 if $B::C::ro_inc;
+    my $inc_gv = svref_2object( \*main::INC );
+    $inc_hv = $inc_gv->HV->save('main::INC');
+    $init->add( sprintf( "GvHV(%s) = %s;", $inc_gv->save('main::INC'), $inc_hv ) );
   }
   save_type_attrs() if $INC{'attributes.pm'};
   return if $errors or $check;
