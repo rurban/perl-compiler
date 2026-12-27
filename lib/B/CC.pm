@@ -8545,6 +8545,10 @@ sub compile_op {
   my $op     = shift;
   my $ppname = "pp_" . $op->name;
   if ( exists $ignore_op{$ppname} ) {
+    # PL_op is this op after a pp call, not the next one: the multiconcat
+    # of $s .= ' ' was called with the nulled const as PL_op, which is still
+    # in the op_next chain: Out of memory (op/range.t)
+    $know_op = 0;
     return $op->next;
   }
   debug peek_stack() if $debug{stack};
