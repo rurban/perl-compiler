@@ -169,8 +169,10 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 494. There is no known_errors list for it yet, the summaries
-are `/var/tmp/bcc/coreBC/sum*.txt`.
+With the fixes 506, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 11
+COMPAT and 29 known errors (1 EXIT, 12 PLAN, 1 SIG, 15 TESTS).
+The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
+`test.t` to `test_bc.plc` and runs it with `t/CORE/lib/run_bytecode.pl`.
 
 - [x] "Upgrading shift BASEOP to COP": every sub with `my $x = shift`
       crashed with a DEBUGGING perl and Opcodes. `t/bytecode.t` 10 and 26.
@@ -222,8 +224,9 @@ are `/var/tmp/bcc/coreBC/sum*.txt`.
     (timeout)
 - [ ] `bless {}, "class"` with a unicode name crashes cperl itself
       (perl11/cperl#491): `uni/bless`, `op/pos`, `op/lc`, `mro/*_utf8`.
-- [ ] A known_errors list and a `BC-COMPILED` directory with the template,
-      once the number is lower.
+- [x] A known_errors list and a `BC-COMPILED` directory with the template.
+- [x] The call checker magic of a sub is not saved (`comp/macro`), nor
+      the method cache of a glob.
 
 ## Core tests, perl 5.44 (`t/CORE/v5.44`)
 
@@ -239,7 +242,11 @@ are `/var/tmp/bcc/coreBC/sum*.txt`.
       a `Regexp::DESTROY` of the program counted.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
 - [ ] Full run of `CC-COMPILED`, same.
-- [ ] Bytecode, same.
+- [x] `BC-COMPILED` with 5.44: 490 of 540 pass, `known_errors.txt` has 23
+      COMPAT and 27 known errors (1 EXIT, 11 PLAN, 15 TESTS), about the
+      same tests as with cperl. Fixed from its first run: `lib/less` (the
+      method cache of a glob), `lib/builtin` and `op/lexsub` (the call
+      checker of an imported builtin function).
 
 ## agentzh port
 
