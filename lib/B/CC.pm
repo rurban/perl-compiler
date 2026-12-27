@@ -7887,6 +7887,10 @@ sub enterloop {
   # We need to compile the corresponding pp_leaveloop even if it's
   # never executed. This is needed to get @cxstack right.
   # Use case:  while(1) { .. }
+  # As a basic block of its own: compiled within the block of an op before
+  # it, as the null after the and of an iter, and then from the todo list
+  # it popped the @cxstack twice: panic: leaveloop, no cxstack (op/range.t).
+  $leaders->{$$lastop} ||= $lastop;
   unshift @bblock_todo, ($lastop);
   if (0 and $inline_ops and $op->name eq 'enterloop') {
     warn "inlining enterloop\n" if $debug{op};

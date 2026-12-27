@@ -57,6 +57,8 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: panic: leaveloop, no cxstack with a loop which is not compiled
+          as C loop, as for (1..10) after a list range of strings.
         * CC: compiles lib/overload.t (an overloaded UNIVERSAL), and
           op/magic-27839.t (a __WARN__ handler which dies).
         * CC: a die which is caught by an eval {} or try within an eval ""
