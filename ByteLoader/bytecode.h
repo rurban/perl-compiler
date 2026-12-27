@@ -450,6 +450,7 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
         BL_REGCOMP(newSVpvn(arg, strlen(arg)), BL_PMFLAGS_RX(o), bl_rx); \
         PM_SETRE(cPMOPx(o), bl_rx);					\
       }									\
+      bl_pm_once(aTHX_ cPMOPx(o));					\
     } STMT_END
 #endif
 #if (PERL_VERSION >= 10) && (PERL_VERSION < 11)
@@ -519,6 +520,7 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
         BL_REGCOMP(newSVpvn(arg, strlen(arg)), BL_PMFLAGS_RX(o), bl_rx); \
         PM_SETRE((PMOP*)(o), bl_rx);			\
       }							\
+      bl_pm_once(aTHX_ (PMOP*)(o));			\
     } STMT_END
 #endif
 
@@ -529,6 +531,29 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
     ((PMOP*)o)->op_pmregexp = arg   \
         ? CALLREGCOMP(aTHX_ arg, arg + bstate->bs_pv.cur, ((PMOP*)o)) : 0
 #endif
+
+/* A match-once pattern, m?pat?, is registered with its stash, in the
+   symtab magic as toke.c does it: for reset. Without this reset; did
+   not reset them, the pattern matched only once. */
+static void
+bl_pm_once(pTHX_ PMOP *pm)
+{
+#if defined(PMf_ONCE) && defined(PERL_MAGIC_symtab) && defined(PmopSTASH) && (PERL_VERSION >= 10)
+    HV * const stash = (pm->op_pmflags & PMf_ONCE) ? PmopSTASH(pm) : NULL;
+    if (stash) {
+        MAGIC *mg = mg_find((const SV*)stash, PERL_MAGIC_symtab);
+        U32 elements;
+        if (!mg)
+            mg = sv_magicext((SV*)stash, 0, PERL_MAGIC_symtab, 0, 0, 0);
+        elements = mg->mg_len / sizeof(PMOP**);
+        Renewc(mg->mg_ptr, elements + 1, PMOP*, char);
+        ((PMOP**)mg->mg_ptr)[elements++] = pm;
+        mg->mg_len = elements * sizeof(PMOP**);
+    }
+#else
+    PERL_UNUSED_ARG(pm);
+#endif
+}
 
 /* Only the regex flags of a PMOP are for the regex compiler. The others,
    as PMf_GLOBAL or PMf_CONST, are extflags there: RXf_USE_INTUIT of
