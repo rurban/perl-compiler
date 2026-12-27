@@ -630,6 +630,8 @@ sub output_runtime {
     # here as in docatch. Passed on to the env of perl_run it was continued
     # in the main run-loop, which ended at the leaveeval without retop: the
     # program exited silently (lib/dumpvar.t, lib/utf8.t, op/coreamp.t).
+    # Not the die of the eval itself while it is compiled, as of a use: its
+    # retop is still the next op, which is continued in C.
     print '
 #undef  PP_EVAL
 #if PERL_VERSION >= 14
@@ -670,7 +672,7 @@ sub output_runtime {
 	case 1: JMPENV_POP; JMPENV_JUMP(1);	\
 	case 2: JMPENV_POP; JMPENV_JUMP(2);	\
 	case 3:					\
-	    if (BC_EVAL_RESTART) {		\
+	    if (BC_EVAL_RESTART && PL_restartop != nxt) { \
 	        BC_EVAL_RESTARTED;		\
 	        PL_op = PL_restartop;		\
 	        PL_restartop = 0;		\
