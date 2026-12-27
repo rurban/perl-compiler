@@ -24,6 +24,14 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
   one v5.32c core test, show the lines which are not ok. `CTD=<dir>`,
   `CT_LINES=n`. `ctcbt.sh <test>`: as `ctc.sh` in `azc532d`, with a gdb
   backtrace on a crash, `BT=n` frames. Output in `/tmp/ct1_*`, `/tmp/ctc_*`.
+- `rcn.sh <544|c532> <C|CC> <opt> 'prog'`: as `rr.sh` and `rc.sh`, but
+  without `-qq`, as perlcc and the core tests compile, and all lines are
+  compared. With `-q` and `-qq` O.pm closes and reopens STDOUT: its layers
+  of `use open` and its `$-` (no top-of-form) differ from a real run.
+- `ctg.sh <test>`: `ctc.sh`, then a gdb backtrace of the binary. `ctc.sh`
+  compiles with `CT_TAINT=-T` for the tests with `-T` on the `#!` line.
+- `hunk.pl <diff> <n,n,...>`: the given hunks of a one-file `git diff -U1`,
+  for `git apply -p0 --cached --recount`, to commit the fixes one by one.
 - `reg.sh <544|c532> t/x.t ...`: one summary line per test of the dist.
 - `core.sh <builddir> <list>`: run a list of compiled core tests, with
   `CDIR=CC-COMPILED`, `SUM=<summary>`, `LOGD=<logdir>`, `TMO=<seconds>`,
@@ -291,7 +299,15 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 - [x] The global `dJMPENV;` of `C.pm` is gone: the two END block runners
       of B::C have their own.
 - [x] `%need_curcop` is removed: `doop` always writes `PL_curcop`.
-- [ ] `O.pm`: STDOUT layers set in BEGIN are lost with `-q` and `-qq`.
+- [ ] `O.pm`: with `-q` and `-qq` it closes STDOUT and reopens it for the
+      backend. The layers of `use open ':std'` are lost, and
+      `IoLINES_LEFT` is the page length: the compiled program writes no
+      top-of-form format. perlcc and the core tests compile without.
+- [ ] try/catch is not compiled: a die caught by a `catch` continues the
+      rest of the function in the run loop, with the static ops. Works,
+      but slowly. As `entertry` with its own JMPENV.
+- [ ] One PP_EVAL: the macro of `cc_runtime.h` for 5.10 and later is
+      overridden by the one which `output_runtime` prints.
 
 ## Before the release
 
