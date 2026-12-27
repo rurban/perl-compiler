@@ -554,7 +554,15 @@ sub B::HV::ix {
       # after the elements: tied hashes as %+ and %-
       $hv->domagic($ix) if $PERL510 and $hv->MAGICAL;
     }
-    asm "sv_refcnt", $hv->REFCNT if $hv->REFCNT != 1;
+    if ($name) {
+      # A stash exists apart from the bytecode, with the objects of the
+      # BEGIN blocks which are run again. They may be freed later: add the
+      # references of the saved objects, the count would get too low.
+      # S_curse: Assertion `SvTYPE(stash) == SVt_PVHV' failed, at destruct.
+      asm "sv_refcnt_add", $hv->REFCNT - 1 if $hv->REFCNT > 1;
+    } else {
+      asm "sv_refcnt", $hv->REFCNT if $hv->REFCNT != 1;
+    }
     $hv->save_p5class($ix) if $name and $hv->can('IS_CLASS') and $hv->IS_CLASS;
     if ($hv->FLAGS & SVf_READONLY) {
       if ($name) { # a closed stash, as of a cperl class: after its GVs
