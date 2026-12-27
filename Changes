@@ -28,6 +28,16 @@
           (caller)[10], use less, no overloading and other pragmas which
           look into it at run-time. New instructions cop_hints_store,
           cop_hints_stx and cop_hints_copy.
+        * Bytecode, ByteLoader: utf8 patterns (pregcomp_utf8), run-time
+          patterns with literal code blocks, m?pat? with reset.
+        * Bytecode: $^N, $^W, $^I, ${^PREMATCH}, ${^GLOBAL_PHASE} and the
+          other magical variables with a control character keep their
+          magic. $^W, $^I, $^F set at compile-time are assigned at load.
+        * Bytecode, ByteLoader: __DATA__ of a package, %INC of a package
+          of the compiled file (inc_store), the stash name of an empty
+          package.
+        * Bytecode, ByteLoader: cperl loads its script table for unicode
+          names before the program (ucd_scripts) [cperl #491].
         * ByteLoader: a constant sub is callable, &PI or \&PI: only its
           value was loaded, not its XSUB.
         * ByteLoader: only the regex flags of a PMOP for the regex compiler.
