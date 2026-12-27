@@ -1146,16 +1146,19 @@ sub reload_lexicals {
     $prefix =~ s/^(\**)//;
     $ptr = $1;
     $i   = 0;
+    # the next free one: two bools on the stack, as ($n == 3) + ($n == 4),
+    # hung the compiler without the increment
     do {
-      $varname = "$prefix$i";
+      $varname = $prefix . $i++;
       $status  = exists $alloc{$varname} ? $alloc{$varname} : 0;
     } while $status == 2;
 
-    if ( $status != 1 ) {
-      # Not declared yet
-      B::CC::declare( $type, "$ptr$varname" );
-      $alloc{$varname} = 2;    # declared and in use
-    }
+    # Not declared yet
+    B::CC::declare( $type, "$ptr$varname" ) if $status != 1;
+    # Declared and in use, also a declared one which is used again: it was
+    # given to the next object too, both bools of ($n != 3) + ($n == 3)
+    # were b0 after any comparison before.
+    $alloc{$varname} = 2;
     $obj = bless \$varname, $class;
     return $obj;
   }

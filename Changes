@@ -74,6 +74,10 @@
           compiled program was loaded again by a run-time use, Subroutine
           redefined.
         * CC: lt, gt, le, ge and cmp collate with use locale.
+        * CC: two pseudo-registers of one kind at the same time were the
+          same C variable, when one was used before: ($n != 3) + ($n == 3)
+          with a typed $n compared b0 with b0. Without one before, the
+          compiler hung.
         * CC: the op after a null, scalar or scope op got the wrong PL_op,
           Out of memory in the multiconcat of $s .= ' ' with strict.
         * A sub declaration with a prototype, in a package which is included
