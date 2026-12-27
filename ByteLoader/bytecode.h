@@ -590,11 +590,19 @@ EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
 # define BSET_re_qr_anoncv(o, arg)	 NOOP
 #endif
 
-/* The refcount of the referent is the saved one, without its weak refs */
+/* The refcount of the referent is the saved one, without its weak refs.
+   A weak reference may be readonly, as the one to the sub in the pad of
+   its closure: sv_rvweaken croaks then. */
+#ifndef SVf_PROTECT
+# define SVf_PROTECT 0
+#endif
 #define BSET_rv_weaken(sv)	STMT_START {			\
 	if (SvROK(sv) && !SvWEAKREF(sv)) {			\
+	    const U32 bl_ro = SvFLAGS(sv) & (SVf_READONLY|SVf_PROTECT); \
+	    SvFLAGS(sv) &= ~bl_ro;				\
 	    SvREFCNT_inc_simple_void_NN(SvRV(sv));		\
 	    sv_rvweaken(sv);					\
+	    SvFLAGS(sv) |= bl_ro;				\
 	}							\
     } STMT_END
 
