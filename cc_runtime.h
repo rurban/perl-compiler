@@ -112,6 +112,47 @@ BC_ARITH(bc_add,      BC_ADD_OVF, +)
 BC_ARITH(bc_subtract, BC_SUB_OVF, -)
 BC_ARITH(bc_multiply, BC_MUL_OVF, *)
 
+/* As pp_divide: an NV, also of two integers. The exact integer of an
+   integer above 2**53, and the die for a zero, are of the perl op. */
+PERL_STATIC_INLINE bool
+bc_divide(pTHX_ SV *targ, int lt, IV li, NV ln, int rt, IV ri, NV rn)
+{
+    const NV l = lt ? (NV)li : ln;
+    const NV r = rt ? (NV)ri : rn;
+    if (r == 0.0 || (lt && rt && !BC_NV_INT(l)))
+        return FALSE;
+    sv_setnv(targ, l / r);
+    return TRUE;
+}
+
+/* As pp_modulo of two integers, or of NVs within the IV range, which are
+   truncated: the result has the sign of the right operand. A zero, which
+   dies, and anything larger or no number are of the perl op. */
+PERL_STATIC_INLINE bool
+bc_modulo(pTHX_ SV *targ, int lt, IV li, NV ln, int rt, IV ri, NV rn)
+{
+    UV l, r, ans;
+    if (!lt) {
+        if (!(ln > (NV)IV_MIN && ln < (NV)IV_MAX))
+            return FALSE;
+        li = (IV)ln;
+    }
+    if (!rt) {
+        if (!(rn > (NV)IV_MIN && rn < (NV)IV_MAX))
+            return FALSE;
+        ri = (IV)rn;
+    }
+    if (!ri)
+        return FALSE;
+    l = li < 0 ? (UV)0 - (UV)li : (UV)li;
+    r = ri < 0 ? (UV)0 - (UV)ri : (UV)ri;
+    ans = l % r;
+    if (((li < 0) != (ri < 0)) && ans)
+        ans = r - ans;
+    sv_setiv(targ, ri < 0 ? -(IV)ans : (IV)ans);
+    return TRUE;
+}
+
 /* -1, 0, 1 as <=>, or 2 with a NaN */
 PERL_STATIC_INLINE int
 bc_ncmp(int lt, IV li, NV ln, int rt, IV ri, NV rn)

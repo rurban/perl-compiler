@@ -1425,11 +1425,12 @@ values assigned to it, by C<sassign>, C<padsv_store>, as target of an op
 (C<$x = $a + $b>), by an assignment op (C<$x += 1>) or by C<++> and C<-->.
 C<my $x;> adds C<undef>, but not if the next statement of the same sequence
 which accesses C<$x> only assigns to it, as in C<my ($dx, $dy); $dx = $x1 -
-$x2;>, and the sub has no C<goto>. C<+>, C<-> and C<*> result in C<num>
-only with plain operands, of which one is always a C<num>: two integers
-give an integer of any size, or a double on overflow. C</> results in
-C<num>, the integer ops, C<%> and the increment of an C<int> in
-C<int>, the comparisons of plain operands in C<bool>. The logical ops result in the types of
+$x2;>, and the sub has no C<goto>. C<+>, C<->, C<*> and C</> result in
+C<num> only with plain operands, of which one is always a C<num>: two
+integers give an integer of any size, or a double. C<%> of integers, the
+ops of C<use integer> with plain operands and the increment of an C<int>
+result in C<int>, the comparisons of plain operands in C<bool>. The
+logical ops result in the types of
 their branches. C<$#array> as rvalue is an C<int>. The lexicals of the
 statement C<my ($x, $y) = ($v, $w);> get the types of their values, if
 each value is a single scalar. The result of any other op is C<any>.
@@ -1611,7 +1612,9 @@ my %flow_plain = (
 my %flow_assignop = map { $_ => 1 } qw(add subtract multiply divide modulo pow
   i_add i_subtract i_multiply i_divide i_modulo);
 # Computed in C only with a double, see numeric_in_c and flow_infer
-my %flow_arith = map { $_ => 1 } qw(add subtract multiply);
+my %flow_arith = map { $_ => 1 } qw(add subtract multiply divide);
+# The ops of use integer take any plain scalar as integer
+my %flow_iop = map { $_ => 1 } qw(i_add i_subtract i_multiply i_divide i_modulo);
 my %flow_incdec = map { $_ => 1 } qw(preinc predec postinc postdec
   i_preinc i_predec i_postinc i_postdec);
 my %flow_logop = map { $_ => 1 } qw(and or dor cond_expr);
@@ -2300,6 +2303,22 @@ sub flow_infer {
     elsif ( !grep { !@$_ } @sets ) {    # else not yet known
       flow_result( $op, FT_ANY );
     }
+  }
+  elsif ( $name eq 'modulo'
+          and !( $op->flags & OPf_STACKED and @$kids == 2 and flow_native( $kids->[0] ) ) ) {
+    # an integer of integers. A large double gives a double.
+    my @sets = map { [ flow_ts($_)->members ] } @$kids;
+    if ( @sets != 2 or grep { $_ > FT_INT } map { @$_ } @sets ) {
+      flow_result( $op, FT_ANY );
+    }
+    elsif ( !grep { !@$_ } @sets ) {
+      flow_result( $op, FT_INT );
+    }
+  }
+  elsif ( $flow_iop{$name}
+          and !( $op->flags & OPf_STACKED and @$kids == 2 and flow_native( $kids->[0] ) )
+          and grep { $_ >= FT_ANY } map { flow_ts($_)->members } @$kids ) {
+    flow_result( $op, FT_ANY );    # may be overloaded
   }
   elsif ( $types = $flow_result{$name} ) {
     flow_result( $op, @$types );
@@ -6791,8 +6810,19 @@ sub pp_aelem {
 }
 
 # coverage: ?
+# $checked: the name of the op for operands which are no C integers, see
+# checked_binop: %. Else they are taken as SvIV or SvUV, see guarded_binop.
 sub int_binop {
-  my ( $op, $operator, $unsigned ) = @_;
+  my ( $op, $operator, $unsigned, $checked ) = @_;
+  unless ( numeric_in_c( $op, $checked ? 'i' : '' ) ) {
+    return checked_binop( $op, $checked ) if $checked;
+    my $lconv = $unsigned ? "SvUV(%s)"
+      # undef is 0 without a warning, as with USE_LEFT
+      : ( $op->flags & OPf_STACKED and $op->name =~ /^i_(?:add|subtract)$/ )
+          ? "bc_iv_use_left(aTHX_ %s)"
+      : "SvIV(%s)";
+    return guarded_binop( $op, $operator, $lconv, "SvIV(%s)", $unsigned ? 'UV' : 'IV' );
+  }
   if ( $op->flags & OPf_STACKED ) {
     my $right = pop_int();
     # the element of a native array, which was not pushed
@@ -6959,14 +6989,87 @@ sub checked_cmp {
 }
 
 # True if the operands of $op are numbers in C, without a check. $n: the
-# number of operands. Without $double integers are enough, else one has to
-# be a double: the result of two integers is an integer or not.
+# number of operands. With $need 'n' one has to be a double: the result of
+# two integers is an integer or not. With 'i' all have to be integers.
 sub proven_operands {
-  my ( $n, $double ) = @_;
+  my ( $n, $need ) = @_;
   return 0 if @stack < $n;
   my @kind = map { $_->num_kind } @stack[ -$n .. -1 ];
   return 0 if grep { !$_ } @kind;
-  return $double ? scalar( grep { $_ eq 'n' } @kind ) : 1;
+  return 1 unless $need;
+  my $doubles = grep { $_ eq 'n' } @kind;
+  return $need eq 'n' ? $doubles : !$doubles;
+}
+
+# The shifts, the ops of use integer and the string comparisons take any
+# scalar as SvIV, SvUV or as string, with its magic. Only a reference may
+# be overloaded: it calls the perl op, as above.
+#
+# $operator->( $left, $right ) is the C expression. $lconv and $rconv are
+# the formats to convert an SV operand, "%s" for the SV itself. $rtype is
+# IV or UV for the sv_setiv or sv_setuv of the target, or bool.
+sub guarded_binop {
+  my ( $op, $operator, $lconv, $rconv, $rtype ) = @_;
+  my $assign = $rtype ne 'bool' && $op->flags & OPf_STACKED;
+  my $bool   = $rtype eq 'bool' && bool_result($op)
+    ? B::Stackobj::Bool->new( B::Pseudoreg->new( "int", "b" ) ) : undef;
+  my $targ = ( $assign or $rtype eq 'bool' ) ? undef : $pad[ $op->targ ];
+  # [ kind, C value, SV ] of an operand: a C number for a conversion, or
+  # the SV, without expr on the perl stack
+  my $pop = sub {
+    my ( $conv, $lvalue ) = @_;
+    return ['s'] unless @stack;
+    my $obj  = pop @stack;
+    my $kind = $conv eq '%s' ? '' : $obj->num_kind;
+    my $c    = !$kind ? undef : $kind eq 'i' ? $obj->as_int : $obj->as_double;
+    return [ $kind || 's', $c, $obj->as_sv ] if $lvalue or !$kind;
+    return [ $kind, $c ];
+  };
+  my $r = $pop->( $rconv, 0 );
+  my $l = $pop->( $lconv, $assign );
+  write_back_stack();
+  write_back_lexicals();
+  $curcop->write_back if $curcop and $curcop->[0];
+  runtime("{ SV *l_ = NULL, *r_ = NULL;");
+  my ( @guard, @expr );
+  for ( [ 'r', $r, $rconv ], [ 'l', $l, $lconv ] ) {
+    my ( $side, $o, $conv ) = @$_;
+    my ( $kind, $c, $sv ) = @$o;
+    if ( $kind eq 's' or defined $sv ) {
+      runtime( sprintf( "%s_ = %s;", $side, defined $sv ? $sv : "POPs" ) );
+    }
+    push @guard, "!SvROK(${side}_)" if $kind eq 's';
+    unshift @expr, $kind eq 's' ? sprintf( $conv, "${side}_" )
+      : $kind eq 'i' ? $c
+      : sprintf( "%s(%s)", $conv =~ /UV/ ? "U_V" : "I_V", $c );    # a double
+  }
+  my $expr = &$operator(@expr);
+  my $t    = $assign ? "l_" : $targ ? $targ->{sv} : undef;
+  my $set  = $rtype eq 'UV' ? "sv_setuv" : "sv_setiv";
+  runtime( sprintf( "if (%s) {\t/* %s */", join( " && ", @guard ) || "1", $op->name ),
+      $bool             ? "$bool->{iv} = $expr;"
+    : $rtype eq 'bool'  ? "EXTEND(sp, 1); PUSHs(($expr) ? &PL_sv_yes : &PL_sv_no);"
+    : ( "$set($t, $expr);",
+        ( $assign or !( $targ->{flags} & TEMPORARY ) ) ? "SvSETMAGIC($t);" : (),
+        "EXTEND(sp, 1); PUSHs($t);" ) );
+  runtime( "} else {",
+           ( map { my ( $side, $o ) = @$_;
+                   $o->[0] eq 's' || defined $o->[2] ? ()
+                     : sprintf( "%s_ = sv_2mortal(%s(%s));", $side,
+                                $o->[0] eq 'i' ? "newSViv" : "newSVnv", $o->[1] )
+                 } [ 'l', $l ], [ 'r', $r ] ),
+           "EXTEND(sp, 2); PUSHs(l_); PUSHs(r_);" );
+  doop($op);
+  runtime("sv = POPs; $bool->{iv} = SvTRUE(sv);") if $bool;
+  runtime( "}", "}" );
+  $know_op = 0;
+  invalidate_lexicals();
+  if ($targ) {
+    $targ->invalidate;
+    $targ->{flags} |= VALID_SV;
+  }
+  push @stack, $bool if $bool;
+  return $op->next;
 }
 
 sub INTS_CLOSED ()    { 0x1 }
@@ -6975,9 +7078,9 @@ sub NUMERIC_RESULT () { 0x4 }
 
 # True if $op is computed with the C numbers as they are: its target is
 # typed, which takes any value as its number, or both operands are C
-# numbers, one of them a double.
+# numbers, see proven_operands for $need.
 sub numeric_in_c {
-  my $op = shift;
+  my ( $op, $need ) = @_;
   if ( $op->flags & OPf_STACKED ) {
     # the element of a native array, which is not pushed
     return 1 if %native_pending and $native_pending{$$op};
@@ -6991,7 +7094,7 @@ sub numeric_in_c {
     my $type = $pad[ $op->targ ]->{type};
     return 1 if $type == T_INT or $type == T_NUM;
   }
-  return proven_operands( 2, 1 );
+  return proven_operands( 2, $need );
 }
 
 # coverage: 101
@@ -7007,7 +7110,7 @@ sub numeric_binop {
       && valid_int( $stack[-2] )
       && valid_int( $stack[-1] ) );
   return checked_binop( $op, $checked )
-    if $checked and !$force_int and !numeric_in_c($op);
+    if $checked and !$force_int and !numeric_in_c( $op, 'n' );
   if ( $op->flags & OPf_STACKED ) {
     runtime(sprintf("/* %s */", $op->name)) if $verbose;
     my $right = pop_numeric();
@@ -7203,6 +7306,10 @@ sub pp_ncmp {
 # coverage: ?
 sub sv_binop {
   my ( $op, $operator, $flags ) = @_;
+  # cmp: only two constants are known to be no objects with overloading
+  return guarded_binop( $op, $operator, "%s", "%s", 'IV' )
+    if $flags & INT_RESULT and !( $op->flags & OPf_STACKED )
+    and !( @stack >= 2 and !grep { ref($_) ne 'B::Stackobj::Const' } @stack[ -2, -1 ] );
   if ( $op->flags & OPf_STACKED ) {
     my $right = pop_sv();
     if ( @stack >= 1 ) {
@@ -7260,6 +7367,8 @@ sub sv_binop {
 # coverage: ?
 sub bool_int_binop {
   my ( $op, $operator ) = @_;
+  return guarded_binop( $op, $operator, "SvIV(%s)", "SvIV(%s)", 'bool' )
+    unless proven_operands(2);
   my $right = B::Pseudoreg->new( "IV", "riv" );
   my $left  = B::Pseudoreg->new( "IV", "liv" );
   runtime( sprintf( "$$right = %s; $$left = %s;\t/* %s */",
@@ -7277,7 +7386,7 @@ sub bool_numeric_binop {
   my ( $op, $operator, $cond ) = @_;
   return checked_cmp( $op, $cond ) unless proven_operands(2);
   # two integers are compared as such: exact above 2**53
-  return bool_int_binop( $op, $operator ) unless proven_operands( 2, 1 );
+  return bool_int_binop( $op, $operator ) if proven_operands( 2, 'i' );
   my $right = B::Pseudoreg->new( "NV", "rnv" );
   my $left  = B::Pseudoreg->new( "NV", "lnv" );
   runtime(
@@ -7292,6 +7401,9 @@ sub bool_numeric_binop {
 # coverage: ?
 sub bool_sv_binop {
   my ( $op, $operator ) = @_;
+  # only two constants are known to be no objects with overloading
+  return guarded_binop( $op, $operator, "%s", "%s", 'bool' )
+    unless @stack >= 2 and !grep { ref($_) ne 'B::Stackobj::Const' } @stack[ -2, -1 ];
   runtime( sprintf( "right = %s; left = %s;\t/* %s */",
                     pop_sv(), pop_sv(), $op->name ) );
   my $bool = B::Stackobj::Bool->new( B::Pseudoreg->new( "int", "b" ) );
@@ -7336,9 +7448,9 @@ BEGIN {
     "cc_imod(aTHX_ $_[0], $_[1])";
   };
   my $modulo = sub {
-    my ( $op, $operator ) = @_;
+    my ( $op, $operator, $checked ) = @_;
     $curcop->write_back if $curcop and $curcop->[0];    # the line of the die
-    int_binop( $op, $operator );
+    int_binop( $op, $operator, 0, $checked );
   };
   # as S_uv_shift and S_iv_shift of pp.c: a negative count shifts the other
   # way, and a count of the width or more is 0, or -1 for a negative IV
@@ -7378,10 +7490,10 @@ BEGIN {
   sub pp_multiply { numeric_binop( $_[0], $multiply_op, 0, 'multiply' ) }
   sub pp_divide   {
     $curcop->write_back if $curcop and $curcop->[0];    # the line of the die
-    numeric_binop( $_[0], $divide_op );
+    numeric_binop( $_[0], $divide_op, 0, 'divide' );
   }
 
-  sub pp_modulo      { $modulo->( $_[0], $modulo_op ) }
+  sub pp_modulo      { $modulo->( $_[0], $modulo_op, 'modulo' ) }
   # http://perldoc.perl.org/perlop.html#Shift-Operators:
   # If use integer is in force then signed C integers are used,
   # else unsigned C integers are used.
@@ -9163,19 +9275,19 @@ Compiled Perl programs use native C arithmetic much more frequently
 than standard perl. Operations on large numbers or on boundary
 cases may produce different behaviour.
 
-C<+>, C<->, C<*> and the numeric comparisons are computed with C numbers
-as they are, if both operands are known to be numbers, and for the
-arithmetic one of them is a double: a typed lexical, a numeric constant or
-the result of such an op.
+C<+>, C<->, C<*>, C</>, C<%> and the numeric comparisons are computed with
+C numbers as they are, if both operands are known to be numbers: a typed
+lexical, a numeric constant or the result of such an op. For C<+>, C<->,
+C<*> and C</> one of them has to be a double, for C<%> both integers.
 Such a double which is an integer of 2**53 or more is not taken as integer.
 Any other operand is checked at run-time: plain numbers are computed in C
 as in standard perl, two integers as integer, everything else by the perl
-op: strings, unsigned and overflowing integers, tied values and objects
-with overloading. Their result is boxed.
+op: strings, unsigned and overflowing integers, a division by zero, tied
+values and objects with overloading. Their result is boxed.
 
-C</>, C<%>, the shifts and the ops of C<use integer> are still done with
-C doubles and integers for all scalars: they ignore overloading, and C</>
-of integers above 2**53 loses precision.
+The shifts, the ops of C<use integer> and the string comparisons take
+their operands as in standard perl, and call the perl op for a reference,
+which may be overloaded.
 Typed integer lexicals behave like with C<use integer>.
 
 =head2 Deprecated features

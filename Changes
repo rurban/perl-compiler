@@ -57,14 +57,18 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
-        * CC: +, -, * and the numeric comparisons are sound for all scalars.
-          Only operands which are known to be numbers, one of them a double,
-          are computed as C doubles. Any other operand is checked at
-          run-time: plain numbers are computed in C as in perl, two integers
-          as integer, everything else by the perl op: strings, unsigned and
-          overflowing integers, tied values, objects with overloading.
-          Before all were C doubles: integers above 2**53 lost precision
-          and overloading was ignored. -ftype-infer follows it.
+        * CC: the inlined arithmetic and comparisons are sound for all
+          scalars. Only operands which are known to be numbers are computed
+          as C doubles or integers. Any other operand of +, -, *, /, % and
+          the numeric comparisons is checked at run-time: plain numbers are
+          computed in C as in perl, two integers as integer, everything
+          else by the perl op: strings, unsigned and overflowing integers,
+          tied values, objects with overloading. The shifts, the ops of use
+          integer and the string comparisons call the perl op for a
+          reference. Before all were C doubles: integers above 2**53 lost
+          precision and overloading was ignored. -ftype-infer follows it.
+        * CC: with -T an assignment checks the taint of its value: SEGV in
+          the first one of op/taint.t.
         * CC: my $x = ($a eq $b); stores PL_sv_no, not 0.
         * CC: ++my $x->{foo}; vivifies the new lexical.
         * CC: last $label with the label at run-time left the first loop of
