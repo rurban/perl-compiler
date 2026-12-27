@@ -2008,6 +2008,8 @@ sub save_begin {
 	  # 2. use|require
 	  if (!$includeall) {
 	    next unless $op->name eq 'require' ||
+              # eval "use Module"; or eval "sub name { }";
+              $op->name eq 'entereval' ||
               # this kludge needed for tests
               $op->name eq 'gv' && do {
                 my $gv = B::class($op) eq 'SVOP'
