@@ -24,6 +24,22 @@
         * Bytecode: the former type of a nulled op is saved. A regex code
           block failed the assertion o->op_targ == OP_LEAVE of a DEBUGGING
           perl.
+        * ByteLoader: a constant sub is callable, &PI or \&PI: only its
+          value was loaded, not its XSUB.
+        * ByteLoader: only the regex flags of a PMOP for the regex compiler.
+          s/[^[:print:]]/./g crashed in fbm_instr.
+        * ByteLoader: a readonly weak reference, as to the sub in the pad of
+          its closure, aborted the load.
+        * Bytecode: the references of the saved objects are added to the
+          count of their stash, it was freed before its objects at destruct.
+        * Bytecode: a utf8 string with a COW buffer is loaded as such, not as
+          shared hash key.
+        * Bytecode: BEGIN { *is = *main::is } shares the GP of the glob.
+        * Bytecode: the main program with #line directives, and a BEGIN
+          block with a string eval is run again at load-time, as one with
+          a require.
+        * Bytecode: cperl multi subs, method combinations, hash fields;
+          goto ""; a glob without a file after undef *glob.
         * Bytecode: a shift without args was saved as a COP with a
           DEBUGGING perl and Opcodes: every sub with my $x = shift crashed.
         * C, CC: cperl extern subs (ffi), extern sub f() :symbol(), sub f()

@@ -169,7 +169,7 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 405. There is no known_errors list for it yet, the summaries
+With the fixes 433. There is no known_errors list for it yet, the summaries
 are `/var/tmp/bcc/coreBC/sum*.txt`.
 
 - [x] "Upgrading shift BASEOP to COP": every sub with `my $x = shift`
@@ -183,14 +183,26 @@ are `/var/tmp/bcc/coreBC/sum*.txt`.
       own closed over lexicals: `skip` of test.pl counted on its own, "ok 1
       # skip" after "ok 42", for 37 tests. And its outside is the freed CV
       of the file: the compiler crashed with 5.44.
-- [ ] 178 fail, 13 of them as with perl: 21 crash or die in the compiler
-      (`lib/DB`, `comp/use`, `lib/overload`, `io/crlf`, `lib/less`,
-      `op/blocks`, `op/const-optree`, `op/each`, `op/magic-27839`,
-      `re/substT`, `re/subst`, `op/dbm`, `lib/locale`, `op/anonconst`,
-      `op/override`, `re/anyof`, `op/taint`, `re/pat_advanced`, ...), 44
-      crash at run-time (`comp/parser`, `op/gv`, `op/pack`, `op/split`,
-      `op/pos`, `op/goto`, `op/signatures`, `op/class`, `re/pat_re_eval`,
-      ...), 75 end early or fail tests without a message.
+- [x] Crashes: a regex code block (`op_targ` of a nulled op), `s/[^[:print:]]/./g`
+      (the op flags as regex extflags), the stash freed before its objects
+      (`S_curse`), a readonly weak reference, cperl multi subs and hash
+      fields, `goto ""`, a glob after `undef *glob`, a constant closure.
+- [x] `&PI`, the call of a constant sub which is not inlined.
+- [x] `BEGIN { *is = *main::is }`, `BEGIN { eval "use Errno" }`, `#line 3
+      warn.t` in the main program.
+- [ ] 113 fail, 14 of them as with perl. 5 in the compiler: `lib/diagnostics`
+      and `op/goto_xs` (COMPAT), `op/override` (`Config_heavy.pl` subs
+      redefined), `op/method-combinations` (a class B: `%B::` is closed),
+      `re/pat_advanced` (a package name with NUL). ~15 crash at run-time:
+      `comp/macro`, `mro/basic_utf8`, `mro/package_aliases_utf8`,
+      `uni/greek`, `uni/latin2`, `uni/readline`, `io/layers`, ...
+      The rest fail single tests: `lib/DB` 13, `lib/less` 3, `comp/hints`,
+      `comp/retainedlines`, `io/argv` 15, `op/reset` 5, `op/stash` 24,
+      `re/reg_pmod` 2, `re/qr_gc`, `op/sub_lval` 136, `mro/isarev` 13, ...
+- [ ] "Eval-group not allowed at runtime" for a pattern with a code block
+      and an interpolated qr: `op/split` 101, `re/reg_eval_scope` 12.
+- [ ] `bless {}, "class"` with a unicode name crashes cperl itself
+      (perl11/cperl#491): `uni/bless`, `op/pos`, `op/lc`, `mro/*_utf8`.
 - [ ] A known_errors list and a `BC-COMPILED` directory with the template,
       once the number is lower.
 
