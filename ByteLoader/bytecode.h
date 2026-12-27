@@ -1319,6 +1319,32 @@ XS_EXTERNAL(injected_constructor); /* class.c */
  *       the perl opnum table and to define the converters.
  */
 
+/* The lexical hints hash of a cop, %^H at compile-time: caller, and the
+   pragmas which look into it at run-time, as less and overloading. */
+#if defined(cophh_store_pvn) && defined(CopHINTHASH_set)
+# define BSET_cop_hints_store(cop, arg) STMT_START {                     \
+    COP * const bl_cop = (COP*)(cop);                                   \
+    CopHINTHASH_set(bl_cop, cophh_store_pvn(CopHINTHASH_get(bl_cop),    \
+        bstate->bs_pv.pv, bstate->bs_pv.cur, 0, (SV*)(arg),             \
+        bl_name_utf8(bstate->bs_pv.pv) ? COPHH_KEY_UTF8 : 0));          \
+  } STMT_END
+/* A reference of the hash for the cops which share it: not the one of a cop,
+   which may be freed with its BEGIN block. */
+# define BSET_cop_hints_stx(cop) STMT_START {                            \
+    COPHH * const bl_hh = cophh_copy(CopHINTHASH_get((COP*)(cop)));     \
+    BSET_OBJ_STOREX((SV*)bl_hh);                                        \
+  } STMT_END
+# define BSET_cop_hints_copy(cop, arg) STMT_START {                      \
+    COP * const bl_cop = (COP*)(cop);                                   \
+    cophh_free(CopHINTHASH_get(bl_cop));                                \
+    CopHINTHASH_set(bl_cop, cophh_copy((COPHH*)(arg)));                 \
+  } STMT_END
+#else
+# define BSET_cop_hints_store(cop, arg) NOOP
+# define BSET_cop_hints_stx(cop)        BSET_OBJ_STOREX((SV*)NULL)
+# define BSET_cop_hints_copy(cop, arg)  NOOP
+#endif
+
 /* The value of a constant sub, an XSUB. Its function is not exported:
    as const_sv_xsub and const_av_xsub of op.c. Without it a call which
    is not inlined, as &PI or \&PI, died with Undefined subroutine. */

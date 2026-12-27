@@ -24,6 +24,10 @@
         * Bytecode: the former type of a nulled op is saved. A regex code
           block failed the assertion o->op_targ == OP_LEAVE of a DEBUGGING
           perl.
+        * Bytecode, ByteLoader: the lexical hints hash %^H of the cops:
+          (caller)[10], use less, no overloading and other pragmas which
+          look into it at run-time. New instructions cop_hints_store,
+          cop_hints_stx and cop_hints_copy.
         * ByteLoader: a constant sub is callable, &PI or \&PI: only its
           value was loaded, not its XSUB.
         * ByteLoader: only the regex flags of a PMOP for the regex compiler.

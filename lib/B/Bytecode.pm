@@ -1792,6 +1792,39 @@ sub warnings_ix($) {
   $ix;
 }
 
+# The lexical hints hash of a cop, %^H at its compile-time, a chain shared
+# by the cops of its scope: the values of (caller)[10], and what less,
+# overloading, sort and the like look for at run-time. The first cop of
+# a chain stores the pairs and keeps the chain as object, which the others
+# share. The label of a cop is in its chain too, as the key ":", set by
+# cop_label then.
+my ( %hints_cop, @hints_keep );
+sub cop_hints_hash {
+  my ( $cop, $ix ) = @_;
+  return unless $] >= 5.014 and $cop->can('hints_hash');
+  my $rhe = $cop->hints_hash;
+  return unless $rhe and $$rhe and $rhe->can('HASH');
+  my $from = $hints_cop{$$rhe};
+  if ( defined $from ) {
+    asm "cop_hints_copy", $from;
+    return;
+  }
+  my $h = $rhe->HASH;
+  return unless $h and grep { $_ ne ':' } keys %$h;
+  push @hints_keep, $h;    # the values keep their address, as their index
+  for my $k ( sort keys %$h ) {
+    next if $k eq ':';
+    my $valix = B::svref_2object( \$h->{$k} )->ix;
+    asm "newpv", pvstring $k;
+    asm "cop_hints_store", $valix;
+  }
+  # not the cop: the one of a BEGIN block is freed with it
+  nice1 "-hints hash $tix-";
+  B::Assembler::maxsvix($tix) if $debug{A};
+  asm "cop_hints_stx";
+  $hints_cop{$$rhe} = $tix++;
+}
+
 sub B::COP::bsave {
   my ( $cop, $ix ) = @_;
   my $warnix = warnings_ix $cop->warnings;
@@ -1807,6 +1840,7 @@ sub B::COP::bsave {
     asm "cop_stash",  $stashix;
     asm "cop_filegv", $fileix;
   }
+  cop_hints_hash( $cop, $ix );
   asm "cop_label", pvix $cop->label, $cop->label if $cop->label;    # XXX AD
   asm "cop_seq", $cop->cop_seq;
   asm "cop_arybase", $cop->arybase unless $PERL510;

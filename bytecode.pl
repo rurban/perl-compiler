@@ -1206,3 +1206,10 @@ __END__
 0   22	xcv_mu_xsub	bstate->u.bs_sv				U32		x
 # hv_store with a utf8 key: the preceding newpv has SVf_UTF8
 0   8	hv_store_utf8	bstate->u.bs_sv				svindex		x
+# The lexical hints hash %^H of a cop, as of use less or no overloading.
+# cop_hints_store adds the pair of the preceding newpv and the value,
+# cop_hints_stx keeps the hash of the cop as new object, which
+# cop_hints_copy shares with another cop.
+0   14	cop_hints_store	PL_op					svindex		x
+0   14	cop_hints_stx	PL_op					none		x
+0   14	cop_hints_copy	PL_op					svindex		x
