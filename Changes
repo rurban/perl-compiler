@@ -69,6 +69,15 @@
           precision and overloading was ignored. -ftype-infer follows it.
         * CC: with -T an assignment checks the taint of its value: SEGV in
           the first one of op/taint.t.
+        * CC: /o compiles its pattern only once.
+        * CC: %INC is saved after all subs are compiled: a module of the
+          compiled program was loaded again by a run-time use, Subroutine
+          redefined.
+        * CC: lt, gt, le, ge and cmp collate with use locale.
+        * CC: the op after a null, scalar or scope op got the wrong PL_op,
+          Out of memory in the multiconcat of $s .= ' ' with strict.
+        * A sub declaration with a prototype, in a package which is included
+          late, keeps its prototype.
         * CC: my $x = ($a eq $b); stores PL_sv_no, not 0.
         * CC: ++my $x->{foo}; vivifies the new lexical.
         * CC: last $label with the label at run-time left the first loop of

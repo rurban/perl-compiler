@@ -7573,11 +7573,14 @@ BEGIN {
   sub pp_i_le { bool_int_binop( $_[0], $le_op ) }
   sub pp_i_ge { bool_int_binop( $_[0], $ge_op ) }
 
-  sub pp_scmp { sv_binop( $_[0], $scmp_op, INT_RESULT ) }
-  sub pp_slt { bool_sv_binop( $_[0], $slt_op ) }
-  sub pp_sgt { bool_sv_binop( $_[0], $sgt_op ) }
-  sub pp_sle { bool_sv_binop( $_[0], $sle_op ) }
-  sub pp_sge { bool_sv_binop( $_[0], $sge_op ) }
+  # With use locale the perl ops collate, sv_cmp_locale: lib/locale.t 423.
+  # HINT_LOCALE and HINT_LOCALE_PARTIAL
+  my $in_locale = sub { $curcop and $curcop->[0] and $curcop->[0]->hints & 0x14 };
+  sub pp_scmp { &$in_locale ? default_pp(@_) : sv_binop( $_[0], $scmp_op, INT_RESULT ) }
+  sub pp_slt { &$in_locale ? default_pp(@_) : bool_sv_binop( $_[0], $slt_op ) }
+  sub pp_sgt { &$in_locale ? default_pp(@_) : bool_sv_binop( $_[0], $sgt_op ) }
+  sub pp_sle { &$in_locale ? default_pp(@_) : bool_sv_binop( $_[0], $sle_op ) }
+  sub pp_sge { &$in_locale ? default_pp(@_) : bool_sv_binop( $_[0], $sge_op ) }
   sub pp_seq { bool_sv_binop( $_[0], $seq_op ) }
   sub pp_sne { bool_sv_binop( $_[0], $sne_op ) }
 
