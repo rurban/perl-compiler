@@ -7,6 +7,10 @@
         * ByteLoader 0.14: the bytecode format has new instructions, for
           cperl extern subs, native classes, class field accessors and more.
           A .plc of 1.58_04 is not loaded by an older ByteLoader.
+        * CC: rv2gv of open(my $fh, ...) is not its own kid anymore, a hack for
+          5.6. Any walk of the optree did not end with it: a freed closure
+          hung in find_and_forget_pmops (5.32), goto NOWHERE recursed
+          endlessly in the label search.
         * CC: a failed eval "" or do FILE in a loop cleared the op of the loop
           context, where the retop of a new eval context would be. A for my
           loop crashed at its end since 5.38 (cx_poploop), next and redo

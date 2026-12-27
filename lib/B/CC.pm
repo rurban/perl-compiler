@@ -6113,7 +6113,12 @@ sub pp_rv2gv {
   write_back_lexicals() unless $skip_lexicals{$ppname};
   write_back_stack()    unless $skip_stack{$ppname};
   my $sym = doop($op);
-  if ( $op->private & OPpDEREF ) {
+  # Only 5.6 named the new glob of open(my $fh, ...) by the padsv op below
+  # rv2gv, which is not saved: so the op was its own kid, as padsv. Since
+  # 5.8 the name is the targ of rv2gv. With op_first to itself any walk of
+  # the optree did not end: find_and_forget_pmops of a freed closure
+  # (5.32), the label search of goto.
+  if ( $] < 5.008 and $op->private & OPpDEREF ) {
     $init->add( sprintf("((UNOP *)$sym)->op_first = $sym;") );
     $init->add( sprintf( "((UNOP *)$sym)->op_type = %d;", $op->first->type ) );
   }
