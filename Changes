@@ -57,6 +57,8 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: push @{$self->[0]}, $key; vivifies the element, it died with
+          Can't use an undefined value as an ARRAY reference.
         * CC: a format which closes over a lexical is cloned with each write:
           SEGV freeing the clone since 5.32, comp/form_scope.t.
         * CC: BEGIN { $_ = "foo" } is saved as with C.

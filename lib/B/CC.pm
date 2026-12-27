@@ -6714,7 +6714,12 @@ sub pp_aelem {
   if ( my $r = native_role($op) ) {    # its array was not pushed
     return native_element( $op, $r, pop_int() );
   }
-  my $lval = ($op->flags & OPf_MOD or $op->private & (OPpLVAL_DEFER || OPpLVAL_INTRO)) ? 1 : 0;
+  # The inlined av_fetch does not vivify the element as a reference, nor
+  # localize or defer it: push @{$self->[0]}, $key; died with Can't use an
+  # undefined value as an ARRAY reference (op/tiehash.t).
+  return default_pp($op)
+    if $op->private & ( OPpDEREF | OPpLVAL_DEFER | OPpLVAL_INTRO );
+  my $lval = $op->flags & OPf_MOD ? 1 : 0;
   my $vivify = autovivification();
   my $rmg = $opt_magic;  # use -fno-magic for the av (2nd stack arg)
   if (@stack >= 1) { # at least ix
