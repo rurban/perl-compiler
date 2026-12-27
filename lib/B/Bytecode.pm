@@ -18,7 +18,7 @@ our $VERSION = '1.18';
 use 5.008;
 use B qw( main_cv main_root main_start
 	  begin_av init_av end_av cstring comppadlist
-	  OPf_SPECIAL OPf_STACKED OPf_MOD
+	  OPf_SPECIAL OPf_STACKED OPf_MOD OPf_KIDS
 	  OPpLVAL_INTRO SVf_READONLY SVf_ROK );
 use B::Assembler qw(asm newasm endasm);
 
@@ -1951,20 +1951,47 @@ sub begin_packages {
   }
 }
 
+# The files of the main program: with a #line directive not only $0.
+# Else its subs and BEGIN blocks were taken as the ones of a module.
+my %mainfile;
+sub main_files {
+  $mainfile{$0} = 1;
+  my $walk; $walk = sub {
+    my $op = shift;
+    return unless $$op;
+    if ($op->isa("B::COP")) {
+      my $file = $op->file;
+      $mainfile{$file} = $files{$file} = 1 if defined $file and length $file;
+    }
+    if ($op->flags & OPf_KIDS) {
+      for (my $kid = $op->first; $$kid; $kid = $kid->sibling) { $walk->($kid) }
+    }
+  };
+  $walk->(main_root) if ref(main_root) ne "B::NULL";
+  undef $walk;
+  my $av = begin_av;
+  return unless $av->isa("B::AV");
+  my $main = ${ main_cv() };
+  for ($av->ARRAY) {
+    next unless ref($_) eq "B::CV" and ${ $_->OUTSIDE } == $main;
+    $mainfile{ $_->FILE } = $files{ $_->FILE } = 1;
+  }
+}
+
 sub save_begin {
   my $av;
   if ( ( $av = begin_av )->isa("B::AV") and $av->ARRAY) {
     nice '<push_begin>';
     if ($savebegins) {
       for ( $av->ARRAY ) {
-        next unless $_->FILE eq $0;
+        next unless $mainfile{ $_->FILE };
         begin_packages($_);
         asm "push_begin", $_->ix;
       }
     }
     else {
       for ( $av->ARRAY ) {
-        next unless $_->FILE eq $0;
+        next unless $mainfile{ $_->FILE };
 
         # XXX BEGIN { goto A while 1; A: }
         for ( my $op = $_->START ; $$op ; $op = $op->next ) {
@@ -2004,14 +2031,14 @@ sub save_init_end {
   if ( ( $av = init_av )->isa("B::AV") and $av->ARRAY ) {
     nice '<push_init>';
     for ( $av->ARRAY ) {
-      next unless $_->FILE eq $0;
+      next unless $mainfile{ $_->FILE };
       asm "push_init", $_->ix;
     }
   }
   if ( ( $av = end_av )->isa("B::AV") and $av->ARRAY ) {
     nice '<push_end>';
     for ( $av->ARRAY ) {
-      next unless $_->FILE eq $0;
+      next unless $mainfile{ $_->FILE };
       asm "push_end", $_->ix;
     }
   }
@@ -2177,6 +2204,7 @@ use ByteLoader '$ByteLoader::VERSION';
 
     nice '<incav>' if $T_inhinc;
     asm "incav", inc_gv->AV->ix if $T_inhinc;
+    main_files;
     count_begin_refs;
     save_begin;
     #asm "incav", inc_gv->AV->ix if $T_inhinc;
