@@ -468,7 +468,7 @@ sub B::GV::ix {
                                  |\cGLOBAL_PHASE|\cCHILD_ERROR_NATIVE|\cLAST_FH|\cTAINT
                                  |\cLAST_SUCCESSFUL_PATTERN|\cMAX_NESTED_EVAL_BEGIN_BLOCKS
                                  |\cUNICODE|\cUTF8LOCALE|\cUTF8CACHE|\cSAFE_LOCALES
-                                 |\cENCODING|\cOPEN|\cWARNING_BITS)\z/x
+                                 |\cENCODING|\cE_NCODING|\cOPEN|\cWARNING_BITS)\z/x
         ? 0 : $gv->SV->ix;
       $svix = $gv->SV->ix if $name eq "main::\cL" and $] < 5.018;    # formfeed
       my $av = $gv->AV;
