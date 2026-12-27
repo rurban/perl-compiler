@@ -602,6 +602,11 @@ testcore_init :: t/CORE
 	t/core-init.sh
 testcore :: pure_all testcore_init
 	$(FULLPERLRUN) -S prove -b -j10 -f t/CORE/$(PERL_VER)/C-COMPILED/*/
+# the same core tests with B::CC -O2 and with B::Bytecode (v5.32c, v5.44)
+testcore-cc :: pure_all testcore_init
+	$(FULLPERLRUN) -S prove -b -j4 -f t/CORE/$(PERL_VER)/CC-COMPILED/*/
+testcore-bc :: pure_all testcore_init
+	$(FULLPERLRUN) -S prove -b -j10 -f t/CORE/$(PERL_VER)/BC-COMPILED/*/
 testcore-log :: pure_all testcore_init
 	$(FULLPERLRUN) -S prove -b -j10 -f t/CORE/$(PERL_VER)/C-COMPILED/*/ | \
 	  tee log.test-core-).$logsuffix.q(-`git describe --tags`
