@@ -169,8 +169,8 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 508, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 11
-COMPAT and 27 known errors (1 EXIT, 11 PLAN, 15 TESTS), each with its
+With the fixes 509, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 11
+COMPAT and 26 known errors (1 EXIT, 10 PLAN, 15 TESTS), each with its
 failing tests or message.
 The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 `test.t` to `test_bc.plc` and runs it with `t/CORE/lib/run_bytecode.pl`.
@@ -204,10 +204,12 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       use Foo;` (`inc_store`).
 - [x] cperl: the script table is loaded before the program (`ucd_scripts`),
       for `bless {}, "Name"` with a unicode name [cperl #491].
-- [ ] The 27 known errors of `BC-COMPILED`:
+- [x] The weak reference of a format to its glob: `op/write`,
+      `comp/form_scope` (panic: del_backref).
+- [ ] The 26 known errors of `BC-COMPILED`:
   - in the compiler: `op/override` (`Config_heavy.pl` subs redefined),
     `re/pat_advanced` (a package name with NUL)
-  - `panic: del_backref`: `op/write`, `comp/form_scope` (formats)
+  - `comp/form_scope` 13 (cperl): a format closing over a redefined sub
   - "Attempt to free unreferenced scalar": `op/caller`, `op/require_errors`
   - `re/regexp`: Bizarre copy of CODE in scalar assignment
   - single tests: `lib/vmsish` 1 (`$^H` at run-time), `re/qr_gc`,
@@ -236,8 +238,8 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       a `Regexp::DESTROY` of the program counted.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
 - [ ] Full run of `CC-COMPILED`, same.
-- [x] `BC-COMPILED` with 5.44: 494 of 540 pass, `known_errors.txt` has 23
-      COMPAT and 23 known errors (1 EXIT, 9 PLAN, 13 TESTS), about the
+- [x] `BC-COMPILED` with 5.44: 496 of 540 pass, `known_errors.txt` has 23
+      COMPAT and 21 known errors (1 EXIT, 7 PLAN, 13 TESTS), about the
       same tests as with cperl. Fixed from its first run: `lib/less` (the
       method cache of a glob), `lib/builtin` and `op/lexsub` (the call
       checker of an imported builtin function), `op/hash-rt85026` (custom
