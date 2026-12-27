@@ -2052,6 +2052,11 @@ sub save_inc {
 
 sub save_begin {
   my $av;
+  # The parser of cperl had Unicode::UCD loaded for the script of a unicode
+  # name. At run-time it is needed again, for bless [], "Name" or a
+  # glob by name: load it before, not inside of the op.
+  asm "ucd_scripts"
+    if $Config{usecperl} and $] >= 5.031006 and $INC{'Unicode/UCD.pm'};
   save_inc;
   if ( ( $av = begin_av )->isa("B::AV") and $av->ARRAY) {
     nice '<push_begin>';

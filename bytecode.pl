@@ -1218,3 +1218,6 @@ __END__
 # %INC of a package of the compiled file, BEGIN { $INC{"Foo.pm"} = 1 }: the
 # key is the preceding newpv. For the use Foo; which is run again at load-time.
 0   8	inc_store	bstate->u.bs_sv				svindex		x
+# Load Unicode::UCD and its script table before the program runs: for the
+# script check of unicode names with cperl, which the parser had loaded.
+0   8	ucd_scripts	bstate->u.bs_sv				none		x

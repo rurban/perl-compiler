@@ -1357,6 +1357,15 @@ XS_EXTERNAL(injected_constructor); /* class.c */
  *       the perl opnum table and to define the converters.
  */
 
+/* cperl checks the script of a unicode name also at run-time, with
+   Unicode::UCD. Loaded inside of an op, as pp_bless, the stack is moved
+   under it: Can't bless non-reference value, or a crash [cperl #491]. */
+#define BSET_ucd_scripts(sv) STMT_START {				\
+	Perl_load_module(aTHX_ PERL_LOADMOD_NOIMPORT,			\
+			 newSVpvs("Unicode::UCD"), NULL);		\
+	(void)eval_pv("Unicode::UCD::charscript(0x41)", 0);		\
+    } STMT_END
+
 /* $INC{"Foo.pm"} = 1; of a package without a file */
 #define BSET_inc_store(sv, arg) STMT_START {				\
 	if (arg)							\
