@@ -57,6 +57,8 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: the replacement code of s///e is run by the run-loop too, after
+          a die caught by try/catch: SEGV in lib/builtin.t with 5.44.
         * ByteLoader: a BEGIN block which is run again sees $^H and %^H of
           its compile-time, as use overloading; which looks into them.
         * ByteLoader: a constant sub is callable, &PI or \&PI: only its

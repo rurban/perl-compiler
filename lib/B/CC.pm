@@ -910,8 +910,15 @@ sub cc_queue {
   my ( $name, $root, $start, @pl ) = @_;
   debug "cc_queue: name $name, root $root, start $start, padlist (@pl)\n"
     if $debug{queue};
+  if ( $name eq "*ignore*" ) {
+    # The replacement code of a subst, compiled inline with its pmop.
+    # pmreplstart is the real op, not a fake op without ppaddr: after a die
+    # caught by a try/catch or a goto out of a sub the perl runloop
+    # continues with the static ops, and pp_substcont returns pmreplstart.
+    return $start->save;
+  }
   # The B::CC type attribute subs are replaced by save_type_attrs
-  if ( $name eq "*ignore*" or $name =~ /^pp_sub_B__CC__(FETCH|MODIFY)_SCALAR_ATTRIBUTES$/) {
+  if ( $name =~ /^pp_sub_B__CC__(FETCH|MODIFY)_SCALAR_ATTRIBUTES$/ ) {
     $name = '';
   } else {
     # Several subs may share a name, e.g. multiple END blocks or redefined subs.
