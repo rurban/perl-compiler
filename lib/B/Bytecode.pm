@@ -708,7 +708,15 @@ sub B::PV::bsave($$) {
     # B::PV::PV is empty without SVf_POK, PVBM returns SvPVX with SvCUR
     asm "newpv", pvstring(($sv->FLAGS & (B::SVf_POK|B::SVp_POK)) == B::SVp_POK
                           ? $sv->PVBM : $sv->PV);
-    asm "xpvshared";
+    if ($sv->FLAGS & 0x20000000 and $sv->LEN) {    # SVf_UTF8
+      # The COW buffer of a utf8 string, not a shared hash key: as hek it
+      # would be downgraded if within latin1, and match \w differently,
+      # as the name of use constant with a latin1 character.
+      asm "xpv";
+      asm "sv_flags", $sv->FLAGS & ~SVf_IsCOW, as_hex($sv->FLAGS & ~SVf_IsCOW);
+    } else {
+      asm "xpvshared";
+    }
   } elsif ($PERL510 and (($sv->FLAGS & 0x09000000) == 0x09000000)) { # SHARED
     if ($sv->FLAGS & 0x40000000 and !($sv->FLAGS & 0x00008000)) { # pbm_VALID, !SCREAM
       asm "newpv", pvstring $sv->PVBM;

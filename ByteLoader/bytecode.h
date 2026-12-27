@@ -27,6 +27,9 @@ static int bget_swab = 0;
 #if (PERL_VERSION <= 8) && (PERL_SUBVERSION < 8)
 #include "ppport.h"
 #endif
+#ifndef PERL_STATIC_INLINE
+# define PERL_STATIC_INLINE static
+#endif
 
 #ifndef GvGP_set
 #  define GvGP_set(gv,gp)   (GvGP(gv) = (gp))
@@ -315,13 +318,14 @@ bl_name_utf8(const char *name)
 	SvLEN_set(sv, bstate->bs_pv.len);	\
     } while (0)
 #if PERL_VERSION > 8
+/* A utf8 shared hash key has a negative length, else the hek is one of the
+   bytes: a constant hash key lost its utf8 flag with 5.44, as the hash
+   stores this hek. As newSVpvn_share, which downgrades a key within latin1.
+   The compiler does this only for the hek of a string, not its COW buffer. */
 #define BSET_xpvshared(sv)	do {					\
         U32 hash;							\
         HEK *hek;                                                       \
         PERL_HASH(hash, bstate->bs_pv.pv, bstate->bs_pv.cur);	\
-        /* A utf8 key has a negative length, else the hek is one of the \
-           bytes: a constant hash key lost its utf8 flag with 5.44. As  \
-           newSVpvn_share: a key which fits into latin1 is downgraded. */ \
         hek = share_hek(bstate->bs_pv.pv,                               \
                  SvUTF8(sv) ? -(I32)bstate->bs_pv.cur : (I32)bstate->bs_pv.cur, hash); \
         SvPV_set(sv, HEK_KEY(hek));                                     \
