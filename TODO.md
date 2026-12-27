@@ -73,30 +73,39 @@ without DEBUGGING on the first machine: it did not see the assertions.
       Fixed: `op/while`, `re/regexp_unicode_prop` (redo entered the loop
       body again), `op/sigdispatch` (`1 while 1` did not end the
       compiler), `re/pat_rt_report` (charnames handler called in init).
-- [ ] `comp/form_scope`: `pp_leave: Assertion CxTYPE(cx) == CXt_BLOCK`, at
-      the leave of the main program, after a call inlined by cperl and the
-      writes of formats in closures.
+- [x] `comp/form_scope`: passes with both perls. A format returns the op
+      after its write, and the root of a cloned format has no kids.
 - [ ] `op/write`: SEGV in `pp_rv2gv` of pp_main after 388 tests, also with
       666725a3.
 - [ ] `op/vec` 44, 46 "large offset: bytes=2 biglog2=63", also with
       f5d89147.
-- [ ] `op/loopctl` dies at 62: `eval { last $label }`, "Label not found
-      for last TEST1": a loop exit with a label at run-time returns to the
-      run loop with a stale op.
+- [x] `op/loopctl`: `eval { last $label }` left the first loop of the
+      function, `pp_last` did not know the UNOP.
 - [ ] `re/pat` 39 "yz matches /y/o (or not)".
 - [x] `t/cc.t`, `t/cc_o2.t` (108 each) and `t/cc_infer.t` (19) pass with
       cperl fe455e15 and with 5.44. cperl needed a fix: its native ops
       (`int_multiply`, ..., in unrolled loops) were called as stackless ops.
-- [ ] Large integers: `opbasic/arith`, `opbasic/cmp`, `op/64bitint`. CC
-      compares and adds as doubles, and counts typed ints wrapping:
-      `18446744073709551615 <=> 18446744073709551614` and `++` at IV_MAX are
-      wrong. Decide: keep as documented deviation, or call the perl ops for
-      untyped values.
+- [x] Large integers and overloading: decided "sound by default, a run-time
+      check where an operand is not unboxed". `+ - * / %`, the numeric
+      comparisons and `<=>` check an operand which is not known to be a
+      number at run-time (`bc_num`): plain IV/NV are computed in C as the
+      perl op does it, everything else calls the perl op. The shifts, the
+      ops of `use integer`, the string comparisons and `cmp` call the perl
+      op for a reference. Unboxed C numbers only for typed lexicals,
+      numeric constants and pending results of such ops, for `+ - * /`
+      with a double. `-ftype-infer` follows it. See B::CC/Arithmetic.
+- [ ] After that: typed `int` lexicals still wrap as with `use integer`
+      (`++` at IV_MAX). A lexical with `int` and `num` values is a `num`,
+      but `$sum - $y` of two such lexicals is not inferred as `num`: the
+      inference would need the types of the lexicals, a second pass.
+      Measure the cost of the run-time checks, e.g. with nbody.
 - [x] `goto LABEL`: the optrees of all subs are saved completely.
       `comp/decl`, `op/lvref`, `op/rt119311`, `op/sort`, `uni/fold` pass.
-- [ ] `op/goto` 12: `goto NOWHERE` recurses endlessly in `S_dofindlabel`.
-      At run-time the `op_first` of an rv2gv (`unop_list[242]`) points to
-      itself, in the C code to a pushmark-like `op_list[446]`.
+- [x] `op/goto` 12: `goto NOWHERE` recursed endlessly in `S_dofindlabel`:
+      rv2gv was its own kid, a hack for 5.6.
+- [ ] `op/goto` with cperl: 98 "tied arg returning sub ref" (Can't find
+      label 1), and an abort at the end in the `leavesub` of the lexical
+      sub `bar`, which is run by the main run loop.
 - [x] `op/alarm`: passes 5 of 5 since 6c6736e1, signals are checked after
       the inlined `and`, `or` and `unstack`. Now also after `nextstate`
       and `cond_expr`, for `op/sigsystem`.
@@ -118,12 +127,25 @@ without DEBUGGING on the first machine: it did not see the assertions.
       `$n = 0; ++$tied; print $n` prints 0. At all levels.
 - [ ] `comp/parser` 222: line number inside `qq/<newline>${...}/`.
 - [ ] `op/sort`: aborts (signal 134), before: 153 "sort sub refcnt".
-- [ ] `op/switch`: crash in `pp_leavegiven`.
+- [x] `op/switch`: given/when is compiled, `enterwhen`, `leavewhen`,
+      `break` and `continue` jump.
+- [x] Fixed with the 5.44 run, also for cperl: the replacement code of
+      `s///e` run by the run loop, formats (return of the op after the
+      write, clones, top-of-form), the std handles and layers of BEGIN
+      blocks (Test2 printed nothing), `BEGIN { $_ = ... }`, `no
+      overloading` with an inlined stringify, `use integer` truncating a
+      double lexical, warnings for `+=` on undef and at joins, `aelem` and
+      `my $x->{k}` vivification, `eval ''` with a die caught inside,
+      `last $label`, the leaveloop compiled twice, `-T` (the taint macro),
+      a comparison assigned as 0, the main file for subs in packages of
+      the compiler (`sub IO::Handle::self`).
 - [ ] `uni/class`: crash in `sv_setsv_flags`, a user-defined property sub
       called from the regex compiler.
 - [ ] `op/method-combinations`: "disallowed key 'overlay' in the restricted
       hash %B::" while compiling. COMPAT with B::C.
-- [ ] Overloaded operands: the inlined arithmetic ignores overloading.
+- [x] Overloaded operands: the inlined arithmetic and comparisons call
+      the perl op for a reference. The ops with one operand are pp calls,
+      `++` of an untyped scalar is `sv_inc`.
 - [x] Pass now, without a look: `op/hashassign`, `op/sub`, `op/bless`,
       `op/caller`, `op/kvaslice`, `op/kvhslice`, `op/die_keeperr`,
       `comp/fold`, `mro/basic_utf8`, `lib/perl5db` (COMPAT), `lib/Internals`,

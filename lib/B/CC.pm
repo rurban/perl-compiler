@@ -7605,7 +7605,15 @@ sub sassign {
       $dst->set_numeric( $src->as_numeric );
     }
     else {
-      $dst->set_sv( $src->as_sv, $opt_magic );
+      if ($opt_taint) {
+        # as pp_sassign: the taint of the statement, as of a tainted
+        # condition of ?:, not with an untainted value (op/taint.t)
+        runtime( sprintf( "sv = %s;", $src->as_sv ), "MAYBE_TAINT_SASSIGN_SRC(sv);" );
+        $dst->set_sv( "sv", $opt_magic );
+      }
+      else {
+        $dst->set_sv( $src->as_sv, $opt_magic );
+      }
     }
     push( @stack, $dst );
   }
