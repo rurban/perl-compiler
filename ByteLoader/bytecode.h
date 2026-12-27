@@ -848,9 +848,56 @@ EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
 #endif
 
 #if (PERL_VERSION > 16)
+/* A BEGIN block which is run again sees $^H and %^H of its compile-time,
+   from its first cop: no overloading '""'; use overloading '""'; looks
+   into $^H{overloading}. They were the ones of the use ByteLoader line. */
+/* Returns true if the hints were set, with the old ones to restore */
+static bool
+bl_begin_hints(pTHX_ CV *cv, U32 *old_hints, HV **old_hh)
+{
+# ifdef cophh_2hv
+    OP *o;
+    if (SvTYPE((SV*)cv) != SVt_PVCV || CvISXSUB(cv))
+        return FALSE;
+    for (o = CvSTART(cv); o; o = o->op_next) {
+        if (o->op_type == OP_NEXTSTATE || o->op_type == OP_DBSTATE) {
+            const COP * const cop = (const COP*)o;
+            HV *hv = NULL;
+            *old_hints = PL_hints;
+            *old_hh = GvHV(PL_hintgv);
+            PL_hints = cop->cop_hints & ~HINT_LOCALIZE_HH;
+            if (CopHINTHASH_get(cop)) {
+                /* a copy with writable values, as %^H at compile-time */
+                HV * const chain = cophh_2hv(CopHINTHASH_get(cop), 0);
+                hv = hv_copy_hints_hv(chain);
+                SvREFCNT_dec(chain);
+                PL_hints |= HINT_LOCALIZE_HH;
+            }
+            GvHV(PL_hintgv) = hv;
+            return TRUE;
+        }
+    }
+# else
+    PERL_UNUSED_ARG(cv);
+    PERL_UNUSED_ARG(old_hints);
+    PERL_UNUSED_ARG(old_hh);
+# endif
+    return FALSE;
+}
+static void
+bl_begin_hints_restore(pTHX_ U32 old_hints, HV *old_hh)
+{
+    HV * const hv = GvHV(PL_hintgv);
+    GvHV(PL_hintgv) = old_hh;
+    PL_hints = old_hints;
+    SvREFCNT_dec(hv);
+}
 #define BSET_push_begin(ary,cv)				\
 	STMT_START {					\
             I32 oldscope = PL_scopestack_ix;		\
+            U32 bl_old_hints = 0;			\
+            HV *bl_old_hh = NULL;			\
+            bool bl_hints_set;				\
             ENTER;					\
             SAVECOPFILE(&PL_compiling);			\
             SAVECOPLINE(&PL_compiling);			\
@@ -858,7 +905,10 @@ EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
                 PL_beginav = newAV();			\
             av_push(PL_beginav, (SV*)cv);		\
             SvANY((CV*)cv)->xcv_gv_u.xcv_gv = 0; /* cv has been hijacked */\
+            bl_hints_set = bl_begin_hints(aTHX_ (CV*)cv, &bl_old_hints, &bl_old_hh); \
             call_list(oldscope, PL_beginav);		\
+            if (bl_hints_set)				\
+                bl_begin_hints_restore(aTHX_ bl_old_hints, bl_old_hh); \
             PL_curcop = &PL_compiling;			\
             CopHINTS_set(&PL_compiling, (U8)PL_HINTS_PRIVATE);	\
             LEAVE;					\

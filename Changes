@@ -57,6 +57,8 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * ByteLoader: a BEGIN block which is run again sees $^H and %^H of
+          its compile-time, as use overloading; which looks into them.
         * ByteLoader: a constant sub is callable, &PI or \&PI: only its
           value was loaded, not its XSUB.
         * ByteLoader: only the regex flags of a PMOP for the regex compiler.
