@@ -7258,6 +7258,10 @@ sub sassign {
     my $type = $src->{type};
     # A typed lexical gets the C value of a number or another lexical
     my $dtype = ref $dst eq 'B::Stackobj::Padsv' ? $dst->{type} : T_UNKNOWN;
+    # The result of a comparison is PL_sv_yes or PL_sv_no, "" and not 0:
+    # my $x = ($s ne "e"); print "[$x]"; printed [0] (op/index.t)
+    $type = T_UNKNOWN
+      if ref $src eq 'B::Stackobj::Bool' and $dtype != T_INT and $dtype != T_NUM;
     $dtype = T_UNKNOWN
       unless $type == T_INT or $type == T_NUM or ref $src eq 'B::Stackobj::Padsv';
     if ( $dtype == T_NUM ) {
@@ -7278,6 +7282,7 @@ sub sassign {
     if ($backwards) {
       my $src  = pop @stack;
       my $type = $src->{type};
+      $type = T_UNKNOWN if ref $src eq 'B::Stackobj::Bool';    # as above
       runtime("if (PL_tainting && PL_tainted) TAINT_NOT;") if $opt_taint;
       my $store;
       if ( $type == T_INT ) {
