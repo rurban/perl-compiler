@@ -625,8 +625,20 @@ sub output_runtime {
     # Threads error Bug#55302: too few arguments to function
     # CALLRUNOPS()=>CALLRUNOPS(aTHX)
     # fixed with 5.11.4
+    # A die which is caught by an eval {} or try within the code of the eval
+    # lands here, as it was entered with this env: its code is continued
+    # here as in docatch. Passed on to the env of perl_run it was continued
+    # in the main run-loop, which ended at the leaveeval without retop: the
+    # program exited silently (lib/dumpvar.t, lib/utf8.t, op/coreamp.t).
     print '
 #undef  PP_EVAL
+#if PERL_VERSION >= 14
+# define BC_EVAL_RESTART (PL_restartop && PL_restartjmpenv == PL_top_env)
+# define BC_EVAL_RESTARTED PL_restartjmpenv = NULL
+#else
+# define BC_EVAL_RESTART 0
+# define BC_EVAL_RESTARTED NOOP
+#endif
 #define PP_EVAL(ppaddr, nxt) do {		\
 	dJMPENV; /* not the global one */	\
 	int ret;				\
@@ -658,6 +670,14 @@ sub output_runtime {
 	case 1: JMPENV_POP; JMPENV_JUMP(1);	\
 	case 2: JMPENV_POP; JMPENV_JUMP(2);	\
 	case 3:					\
+	    if (BC_EVAL_RESTART) {		\
+	        BC_EVAL_RESTARTED;		\
+	        PL_op = PL_restartop;		\
+	        PL_restartop = 0;		\
+	        CALLRUNOPS(aTHX);		\
+	        JMPENV_POP;			\
+	        break;				\
+	    }					\
             JMPENV_POP; 			\
 	    if (PL_restartop && PL_restartop != nxt) \
 		JMPENV_JUMP(3);			\

@@ -57,6 +57,8 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: a die which is caught by an eval {} or try within an eval ""
+          does not end the program silently after this eval.
         * CC: a sub of the main program in a package of the compiler, as
           sub IO::Handle::self {}, is saved when subs of main are required
           from another file.
