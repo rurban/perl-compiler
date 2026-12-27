@@ -1283,7 +1283,9 @@ sub B::OP::bsave_thin {
   }
   asm "op_flags",   $op->flags, op_flags( $op->flags ) if $op->flags;
   asm "op_next",    $nextix;
-  asm "op_targ",    $op->targ if $op->type and $op->targ;  # tricky
+  # the targ of a nulled op is its former type: checked for ex-leave and
+  # ex-scope of a regex code block, and for the names in warnings
+  asm "op_targ",    $op->targ if $op->targ;
   asm "op_private", $op->private if $op->private;          # private concise flags?
   if ($] >= 5.017 and $op->can('slabbed')) {
     # The ops are allocated by ByteLoader, which sets op_slabbed, from the
