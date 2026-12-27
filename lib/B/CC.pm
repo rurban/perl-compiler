@@ -1271,7 +1271,7 @@ sub dopoptolabel {
   while (
     $cxix >= 0
     && ( CxTYPE_no_LOOP( $cxstack[$cxix] )
-      || $cxstack[$cxix]->{label} ne $label )
+      || ( $cxstack[$cxix]->{label} || '' ) ne $label )
     )
   {
     $cxix--;
@@ -6014,7 +6014,8 @@ sub pp_const {
 # coverage: 1-39, fails in 33
 sub pp_nextstate {
   my $op = shift;
-  if ($labels->{'nextstate'}->[-1] and $labels->{'nextstate'}->[-1] == $op) {
+  # by address: == of the B objects dies with an overloaded UNIVERSAL (lib/overload.t)
+  if (ref $labels->{'nextstate'}->[-1] and ${ $labels->{'nextstate'}->[-1] } == $$op) {
     debug sprintf("pop_label nextstate: cxstack label %s\n", $curcop->[0]->label) if $debug{cxstack};
     pop_label 'nextstate';
   } else {
@@ -7677,7 +7678,8 @@ sub pp_entertry {
 # coverage: 32
 sub pp_leavetry {
   my $op = shift;
-  pop_label 'leavetry' if $labels->{'leavetry'}->[-1] and $labels->{'leavetry'}->[-1] == $op;
+  pop_label 'leavetry'
+    if ref $labels->{'leavetry'}->[-1] and ${ $labels->{'leavetry'}->[-1] } == $$op;
   default_pp($op);
   runtime("PP_LEAVETRY;");
   write_label($op->next);
