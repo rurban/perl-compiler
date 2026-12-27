@@ -243,19 +243,38 @@ static int bget_swab = 0;
 #define BL_GV_NOSCALAR(name)                                            \
     (PERL_VERSION >= 30 && (strEQ(name, "#") || strEQ(name, "*")        \
                             || strEQ(name, "main::#") || strEQ(name, "main::*")))
+/* A name with a unicode character is written as UTF-8. Without SVf_UTF8 its
+   glob or stash got the name of these bytes, and was not found by the
+   program: use base 'Class' found an empty package, methods were missing. */
+#if PERL_VERSION >= 16
+PERL_STATIC_INLINE U32
+bl_name_utf8(const char *name)
+{
+    const U8 *s = (const U8*)name;
+    while (*s && *s < 0x80)
+        s++;
+    return (*s && is_utf8_string((const U8*)name, strlen(name))) ? SVf_UTF8 : 0;
+}
+#define BSET_gv_fetchpv(sv, arg)	sv = (SV*)gv_fetchpvn_flags(savepv(arg), strlen(arg), \
+                                            GV_ADD|bl_name_utf8(arg),       \
+                                            BL_GV_NOSCALAR(arg) ? SVt_PVGV : SVt_PV)
+#else
+#define bl_name_utf8(name) 0
 #define BSET_gv_fetchpv(sv, arg)	sv = (SV*)gv_fetchpv(savepv(arg), GV_ADD, \
                                             BL_GV_NOSCALAR(arg) ? SVt_PVGV : SVt_PV)
+#endif
 #define BSET_gv_fetchpvx(sv, arg) STMT_START {	\
 	BSET_gv_fetchpv(sv, arg);		\
 	BSET_OBJ_STOREX(sv);			\
     } STMT_END
 #define BSET_gv_fetchpvn_flags(sv, arg) STMT_START {	 \
         int flags = (arg & 0xff80) >> 7; SVTYPE_t type = (SVTYPE_t)(arg & 0x7f); \
-	sv = (SV*)gv_fetchpv(savepv(bstate->bs_pv.pv), flags, type); \
+	sv = (SV*)gv_fetchpvn_flags(savepv(bstate->bs_pv.pv), strlen(bstate->bs_pv.pv), \
+                                    flags|bl_name_utf8(bstate->bs_pv.pv), type); \
 	BSET_OBJ_STOREX(sv);				 \
     } STMT_END
 
-#define BSET_gv_stashpv(sv, arg)	sv = (SV*)gv_stashpv(arg, GV_ADD)
+#define BSET_gv_stashpv(sv, arg)	sv = (SV*)gv_stashpvn(arg, strlen(arg), GV_ADD|bl_name_utf8(arg))
 #define BSET_gv_stashpvx(sv, arg) STMT_START {	\
 	BSET_gv_stashpv(sv, arg);		\
 	BSET_OBJ_STOREX(sv);			\
@@ -298,9 +317,16 @@ static int bget_swab = 0;
 #if PERL_VERSION > 8
 #define BSET_xpvshared(sv)	do {					\
         U32 hash;							\
+        HEK *hek;                                                       \
         PERL_HASH(hash, bstate->bs_pv.pv, bstate->bs_pv.cur);	\
-        SvPV_set(sv, HEK_KEY(share_hek(bstate->bs_pv.pv,bstate->bs_pv.cur,hash))); \
-	SvCUR_set(sv, bstate->bs_pv.cur);				\
+        /* A utf8 key has a negative length, else the hek is one of the \
+           bytes: a constant hash key lost its utf8 flag with 5.44. As  \
+           newSVpvn_share: a key which fits into latin1 is downgraded. */ \
+        hek = share_hek(bstate->bs_pv.pv,                               \
+                 SvUTF8(sv) ? -(I32)bstate->bs_pv.cur : (I32)bstate->bs_pv.cur, hash); \
+        SvPV_set(sv, HEK_KEY(hek));                                     \
+	SvCUR_set(sv, HEK_LEN(hek));					\
+        if (!HEK_UTF8(hek)) SvUTF8_off(sv);                             \
 	SvLEN_set(sv, 0);						\
     } while (0)
 #else
@@ -331,6 +357,13 @@ static int bget_swab = 0;
       } else {                                                          \
         hv_store((HV*)(sv), bstate->bs_pv.pv, bstate->bs_pv.cur, arg, 0); \
       }                                                                 \
+    } STMT_END
+#define BSET_hv_store_utf8(sv, arg)                                     \
+    STMT_START {                                                        \
+      const bool ro = cBOOL(SvREADONLY(sv));                            \
+      if (ro) SvREADONLY_off(sv);                                       \
+      (void)hv_store((HV*)(sv), bstate->bs_pv.pv, -(I32)bstate->bs_pv.cur, arg, 0); \
+      if (ro) SvREADONLY_on(sv);                                        \
     } STMT_END
 #define BSET_pv_free(sv)	Safefree(sv.pv)
 
@@ -841,7 +874,7 @@ EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
 #define hv_name_set(hv,name,length,flags) \
     (HvNAME((hv)) = (name) ? savepvn(name, length) : 0)
 #endif
-#define BSET_xhv_name(hv, name)	hv_name_set((HV*)hv, name, strlen(name), 0)
+#define BSET_xhv_name(hv, name)	hv_name_set((HV*)hv, name, strlen(name), bl_name_utf8(name))
 #define BSET_cop_arybase(c, b) CopARYBASE_set(c, b)
 #if PERL_VERSION < 10
 #define BSET_cop_warnings(c, sv) c->cop_warnings = sv;

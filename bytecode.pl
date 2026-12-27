@@ -1204,3 +1204,5 @@ __END__
 # cperl class field accessor: the XSUB Mu_sv_xsub or Mu_av_xsub (bit 0) with
 # the field index (arg >> 1)
 0   22	xcv_mu_xsub	bstate->u.bs_sv				U32		x
+# hv_store with a utf8 key: the preceding newpv has SVf_UTF8
+0   8	hv_store_utf8	bstate->u.bs_sv				svindex		x

@@ -7,6 +7,15 @@
         * ByteLoader 0.14: the bytecode format has new instructions, for
           cperl extern subs, native classes, class field accessors and more.
           A .plc of 1.58_04 is not loaded by an older ByteLoader.
+        * Bytecode, ByteLoader: unicode names and hash keys. A glob or
+          stash with a unicode name was created with the name of its bytes,
+          a hash key and a constant hash key (5.44) lost the utf8 flag: new
+          instruction hv_store_utf8.
+        * Bytecode: the packages of the compiled file named in a BEGIN block
+          which is run again at load-time are saved before it: use base
+          'Class'; died with "Base class package "Class" is empty".
+        * Bytecode: a shift without args was saved as a COP with a
+          DEBUGGING perl and Opcodes: every sub with my $x = shift crashed.
         * C, CC: cperl extern subs (ffi), extern sub f() :symbol(), sub f()
           :native: the C symbol is resolved and the ffi call prepared again
           at init, with the signature op. \&f was a reference to nothing,

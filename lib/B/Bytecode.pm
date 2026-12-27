@@ -533,8 +533,17 @@ sub B::HV::ix {
         $_ = $_->ix;
       }
       nice1 "-HV-", asm "ldsv", $varix = $ix unless $ix == $varix;
-      ( $i = not $i ) ? asm( "newpv", pvstring $_) : asm( "hv_store", $_ )
-        for @array;
+      # a key with a unicode character is written as UTF-8: hv_store_utf8
+      my $utf8key;
+      for (@array) {
+        if ( $i = not $i ) {
+          $utf8key = !$PERL56 && utf8::is_utf8($_);
+          asm( "newpv", pvstring $_ );
+        }
+        else {
+          asm( $utf8key ? "hv_store_utf8" : "hv_store", $_ );
+        }
+      }
       if ( VERSION < 5.009 ) {
         asm "xnv", $hv->NVX;
       }
@@ -1244,7 +1253,7 @@ sub B::HV::bwalk {
         my $hvix = $hv->ix;
         asm "ldsv", $varix = $hvix unless $hvix == $varix;
         asm "newpv", pvstring $k;
-        asm "hv_store", $vix;
+        asm utf8::is_utf8($k) ? "hv_store_utf8" : "hv_store", $vix;
         next;
       }
       nice "[prototype $tix]";
@@ -1834,6 +1843,36 @@ sub count_begin_refs {
   };
 }
 
+# A BEGIN block is run again while the bytecode is loaded, before the
+# stashes are. With use base 'Class'; or use parent -norequire, 'Class'; for
+# a class of the compiled file base.pm found an empty package: "Base class
+# package "Class" is empty". Save the packages named in the block before it,
+# if they are not loaded from a file.
+sub begin_packages {
+  my $cv = shift;
+  my %seen;
+  local $_;    # the caller loops with it, and saving a stash changes it
+  for ( my $op = $cv->START ; $$op ; $op = $op->next ) {
+    next unless $op->name eq 'const';
+    my $sv = B::class($op) eq 'SVOP'
+      ? $op->sv : ( ( $cv->PADLIST->ARRAY )[1]->ARRAY )[ $op->targ ];
+    next unless ref $sv and $$sv and $sv->can("PV") and $sv->FLAGS & B::SVf_POK();
+    my $pkg = $sv->PV;
+    utf8::decode($pkg) if defined $pkg and $sv->FLAGS & 0x20000000 and !utf8::is_utf8($pkg);    # SVf_UTF8
+    next unless defined $pkg and $pkg =~ /^\w+(?:::\w+)*\z/ and $pkg ne 'main' and !$seen{$pkg}++;
+    ( my $file = "$pkg.pm" ) =~ s{::}{/}g;
+    next if $INC{$file};
+    my $stash = \%main::;    # without creating the package
+    for my $part ( split /::/, $pkg ) {
+      my $glob = $stash && exists $stash->{"$part\::"} && \$stash->{"$part\::"};
+      $stash = $glob && ref $glob eq 'GLOB' ? *{$glob}{HASH} : undef;
+    }
+    next unless $stash and grep { !/::\z/ } keys %$stash;
+    nice1 "<package $pkg of BEGIN>";
+    B::svref_2object($stash)->bwalk;
+  }
+}
+
 sub save_begin {
   my $av;
   if ( ( $av = begin_av )->isa("B::AV") and $av->ARRAY) {
@@ -1841,6 +1880,7 @@ sub save_begin {
     if ($savebegins) {
       for ( $av->ARRAY ) {
         next unless $_->FILE eq $0;
+        begin_packages($_);
         asm "push_begin", $_->ix;
       }
     }
@@ -1871,6 +1911,7 @@ sub save_begin {
                 $$gv && $gv->NAME =~ /use_ok|plan/;
               };
               nice1 '<require in BEGIN>';
+              begin_packages($_) if $_;
               asm "push_begin", $_->ix if $_;
               last;
 	   }
