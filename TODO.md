@@ -169,7 +169,7 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 473. There is no known_errors list for it yet, the summaries
+With the fixes 494. There is no known_errors list for it yet, the summaries
 are `/var/tmp/bcc/coreBC/sum*.txt`.
 
 - [x] "Upgrading shift BASEOP to COP": every sub with `my $x = shift`
@@ -196,31 +196,30 @@ are `/var/tmp/bcc/coreBC/sum*.txt`.
       (`pregcomp_utf8`), `m?pat?` with `reset`, `${^PREMATCH}`,
       `${^GLOBAL_PHASE}` and the other magical `${^NAME}`.
 - [x] `package kapow;` alone: the stash was named `main::kapow`.
-- [ ] 73 fail, 14 of them as with perl (`re/uniprops*`, `lib/charnames`,
+- [x] `$^N`, `$^W`, `$^I` and the other control character variables keep
+      their magic; `__DATA__` of a package; `BEGIN { $INC{"Foo.pm"} = 1 }
+      use Foo;` (`inc_store`).
+- [x] cperl: the script table is loaded before the program (`ucd_scripts`),
+      for `bless {}, "Name"` with a unicode name [cperl #491].
+- [ ] 52 fail, 14 of them as with perl (`re/uniprops*`, `lib/charnames`,
       `lib/blib`, `lib/Config`, `lib/perl5db`, `op/aelem_u`).
       COMPAT: `lib/diagnostics`, `op/goto_xs`, `lib/DB` 13 ($0),
       `op/method-combinations` (a class B: `%B::` is closed), `op/coresubs`
       (B::UNOP of the program).
   - in the compiler: `op/override` (`Config_heavy.pl` subs redefined),
     `re/pat_advanced` (a package name with NUL)
-  - crashes: `comp/macro`, `op/caller`, `uni/readline`, `op/utf8cache`,
-    `mro/basic_utf8`
+  - crash: `comp/macro` (newUNOP of a macro in a string eval)
   - `panic: del_backref`: `op/write`, `comp/form_scope` (formats)
-  - "Attempt to free unreferenced scalar": `io/inplace`, `op/require_errors`
-  - `readline() on closed filehandle DATA`: `uni/method`,
-    `op/tie_fetch_count` (`__DATA__` of a package)
-  - `$^N` undef in a code block: `re/pat_re_eval` 30.., `re/subst` 112
+  - "Attempt to free unreferenced scalar": `op/caller`, `op/require_errors`
   - cperl types: "Type of arg $x should be Int (not Str)" `op/type-origin`,
     `op/signatures`; multi dispatch `op/multi`
-  - `BEGIN { package Foo; $INC{"Foo.pm"}++ } use Foo;`: "Can't locate Foo.pm"
-    `op/overload_integer`, `op/leaky-magic`
-  - single tests: `io/argv` 15, `io/nargv` 1, `io/iprefix`, `lib/English` 35
-    (`$INPLACE_EDIT`), `lib/vmsish` 1 (`$^H` at run-time), `re/qr_gc`,
-    `op/sub_lval` 136, `op/index` 107, `op/coreamp` 111, `op/magic` 38,
-    `op/lexsub` 78, `op/split` 101, `re/overload` 86, `re/reg_namedcapture` 2,
-    `lib/inline` 49, `lib/overload`, `lib/overloading`, `op/taint` 762..,
-    `comp/retainedlines`, `comp/line_debug`, `op/current_sub`, `uni/class`,
-    `uni/normalize`, `comp/require` 54, `op/hash-rt85026`, `re/regexp` (timeout)
+  - single tests: `lib/vmsish` 1 (`$^H` at run-time), `re/qr_gc`,
+    `op/sub_lval` 136, `op/magic` 104, `op/lexsub` 78, `op/split` 101,
+    `re/overload` 86, `re/reg_namedcapture` 2, `re/subst` 112, `op/lc` 133,
+    `lib/inline` 49, `lib/overload`, `lib/overloading`, `op/taint` 791..,
+    `op/tie_fetch_count` 59, `op/current_sub`, `op/leaky-magic`, `uni/class`,
+    `uni/normalize`, `comp/require` 54, `op/hash-rt85026`, `re/regexp`
+    (timeout)
 - [ ] `bless {}, "class"` with a unicode name crashes cperl itself
       (perl11/cperl#491): `uni/bless`, `op/pos`, `op/lc`, `mro/*_utf8`.
 - [ ] A known_errors list and a `BC-COMPILED` directory with the template,
