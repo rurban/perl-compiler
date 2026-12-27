@@ -57,6 +57,7 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: use integer; my $x = 4.5; $z = $x + 1; left $x as 4.
         * CC: the dups of STDOUT and STDERR of a BEGIN block are restored as
           with C, as the handles of Test2 (no test output with Test2::V0),
           and the layers of use open ':std'.

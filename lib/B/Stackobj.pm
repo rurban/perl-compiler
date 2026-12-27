@@ -312,6 +312,10 @@ sub B::Stackobj::Padsv::load_int {
   my $obj = shift;
   if ( $obj->{flags} & VALID_NUM ) {
     runtime("$obj->{iv} = $obj->{nv};");
+    # A pending store of the double first: write_back prefers the int, and
+    # stored the truncated value. use integer; my $x = 4.5; $z = $x + 1;
+    # left $x as 4 (lib/integer.t).
+    $obj->write_back;
   }
   elsif ($use_left) {
     runtime("$obj->{iv} = bc_iv_use_left(aTHX_ $obj->{sv});");
