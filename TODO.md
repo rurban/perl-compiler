@@ -169,7 +169,7 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 433. There is no known_errors list for it yet, the summaries
+With the fixes 473. There is no known_errors list for it yet, the summaries
 are `/var/tmp/bcc/coreBC/sum*.txt`.
 
 - [x] "Upgrading shift BASEOP to COP": every sub with `my $x = shift`
@@ -190,17 +190,37 @@ are `/var/tmp/bcc/coreBC/sum*.txt`.
 - [x] `&PI`, the call of a constant sub which is not inlined.
 - [x] `BEGIN { *is = *main::is }`, `BEGIN { eval "use Errno" }`, `#line 3
       warn.t` in the main program.
-- [ ] 113 fail, 14 of them as with perl. 5 in the compiler: `lib/diagnostics`
-      and `op/goto_xs` (COMPAT), `op/override` (`Config_heavy.pl` subs
-      redefined), `op/method-combinations` (a class B: `%B::` is closed),
-      `re/pat_advanced` (a package name with NUL). ~15 crash at run-time:
-      `comp/macro`, `mro/basic_utf8`, `mro/package_aliases_utf8`,
-      `uni/greek`, `uni/latin2`, `uni/readline`, `io/layers`, ...
-      The rest fail single tests: `lib/DB` 13, `lib/less` 3, `comp/hints`,
-      `comp/retainedlines`, `io/argv` 15, `op/reset` 5, `op/stash` 24,
-      `re/reg_pmod` 2, `re/qr_gc`, `op/sub_lval` 136, `mro/isarev` 13, ...
-- [ ] "Eval-group not allowed at runtime" for a pattern with a code block
-      and an interpolated qr: `op/split` 101, `re/reg_eval_scope` 12.
+- [x] The lexical hints hash of the cops (`cop_hints_store`): `use less`,
+      `no overloading`, `(caller)[10]`.
+- [x] Run-time patterns with literal code blocks, utf8 patterns
+      (`pregcomp_utf8`), `m?pat?` with `reset`, `${^PREMATCH}`,
+      `${^GLOBAL_PHASE}` and the other magical `${^NAME}`.
+- [x] `package kapow;` alone: the stash was named `main::kapow`.
+- [ ] 73 fail, 14 of them as with perl (`re/uniprops*`, `lib/charnames`,
+      `lib/blib`, `lib/Config`, `lib/perl5db`, `op/aelem_u`).
+      COMPAT: `lib/diagnostics`, `op/goto_xs`, `lib/DB` 13 ($0),
+      `op/method-combinations` (a class B: `%B::` is closed), `op/coresubs`
+      (B::UNOP of the program).
+  - in the compiler: `op/override` (`Config_heavy.pl` subs redefined),
+    `re/pat_advanced` (a package name with NUL)
+  - crashes: `comp/macro`, `op/caller`, `uni/readline`, `op/utf8cache`,
+    `mro/basic_utf8`
+  - `panic: del_backref`: `op/write`, `comp/form_scope` (formats)
+  - "Attempt to free unreferenced scalar": `io/inplace`, `op/require_errors`
+  - `readline() on closed filehandle DATA`: `uni/method`,
+    `op/tie_fetch_count` (`__DATA__` of a package)
+  - `$^N` undef in a code block: `re/pat_re_eval` 30.., `re/subst` 112
+  - cperl types: "Type of arg $x should be Int (not Str)" `op/type-origin`,
+    `op/signatures`; multi dispatch `op/multi`
+  - `BEGIN { package Foo; $INC{"Foo.pm"}++ } use Foo;`: "Can't locate Foo.pm"
+    `op/overload_integer`, `op/leaky-magic`
+  - single tests: `io/argv` 15, `io/nargv` 1, `io/iprefix`, `lib/English` 35
+    (`$INPLACE_EDIT`), `lib/vmsish` 1 (`$^H` at run-time), `re/qr_gc`,
+    `op/sub_lval` 136, `op/index` 107, `op/coreamp` 111, `op/magic` 38,
+    `op/lexsub` 78, `op/split` 101, `re/overload` 86, `re/reg_namedcapture` 2,
+    `lib/inline` 49, `lib/overload`, `lib/overloading`, `op/taint` 762..,
+    `comp/retainedlines`, `comp/line_debug`, `op/current_sub`, `uni/class`,
+    `uni/normalize`, `comp/require` 54, `op/hash-rt85026`, `re/regexp` (timeout)
 - [ ] `bless {}, "class"` with a unicode name crashes cperl itself
       (perl11/cperl#491): `uni/bless`, `op/pos`, `op/lc`, `mro/*_utf8`.
 - [ ] A known_errors list and a `BC-COMPILED` directory with the template,
