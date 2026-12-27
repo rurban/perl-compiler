@@ -6084,6 +6084,8 @@ sub pp_stringify {
   if ($inline_ops and $] >= 5.008) {
     my $op = shift;
     warn "inlining stringify\n" if $debug{op};
+    # the overloading reads the hints: no overloading
+    $curcop->write_back if $curcop and $curcop->[0];
     my $sv = top_sv();
     my $ix = $op->targ;
     my $targ = $pad[$ix];
