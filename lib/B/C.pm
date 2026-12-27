@@ -7862,8 +7862,6 @@ sub output_all {
       }
     }
   }
-  # avoid stack allocation of the cur_env chain, esp. for CC. use only one global PL_top_env
-  print "dJMPENV;\n";
   # hack for when Perl accesses PVX of GVs
   print 'Static const char emptystring[] BC_UNUSED = "\0";',"\n";
   if ($MULTI) {
@@ -8691,6 +8689,7 @@ static int fast_perl_destruct( PerlInterpreter *my_perl ) {
 
     if (PL_exit_flags & PERL_EXIT_DESTRUCT_END) {
         int x = 0;
+        dJMPENV;
 
         JMPENV_PUSH(x);
         PERL_UNUSED_ARG(x);
@@ -8871,6 +8870,7 @@ EXTERN_C void destruct_${name} ( PerlInterpreter *my_perl ) {
        after our static objects below are made readonly. [#436] */
     if (PL_exit_flags & PERL_EXIT_DESTRUCT_END) {
         int x = 0;
+        dJMPENV;
 
         JMPENV_PUSH(x);
         PERL_UNUSED_ARG(x);

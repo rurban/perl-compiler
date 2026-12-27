@@ -444,7 +444,6 @@ my %skip_stack;	# PP names which don't need write_back_stack (empty)
 my %skip_lexicals;	# PP names which don't need write_back_lexicals
 my %skip_invalidate;	# PP names which don't need invalidate_lexicals
 my %ignore_op;		# ops which do nothing except returning op_next
-my %need_curcop;	# ops which need PL_curcop
 my $package_pv;         # sv->pv of previous op for method_named
 
 my %lexstate;           # state of padsvs at the start of a bblock
@@ -563,10 +562,6 @@ sub init_hash {
   pp_anonlist
   );
 
-%need_curcop     = init_hash qw(pp_rv2gv pp_bless pp_repeat pp_sort pp_caller
-  pp_reset pp_rv2cv pp_entereval pp_require pp_dofile
-  pp_entertry pp_enterloop pp_enteriter pp_entersub pp_entergiven
-  pp_enter pp_method);
 %ignore_op = init_hash qw(pp_scalar pp_regcmaybe pp_lineseq pp_scope pp_null);
 
 { # block necessary for caller to work
@@ -7970,9 +7965,6 @@ sub default_pp {
   my $op     = shift;
   my $ppname = "pp_" . $op->name;
   # runtime(sprintf("/* %s */", $ppname)) if $verbose;
-  if ( $curcop and $need_curcop{$ppname} ) {
-    $curcop->write_back;
-  }
   write_back_lexicals() unless $skip_lexicals{$ppname};
   write_back_stack()    unless $skip_stack{$ppname};
   my $sym = doop($op);

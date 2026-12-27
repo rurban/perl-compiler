@@ -200,9 +200,9 @@ without DEBUGGING on the first machine: it did not see the assertions.
 - [ ] `-O1`, `-ffreetmps-each-bblock`: still delays FREETMPS to the end of
       the basic block, so an object held by a temp is destroyed late
       there. `-O2` was fixed.
-- [ ] The global `dJMPENV;` printed by `C.pm` is unused since the per-eval
-      JMPENV.
-- [ ] `%need_curcop` is redundant: `doop` always writes `PL_curcop`.
+- [x] The global `dJMPENV;` of `C.pm` is gone: the two END block runners
+      of B::C have their own.
+- [x] `%need_curcop` is removed: `doop` always writes `PL_curcop`.
 - [ ] `O.pm`: STDOUT layers set in BEGIN are lost with `-q` and `-qq`.
 
 ## Before the release
