@@ -5370,7 +5370,7 @@ sub B::CV::save {
        $PERL522
        and !( $CvFLAGS & SVs_PADSTALE )
        and !( $CvFLAGS & CVf_WEAKOUTSIDE )
-       and !( $fullname && $fullname =~ qr{^File::Glob::GLOB}
+       and !( $fullname && $fullname =~ m{^File::Glob::GLOB}
               and ( $CvFLAGS & (CVf_ANONCONST|CVf_CONST) )  )
       )
       or (!$PERL522 and !($CvFLAGS & CVf_ANON)) )
