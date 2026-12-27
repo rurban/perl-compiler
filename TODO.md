@@ -169,7 +169,7 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 368. There is no known_errors list for it yet, the summaries
+With the fixes 405. There is no known_errors list for it yet, the summaries
 are `/var/tmp/bcc/coreBC/sum*.txt`.
 
 - [x] "Upgrading shift BASEOP to COP": every sub with `my $x = shift`
@@ -179,6 +179,10 @@ are `/var/tmp/bcc/coreBC/sum*.txt`.
 - [x] `use base 'Class'` with a class of the compiled file: "Base class
       package is empty". The packages named in a BEGIN block are saved
       before it is run again.
+- [x] The sub of a required file called by the program was a copy, with its
+      own closed over lexicals: `skip` of test.pl counted on its own, "ok 1
+      # skip" after "ok 42", for 37 tests. And its outside is the freed CV
+      of the file: the compiler crashed with 5.44.
 - [ ] 178 fail, 13 of them as with perl: 21 crash or die in the compiler
       (`lib/DB`, `comp/use`, `lib/overload`, `io/crlf`, `lib/less`,
       `op/blocks`, `op/const-optree`, `op/each`, `op/magic-27839`,

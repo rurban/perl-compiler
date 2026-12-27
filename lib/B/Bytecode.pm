@@ -964,7 +964,10 @@ sub B::CV::bsave($$) {
     $sigopix = $sigop->ix if $sigop and $$sigop;
   } else {
     # there's no main_cv->START optree since 5.18
-    $startix = $cv->START->opwalk if $] < 5.018 or $$cv != ${main_cv()};
+    # Without a root START is not an op: the slab of a sub being compiled,
+    # or of the freed CV of a required file, the outside of its subs.
+    $startix = $cv->START->opwalk
+      if $$cv == ${main_cv()} ? $] < 5.018 : ${$cv->ROOT};
     $rootix  = $cv->ROOT->ix;
   }
   # TODO 5.14 will need CvGV_set to add backref magic
@@ -1654,9 +1657,40 @@ sub B::PMOP::bsave {
   }
 }
 
+# Since 5.22 the gv op of a call holds a reference to its sub, if the stash
+# has no glob for it. The sub of a file which is required again at
+# load-time is not saved, as with a glob: the op gets its glob, fetched by
+# name. Saved as reference the program called a copy of the sub, with its
+# own closed over lexicals, and all others the one of the required file:
+# the test counter of t/test.pl was not shared by ok and skip. And the
+# outside of the copy is the freed CV of the file.
+my (%extcvgv, %extcvgv_refs);
+sub extern_cv_gvix {
+  my $sv = shift;
+  return unless $PERL522 and $sv->FLAGS & SVf_ROK;
+  my $cv = $sv->RV;
+  return unless $cv->isa('B::CV') and !$files{ $cv->FILE };
+  my $name = $cv->NAME_HEK;
+  my $stash = $cv->STASH;
+  return unless defined $name and $$stash and $stash->can('NAME');
+  my $ix = $extcvgv{$$cv};
+  unless (defined $ix) {
+    $name = $stash->NAME . "::" . $name;
+    nice "[GV $tix of sub $name]";
+    B::Assembler::maxsvix($tix) if $debug{A};
+    asm "gv_fetchpvx", cstring $name;
+    $extcvgv{$$cv} = $varix = $ix = $tix++;
+  }
+  # one for the stash and one for each op
+  asm "ldsv", $varix = $ix unless $ix == $varix;
+  asm "sv_refcnt", ++$extcvgv_refs{$$cv} + 1;
+  $ix;
+}
+
 sub B::SVOP::bsave {
   my ( $op, $ix ) = @_;
-  my $svix = $op->sv->ix;
+  my $svix = $op->name eq 'gv' && extern_cv_gvix($op->sv);
+  $svix = $op->sv->ix unless defined $svix and length $svix;
 
   $op->B::OP::bsave($ix);
   asm "op_sv", $svix;

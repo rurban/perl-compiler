@@ -14,6 +14,10 @@
         * Bytecode: the packages of the compiled file named in a BEGIN block
           which is run again at load-time are saved before it: use base
           'Class'; died with "Base class package "Class" is empty".
+        * Bytecode: the call of a sub of a file required in a BEGIN block,
+          as ok() of t/test.pl, called a copy of the sub with its own closed
+          over lexicals, or crashed the compiler: the gv op of such a call
+          holds a reference to the sub since 5.22. Now its glob by name.
         * Bytecode: a shift without args was saved as a COP with a
           DEBUGGING perl and Opcodes: every sub with my $x = shift crashed.
         * C, CC: cperl extern subs (ffi), extern sub f() :symbol(), sub f()
