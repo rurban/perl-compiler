@@ -437,7 +437,7 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
       }									\
       if (arg) {							\
         REGEXP *bl_rx;							\
-        BL_REGCOMP(newSVpvn(arg, strlen(arg)), cPMOPx(o)->op_pmflags, bl_rx); \
+        BL_REGCOMP(newSVpvn(arg, strlen(arg)), BL_PMFLAGS_RX(o), bl_rx); \
         PM_SETRE(cPMOPx(o), bl_rx);					\
       }									\
     } STMT_END
@@ -506,7 +506,7 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
     STMT_START {					\
       if (arg) {					\
         REGEXP *bl_rx;					\
-        BL_REGCOMP(newSVpvn(arg, strlen(arg)), cPMOPx(o)->op_pmflags, bl_rx); \
+        BL_REGCOMP(newSVpvn(arg, strlen(arg)), BL_PMFLAGS_RX(o), bl_rx); \
         PM_SETRE((PMOP*)(o), bl_rx);			\
       }							\
     } STMT_END
@@ -518,6 +518,16 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
 #define BSET_pregcomp(o, arg)	    \
     ((PMOP*)o)->op_pmregexp = arg   \
         ? CALLREGCOMP(aTHX_ arg, arg + bstate->bs_pv.cur, ((PMOP*)o)) : 0
+#endif
+
+/* Only the regex flags of a PMOP are for the regex compiler. The others,
+   as PMf_GLOBAL or PMf_CONST, are extflags there: RXf_USE_INTUIT of
+   s/[^[:print:]]/./g without a check substr crashed in fbm_instr. Only
+   the op_reflags of the compiler hid them, which is skipped as 0. */
+#ifdef RXf_PMf_COMPILETIME
+# define BL_PMFLAGS_RX(o) (cPMOPx(o)->op_pmflags & RXf_PMf_COMPILETIME)
+#else
+# define BL_PMFLAGS_RX(o) cPMOPx(o)->op_pmflags
 #endif
 
 /* A literal pattern with a code block, (?{ }) or (??{ }), is compiled again
