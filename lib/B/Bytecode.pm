@@ -1583,6 +1583,14 @@ sub B::PMOP::bsave {
   # the lexicals and the package of their statement, and such a qr can
   # be interpolated. The ops are saved first, here the current op changes.
   my ( $codeix, $anoncvix, $re_eval );
+  # A run-time pattern with literal code blocks, /$sep(?{ $c++ })/: compiled
+  # by its regcomp op with these ops. Without: Eval-group not allowed at
+  # runtime, use re 'eval'
+  my $rtcodeix;
+  if ( $] >= 5.018 and $op->can('code_list') and !defined $op->precomp ) {
+    my $code_list = $op->code_list;
+    $rtcodeix = $code_list->ix if $code_list and $$code_list;
+  }
   if ( $] >= 5.018 and $op->can('code_list') and defined $op->precomp
        and defined &B::RXf_EVAL_SEEN and $op->reflags & B::RXf_EVAL_SEEN() )
   {
@@ -1692,6 +1700,7 @@ sub B::PMOP::bsave {
       asm "re_qr_anoncv", $anoncvix if defined $anoncvix;
       return;
     }
+    asm "op_code_list", $rtcodeix if $rtcodeix;
     asm "newpv", pvstring $pv;
     asm "pregcomp";
     # pregcomp does not set the extflags correctly, just the pmflags
