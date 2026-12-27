@@ -11211,6 +11211,15 @@ sub count_begin_refs {
   };
 }
 
+# The $_ of a BEGIN block, as string. Also for B::CC.
+sub save_defsv {
+  my $defsv = shift;
+  return unless defined $defsv and !ref $defsv and ref( \$defsv ) ne 'GLOB';
+  my ( $cstr, $cur, $utf8 ) = strlen_flags($defsv);
+  $init->add( sprintf( "sv_setpvn(GvSVn(PL_defgv), %s, %d);", $cstr, $cur ) );
+  $init->add("SvUTF8_on(GvSV(PL_defgv));") if $utf8;
+}
+
 sub save_main {
   # BEGIN { $_ = 'foo' } (lib/Symbol.t). The parts of *_ are not saved,
   # and here it is not yet used by the compiler.
@@ -11220,11 +11229,7 @@ sub save_main {
   count_begin_refs();
   init_extern_pkgs();
   fix_test2();
-  if ( defined $defsv and !ref $defsv and ref( \$defsv ) ne 'GLOB' ) {
-    my ( $cstr, $cur, $utf8 ) = strlen_flags($defsv);
-    $init->add( sprintf( "sv_setpvn(GvSVn(PL_defgv), %s, %d);", $cstr, $cur ) );
-    $init->add("SvUTF8_on(GvSV(PL_defgv));") if $utf8;
-  }
+  save_defsv($defsv);
 
   warn "Starting compile\n" if $verbose;
   warn "Walking tree\n"     if $verbose;

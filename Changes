@@ -57,6 +57,7 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: BEGIN { $_ = "foo" } is saved as with C.
         * CC: "$obj" honors no overloading.
         * CC: no Use of uninitialized value for a lexical which is loaded at
           the join of two paths, when it is not in scope on one of them, as
