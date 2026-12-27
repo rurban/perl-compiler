@@ -452,8 +452,11 @@ sub B::GV::ix {
       }
       return $ix
         unless $desired || desired $gv;
-      # the magical $1, $&, $$, $0, $! ... are created by gv_fetchpvx
-      $svix = $name =~ /^main::(?:\d+|[^\w\@:\x00-\x1f])\z/ ? 0 : $gv->SV->ix;
+      # the magical $1, $&, $$, $0, $! ... are created by gv_fetchpvx, and
+      # ${^PREMATCH}, ${^MATCH}, ${^POSTMATCH}: as saved scalars they were
+      # undef
+      $svix = $name =~ /^main::(?:\d+|[^\w\@:\x00-\x1f]|\cPREMATCH|\cMATCH|\cPOSTMATCH)\z/
+        ? 0 : $gv->SV->ix;
       my $av = $gv->AV;
       # the magical @+, @- and @{^CAPTURE} are created by gv_fetchpvx
       $avix = ($$av and $av->MAGICAL and grep { $_->TYPE eq 'D' } $av->MAGIC)
