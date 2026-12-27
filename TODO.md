@@ -169,8 +169,8 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 509, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 11
-COMPAT and 26 known errors (1 EXIT, 10 PLAN, 15 TESTS), each with its
+With the fixes 513, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 14
+COMPAT and 19 known errors (1 EXIT, 7 PLAN, 11 TESTS), each with its
 failing tests or message.
 The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 `test.t` to `test_bc.plc` and runs it with `t/CORE/lib/run_bytecode.pl`.
@@ -206,18 +206,20 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       for `bless {}, "Name"` with a unicode name [cperl #491].
 - [x] The weak reference of a format to its glob: `op/write`,
       `comp/form_scope` (panic: del_backref).
-- [ ] The 26 known errors of `BC-COMPILED`:
+- [x] The tied `%!`, `%+` and `%-`; the hints of compile-time for a BEGIN
+      block which is run again (`use utf8` leaked into the run-time before:
+      `re/subst` 112, `op/lc` 133).
+- [ ] The 19 known errors of `BC-COMPILED` (cperl):
   - in the compiler: `op/override` (`Config_heavy.pl` subs redefined),
     `re/pat_advanced` (a package name with NUL)
-  - `comp/form_scope` 13 (cperl): a format closing over a redefined sub
-  - "Attempt to free unreferenced scalar": `op/caller`, `op/require_errors`
+  - `comp/form_scope` 13: a format closing over a redefined sub
+  - `op/caller`: Attempt to free unreferenced scalar
   - `re/regexp`: Bizarre copy of CODE in scalar assignment
   - single tests: `lib/vmsish` 1 (`$^H` at run-time), `re/qr_gc`,
-    `op/sub_lval` 136, `op/magic` 104, `op/lexsub` 78, `op/split` 101,
-    `re/overload` 86, `re/reg_namedcapture` 2, `re/subst` 112, `op/lc` 133,
-    `lib/inline` 49, `lib/overload`, `lib/overloading`, `op/taint` 791..,
-    `op/tie_fetch_count` 59, `op/type-origin` 22, `op/leaky-magic`,
-    `uni/class`, `uni/normalize`, `comp/require` 54
+    `op/sub_lval` 136, `op/lexsub` 78, `op/split` 101, `re/overload` 86,
+    `lib/inline` 49, `lib/overload`, `op/taint` 791..,
+    `op/tie_fetch_count` 59, `op/type-origin` 22, `uni/class`,
+    `uni/normalize`, `comp/require` 54
 - [ ] `bless {}, "class"` with a unicode name crashes cperl itself
       (perl11/cperl#491): `uni/bless`, `op/pos`, `op/lc`, `mro/*_utf8`.
 - [x] A known_errors list and a `BC-COMPILED` directory with the template.
@@ -238,8 +240,8 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       a `Regexp::DESTROY` of the program counted.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
 - [ ] Full run of `CC-COMPILED`, same.
-- [x] `BC-COMPILED` with 5.44: 496 of 540 pass, `known_errors.txt` has 23
-      COMPAT and 21 known errors (1 EXIT, 7 PLAN, 13 TESTS), about the
+- [x] `BC-COMPILED` with 5.44: 500 of 540 pass, `known_errors.txt` has 25
+      COMPAT and 15 known errors (1 EXIT, 5 PLAN, 9 TESTS), about the
       same tests as with cperl. Fixed from its first run: `lib/less` (the
       method cache of a glob), `lib/builtin` and `op/lexsub` (the call
       checker of an imported builtin function), `op/hash-rt85026` (custom
