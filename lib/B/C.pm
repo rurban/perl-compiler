@@ -9750,6 +9750,9 @@ sub walksymtable {
     if ($PERL510 and !ref($ref) and ref(\$ref) eq 'SCALAR' and defined $ref
         and $method eq 'savecv' and $sym !~ /::$/) {
       my $package = $prefix eq '::' ? 'main::' : $prefix =~ /^(.+)::$/ ? $1 : 'main';
+      # decide on its package as the savecv of a glob does
+      should_save($package)
+        if !$module and $package ne 'main' and !exists $include_package{$package};
       if (($package eq 'main' or $include_package{$package})
           and !$extern_pkg{$package} and !skip_pkg($package) and !$module) {
         my $stsym = savestashpv($package);
@@ -9766,6 +9769,10 @@ sub walksymtable {
                            $stsym, $cname, $klen, $stsym, $cname, $klen, $val));
         next;
       }
+      # Not included: do not upgrade it to a glob below either. With B::CC
+      # the first walk did so, and the prototype was lost in the walk
+      # which included its package (comp/parser.t).
+      next if !$module;
     }
     # A sub without a glob, its stash holds a reference to it. Save it as
     # such, \*name would upgrade it to a glob. See B::CV::save.
