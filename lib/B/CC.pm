@@ -562,7 +562,7 @@ sub init_hash {
   pp_anonlist
   );
 
-%ignore_op = init_hash qw(pp_scalar pp_regcmaybe pp_lineseq pp_scope pp_null);
+%ignore_op = init_hash qw(pp_scalar pp_lineseq pp_scope pp_null);
 
 { # block necessary for caller to work
   my $caller = caller;
@@ -6131,16 +6131,60 @@ sub bad_pp_reset {
   }
 }
 
+# /$re/o: without threads pp_regcomp patches the op_next of its first kid,
+# a regcmaybe or regcreset, to the op after it, so that the pattern is not
+# interpolated and compiled again. The compiled code did so each time:
+# the /o was lost (re/pat.t 207, re/pat_advanced.t 67). Now with a flag.
+# Returns the name of the flag for this regcomp, if it has the /o.
+sub regcomp_keep {
+  my $regcomp = shift;
+  return undef if $ITHREADS or !defined &B::PMf_KEEP;    # pp_regcomp checks it
+  return undef unless $$regcomp and $regcomp->name eq 'regcomp';
+  my $pm = $regcomp->other;
+  return undef unless $$pm and $pm->can('pmflags') and $pm->pmflags & B::PMf_KEEP();
+  return sprintf( "cc_keep_%x", $$regcomp );
+}
+
+# The first kid of a regcomp: skip the pattern once it is compiled
+sub regcomp_first {
+  my $op = shift;
+  my $regcomp = $op->can('parent') ? $op->parent : undef;
+  my $keep = $regcomp && regcomp_keep($regcomp) or return;
+  my $next = $regcomp->next;
+  $decl->add("static bool $keep;");
+  $leaders->{$$next} ||= $next;    # a basic block of its own, with a label
+  write_back_stack();
+  save_or_restore_lexical_state($$next);
+  runtime( sprintf( "if (%s) goto %s;", $keep, label($next) ) );
+  push @bblock_todo, $next;
+}
+
+sub pp_regcmaybe {
+  my $op = shift;
+  regcomp_first($op);
+  return $op->next;
+}
+
+sub pp_regcomp {
+  my $op   = shift;
+  my $next = default_pp($op);
+  my $keep = regcomp_keep($op);
+  runtime("$keep = 1;") if $keep;
+  return $next;
+}
+
 # coverage: 20
 sub pp_regcreset {
   if ($inline_ops) {
     my $op = shift;
     warn "inlining regcreset\n" if $debug{op};
+    regcomp_first($op);
     $curcop->write_back if $curcop;
     runtime 'PL_reginterp_cnt = 0;	/* pp_regcreset */' if $] < 5.017001;
     runtime 'TAINT_NOT;' if $opt_taint;
     return $op->next;
   } else {
+    regcomp_first( $_[0] );
     default_pp(@_);
   }
 }
