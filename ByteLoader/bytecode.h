@@ -1313,6 +1313,45 @@ XS_EXTERNAL(injected_constructor); /* class.c */
  *       the perl opnum table and to define the converters.
  */
 
+/* The value of a constant sub, an XSUB. Its function is not exported:
+   as const_sv_xsub and const_av_xsub of op.c. Without it a call which
+   is not inlined, as &PI or \&PI, died with Undefined subroutine. */
+static void
+bl_const_sv_xsub(pTHX_ CV* cv)
+{
+    dXSARGS;
+    SV *const sv = MUTABLE_SV(XSANY.any_ptr);
+    PERL_UNUSED_ARG(items);
+    if (!sv)
+        XSRETURN(0);
+    EXTEND(sp, 1);
+    ST(0) = sv;
+    XSRETURN(1);
+}
+static void
+bl_const_av_xsub(pTHX_ CV* cv)
+{
+    dXSARGS;
+    AV * const av = MUTABLE_AV(XSANY.any_ptr);
+    SP -= items;
+    if (SvRMAGICAL(av))
+        Perl_croak(aTHX_ "Magical list constants are not supported");
+    if (GIMME_V != G_ARRAY) {
+        EXTEND(SP, 1);
+        ST(0) = sv_2mortal(newSViv((IV)AvFILLp(av)+1));
+        XSRETURN(1);
+    }
+    EXTEND(SP, AvFILLp(av)+1);
+    Copy(AvARRAY(av), &ST(0), AvFILLp(av)+1, SV *);
+    XSRETURN(AvFILLp(av)+1);
+}
+#define BSET_xcv_xsubany(cv, arg)  STMT_START {                         \
+    CvXSUBANY((CV*)(cv)).any_ptr = (void*)(arg);                        \
+    if (arg)                                                            \
+        CvXSUB((CV*)(cv)) = SvTYPE((SV*)(arg)) == SVt_PVAV              \
+            ? bl_const_av_xsub : bl_const_sv_xsub;                      \
+  } STMT_END
+
 /* cperl class field accessor, made by the class. Its XSUBs are exported
    since cperl 5.32, with the field infos. */
 #ifdef HvFIELDINFO

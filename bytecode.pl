@@ -967,7 +967,7 @@ __END__
 46 <10 	xio_subprocess 	IoSUBPROCESS(bstate->u.bs_sv)	short
 47 0 	xio_type	IoTYPE(bstate->u.bs_sv)		char
 48 0 	xio_flags	IoFLAGS(bstate->u.bs_sv)	char
-49 8 	xcv_xsubany	*(SV**)&CvXSUBANY(bstate->u.bs_sv).any_ptr svindex
+49 8 	xcv_xsubany	bstate->u.bs_sv				svindex		x
 50 <13	xcv_stash	CvSTASH(bstate->u.bs_sv)	svindex
 50 13	xcv_stash	bstate->u.bs_sv			svindex		x
 51 0 	xcv_start	CvSTART(bstate->u.bs_sv)        opindex
