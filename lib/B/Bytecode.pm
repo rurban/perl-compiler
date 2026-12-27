@@ -414,6 +414,10 @@ sub B::GV::ix {
       else {
         $name = $gv->STASH->NAME . "::"
           . ( B::class($gv) eq 'B::SPECIAL' ? '_' : $gv->NAME );
+        # The glob of a stash without symbols, package kapow; creates it.
+        # As main::kapow:: the stash is named main::kapow, as the class of
+        # its objects and in its linear isa.
+        $name =~ s/^main::(?=.+::\z)// if $PERL510;
       }
       # bless \*G, "Class"
       my $stashix = $PERL510 && $gv->FLAGS & 0x00100000 ? $gv->SvSTASH->ix : 0;
