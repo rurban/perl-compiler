@@ -178,8 +178,7 @@ without DEBUGGING on the first machine: it did not see the assertions.
 - [ ] `re/qr_gc` 1: `Regexp::DESTROY` of `my $rx = qr//` at scope exit. Not
       reproduced without test.pl.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
-- [ ] Full run of `CC-COMPILED`, same. There is no `v5.44/CC-COMPILED`
-      directory yet.
+- [ ] Full run of `CC-COMPILED`, same.
 - [ ] Bytecode, same.
 
 ## agentzh port
