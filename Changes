@@ -42,6 +42,12 @@
           package.
         * Bytecode, ByteLoader: cperl loads its script table for unicode
           names before the program (ucd_scripts) [cperl #491].
+        * Bytecode, ByteLoader: custom ops of XS modules, as Devel::Peek::Dump:
+          the pp function is found by the name of the op (op_custom).
+          Before: panic: unimplemented op custom.
+        * Bytecode: the method cache of a glob and the call checker magic of
+          a sub are not saved. A string eval with a call of an imported
+          builtin function crashed (5.36).
         * ByteLoader: a constant sub is callable, &PI or \&PI: only its
           value was loaded, not its XSUB.
         * ByteLoader: only the regex flags of a PMOP for the regex compiler.

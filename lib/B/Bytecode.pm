@@ -1342,6 +1342,7 @@ sub B::HV::bwalk {
 
 ######################################################
 
+my $op_custom = B::opnumber('custom');
 sub B::OP::bsave_thin {
   my ( $op, $ix ) = @_;
   bwarn( B::peekop($op), ", ix: $ix" ) if $debug{o};
@@ -1353,6 +1354,9 @@ sub B::OP::bsave_thin {
   }
   asm "op_flags",   $op->flags, op_flags( $op->flags ) if $op->flags;
   asm "op_next",    $nextix;
+  # a custom op of an XS module, as of Devel::Peek::Dump: its pp function is
+  # found by its name. Without: panic: unimplemented op custom
+  asm "op_custom", cstring $op->name if $op->type == $op_custom and $op_custom > 0;
   # the targ of a nulled op is its former type: checked for ex-leave and
   # ex-scope of a regex code block, and for the names in warnings
   asm "op_targ",    $op->targ if $op->targ;

@@ -1224,3 +1224,6 @@ __END__
 # cperl: rebuild the dispatcher of a multi proto from its candidates, once
 # they are loaded
 0   22	xcv_multi_rebuild	bstate->u.bs_sv			none		x
+# The pp function of a custom op, as of Devel::Peek::Dump: found by its name
+# among the registered custom ops, once its module is loaded.
+0   14	op_custom	PL_op					strconst	x

@@ -1357,6 +1357,33 @@ XS_EXTERNAL(injected_constructor); /* class.c */
  *       the perl opnum table and to define the converters.
  */
 
+/* A custom op of an XS module, registered with its XOP when the module is
+   loaded. Its pp function is found by the name of the op. */
+static void
+bl_op_custom(pTHX_ OP *o, const char *name)
+{
+#ifdef XopENTRY
+    HV * const hv = PL_custom_ops;
+    HE *he;
+    if (hv) {
+        (void)hv_iterinit(hv);
+        while ((he = hv_iternext(hv))) {
+            const XOP * const xop = INT2PTR(XOP *, SvIV(HeVAL(he)));
+            if (xop && (xop->xop_flags & XOPf_xop_name)
+                && strEQ(xop->xop_name, name)) {
+                /* the key is the pp function, as number */
+                o->op_ppaddr = INT2PTR(Perl_ppaddr_t, SvIV(hv_iterkeysv(he)));
+                return;
+            }
+        }
+    }
+#else
+    PERL_UNUSED_ARG(o);
+#endif
+    Perl_croak(aTHX_ "The custom op %s is not registered: is its module loaded?", name);
+}
+#define BSET_op_custom(o, arg)	bl_op_custom(aTHX_ (OP*)(o), arg)
+
 /* cperl: the proto of multi subs is loaded as stub. pp_entersub rebuilds
    its dispatcher at the first call, but not goto &multi, \&multi or
    defined &multi. So at the end of the load. */
