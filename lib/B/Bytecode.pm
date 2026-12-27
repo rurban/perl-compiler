@@ -469,11 +469,16 @@ sub B::GV::ix {
 
       # XXX {{{{
       my $cv = $gv->CV;
+      # With a CVGEN the glob is the method cache of its class, for a method
+      # of a parent class. It is not valid in another process: without
+      # its sub, which may not be saved, it said there is no such method.
+      # Can't locate object method "import" via package "less::again"
+      my $cvcache = $gv->CVGEN ? 1 : 0;
       # a freed CV is a B::NULL
-      $cvix = $$cv && $cv->can('FILE') && defined $files{ $cv->FILE } ? $cv->ix : 0;
+      $cvix = !$cvcache && $$cv && $cv->can('FILE') && defined $files{ $cv->FILE } ? $cv->ix : 0;
       # *alias = \&XS::sub; The CV is only a stub with the GV of the XSUB,
       # which pp_entersub calls, when its module is loaded.
-      if ( !$cvix and $$cv and $cv->can('XSUB') and $cv->XSUB and !$cv->CONST ) {
+      if ( !$cvcache and !$cvix and $$cv and $cv->can('XSUB') and $cv->XSUB and !$cv->CONST ) {
         my $cvgv = $cv->GV;
         my $orig = eval { $cvgv->STASH->NAME . "::" . $cvgv->NAME };
         $cvix = $cv->ix if defined $orig and $orig ne $name and $orig !~ /^__ANON__::/;
@@ -491,7 +496,6 @@ sub B::GV::ix {
       asm "gp_hv", $hvix, sv_flags( $gv->HV ) if $hvix;
       asm "gp_cv", $cvix, sv_flags( $gv->CV ) if $cvix;
       asm "gp_io", $ioix if $ioix;
-      asm "gp_cvgen", $gv->CVGEN if $gv->CVGEN;
       asm "gp_form",  $formix if $formix;
       # none after undef *glob
       my $gvfile = $gv->FILE;
