@@ -1025,7 +1025,7 @@ sub B::CV::bsave($$) {
 
 # A cperl class field accessor is the XSUB Mu_sv_xsub or Mu_av_xsub with
 # the field index in XSUBANY. Returns the arg of xcv_mu_xsub, the index
-# shifted left with bit 0 for an array field.
+# shifted left with bit 0 for an array or hash field.
 sub mu_accessor {
   my ($cv, $name_hek) = @_;
   return unless $Config{usecperl} and !defined $name_hek and $cv->XSUB and !$cv->CONST;
@@ -1047,7 +1047,7 @@ sub mu_accessor {
   my $ix = $cv->XSUBANY;
   return unless defined $names[$ix] and $names[$ix] eq $gv->NAME;
   my $pn = ($stash->FIELDINFO_list)[2 * $ix];
-  my $array = ($pn and $$pn and substr($pn->PVX, 0, 1) eq '@') ? 1 : 0;
+  my $array = ($pn and $$pn and substr($pn->PVX, 0, 1) =~ /^[@%]/) ? 1 : 0;
   return $ix << 1 | $array;
 }
 
