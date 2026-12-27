@@ -453,13 +453,14 @@ sub B::GV::ix {
       return $ix
         unless $desired || desired $gv;
       # the magical $1, $&, $$, $0, $! ... are created by gv_fetchpvx, and
-      # ${^PREMATCH}, ${^GLOBAL_PHASE} and the like: as saved scalars they
-      # were undef, or the value of compile-time
-      $svix = $name =~ /^main::(?:\d+|[^\w\@:\x00-\x1f]|\cPREMATCH|\cMATCH|\cPOSTMATCH
+      # $^N, $^W, ${^PREMATCH}, ${^GLOBAL_PHASE} and the like: as saved
+      # scalars they were undef, or the value of compile-time
+      $svix = $name =~ /^main::(?:\d+|[^\w\@:]|\cPREMATCH|\cMATCH|\cPOSTMATCH
                                  |\cGLOBAL_PHASE|\cCHILD_ERROR_NATIVE|\cLAST_FH|\cTAINT
                                  |\cUNICODE|\cUTF8LOCALE|\cUTF8CACHE|\cSAFE_LOCALES
                                  |\cENCODING|\cOPEN|\cWARNING_BITS)\z/x
         ? 0 : $gv->SV->ix;
+      $svix = $gv->SV->ix if $name eq "main::\cL" and $] < 5.018;    # formfeed
       my $av = $gv->AV;
       # the magical @+, @- and @{^CAPTURE} are created by gv_fetchpvx
       $avix = ($$av and $av->MAGICAL and grep { $_->TYPE eq 'D' } $av->MAGIC)
@@ -1260,7 +1261,8 @@ sub B::GV::desired {
     $gv->debug;
     select *STDOUT;
   }
-  $files{ $gv->FILE } && $gv->LINE
+  my $file = $gv->FILE;    # none after undef *glob
+  defined $file && $files{$file} && $gv->LINE
     || ${ $cv   = $gv->CV }   && $files{ $cv->FILE }
     || ${ $form = $gv->FORM } && $files{ $form->FILE };
 }
@@ -2282,9 +2284,12 @@ use ByteLoader '$ByteLoader::VERSION';
     # The output and input variables set at compile-time, BEGIN { $| = 1 }.
     # Assigned with their magic. Not $, and $", which O localizes without
     # keeping their values, as it does for $\.
+    # And $^W of -w or BEGIN { $^W = 1 }, $^I, $^F, $^L, $^A and $^P.
     if ( $PERL510 ) {
       no strict;
-      my %default = ( "|" => 0, "\\" => undef, "/" => "\n", ";" => "\034", "_" => undef );
+      my %default = ( "|" => 0, "\\" => undef, "/" => "\n", ";" => "\034", "_" => undef,
+                      "\cW" => 0, "\cI" => undef, "\cF" => 2, "\cL" => "\f", "\cA" => "",
+                      "\cP" => 0 );
       $defsv = undef if ref $defsv or ref( \$defsv ) eq 'GLOB';
       for my $name ( sort keys %default ) {
         my ( $val, $def ) = ( $name eq "\\" ? $O::savebackslash
