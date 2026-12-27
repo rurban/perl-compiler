@@ -70,7 +70,7 @@ my $PERL520 = ( $] >= 5.019002 );
 my $PERL522 = ( $] >= 5.021005 );
 my $DEBUGGING = ($Config{ccflags} =~ m/-DDEBUGGING/);
 our ($quiet, $includeall, $savebegins, $T_inhinc);
-my ( $varix, $opix, %debug, %walked, %files, @cloop, %oplisted, $fat_ops,
+my ( $varix, $opix, %debug, %walked, %files, %mainfile, @cloop, %oplisted, $fat_ops,
      @readonly_stashes );
 my %strtab  = ( 0, 0 );
 my %svtab   = ( 0, 0 );
@@ -1995,7 +1995,8 @@ sub begin_packages {
     utf8::decode($pkg) if defined $pkg and $sv->FLAGS & 0x20000000 and !utf8::is_utf8($pkg);    # SVf_UTF8
     next unless defined $pkg and $pkg =~ /^\w+(?:::\w+)*\z/ and $pkg ne 'main' and !$seen{$pkg}++;
     ( my $file = "$pkg.pm" ) =~ s{::}{/}g;
-    next if $INC{$file};
+    # loaded from its file, not BEGIN { $INC{"Foo.pm"} = 1 } of a package here
+    next if $INC{$file} and -f $INC{$file} and !$mainfile{ $INC{$file} };
     my $stash = \%main::;    # without creating the package
     for my $part ( split /::/, $pkg ) {
       my $glob = $stash && exists $stash->{"$part\::"} && \$stash->{"$part\::"};
@@ -2009,7 +2010,6 @@ sub begin_packages {
 
 # The files of the main program: with a #line directive not only $0.
 # Else its subs and BEGIN blocks were taken as the ones of a module.
-my %mainfile;
 sub main_files {
   $mainfile{$0} = 1;
   my $walk; $walk = sub {
@@ -2034,8 +2034,25 @@ sub main_files {
   }
 }
 
+# BEGIN { package Foo; $INC{"Foo.pm"} = 1 } marks a package of the compiled
+# file as loaded. Such a block is not run again at load-time, but the
+# use Foo; after it is: Can't locate Foo.pm in @INC. So store the entries
+# of %INC which are no loaded file.
+sub save_inc {
+  return if $includeall;
+  for my $k ( sort keys %INC ) {
+    my $v = $INC{$k};
+    next unless defined $v and !ref $v;
+    next if -f $v and !$mainfile{$v};
+    my $valix = B::svref_2object( \$INC{$k} )->ix;
+    asm "newpv", pvstring $k;
+    asm "inc_store", $valix;
+  }
+}
+
 sub save_begin {
   my $av;
+  save_inc;
   if ( ( $av = begin_av )->isa("B::AV") and $av->ARRAY) {
     nice '<push_begin>';
     if ($savebegins) {

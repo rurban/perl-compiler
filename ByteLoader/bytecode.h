@@ -1357,6 +1357,13 @@ XS_EXTERNAL(injected_constructor); /* class.c */
  *       the perl opnum table and to define the converters.
  */
 
+/* $INC{"Foo.pm"} = 1; of a package without a file */
+#define BSET_inc_store(sv, arg) STMT_START {				\
+	if (arg)							\
+	    (void)hv_store(GvHVn(PL_incgv), bstate->bs_pv.pv,		\
+			   bstate->bs_pv.cur, SvREFCNT_inc_simple_NN((SV*)(arg)), 0); \
+    } STMT_END
+
 /* The lexical hints hash of a cop, %^H at compile-time: caller, and the
    pragmas which look into it at run-time, as less and overloading. */
 #if defined(cophh_store_pvn) && defined(CopHINTHASH_set)

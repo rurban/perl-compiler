@@ -1215,3 +1215,6 @@ __END__
 0   14	cop_hints_copy	PL_op					svindex		x
 # pregcomp of a utf8 pattern
 0   10	pregcomp_utf8	PL_op				pvcontents	x
+# %INC of a package of the compiled file, BEGIN { $INC{"Foo.pm"} = 1 }: the
+# key is the preceding newpv. For the use Foo; which is run again at load-time.
+0   8	inc_store	bstate->u.bs_sv				svindex		x
