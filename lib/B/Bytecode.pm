@@ -1261,8 +1261,9 @@ sub B::GV::desired {
     $gv->debug;
     select *STDOUT;
   }
-  my $file = $gv->FILE;    # none after undef *glob
-  defined $file && $files{$file} && $gv->LINE
+  # no file after undef *glob, or for a stub
+  no warnings 'uninitialized';
+  $files{ $gv->FILE } && $gv->LINE
     || ${ $cv   = $gv->CV }   && $files{ $cv->FILE }
     || ${ $form = $gv->FORM } && $files{ $form->FILE };
 }
