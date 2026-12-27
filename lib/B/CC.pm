@@ -7548,21 +7548,28 @@ sub pp_leavewrite {
   my $op = shift;
   write_back_lexicals( REGISTER | TEMPORARY );
   write_back_stack();
-  my $sym = doop($op);
-
-  # XXX Is this the right way to distinguish between it returning
-  # CvSTART(cv) (via doform) and pop_return()?
-  #runtime("if (PL_op) PL_op = (*PL_op->op_ppaddr)(aTHX);");
-  runtime("SPAGAIN;");
+  doop($op);
+  # Return the retop of the write, or the start of the top-of-form format
+  # which returns to this op. The format returned NULL: fine for the
+  # compiled enterwrite, but a write run by the run-loop, as after a goto
+  # out of a block, ended the program (op/goto.t).
+  runtime( "PUTBACK;", "return PL_op;" );
   $know_op = 0;
-  invalidate_lexicals( REGISTER | TEMPORARY );
   return $op->next;
 }
 
 # coverage: ny
 sub pp_entergiven { pp_enterwrite(@_) }
 # coverage: ny
-sub pp_leavegiven { pp_leavewrite(@_) }
+sub pp_leavegiven {
+  my $op = shift;
+  write_back_lexicals( REGISTER | TEMPORARY );
+  write_back_stack();
+  doop($op);
+  $know_op = 0;
+  invalidate_lexicals( REGISTER | TEMPORARY );
+  return $op->next;
+}
 
 sub doeval {
   my $op = shift;

@@ -57,6 +57,8 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: a compiled format returns the op after its write, also to the
+          run-loop (op/goto.t), and to its top-of-form format.
         * CC: $x += and $x -= with an undef $x do not warn, as in perl.
         * CC: given/when: a false when skips its block, leavewhen, break and
           continue jump to the leave op of their topicalizer. SEGV in
