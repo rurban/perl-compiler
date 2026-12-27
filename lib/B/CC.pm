@@ -630,6 +630,7 @@ sub output_runtime {
 #define PP_EVAL(ppaddr, nxt) do {		\
 	dJMPENV; /* not the global one */	\
 	int ret;				\
+	const I32 cxix_eval = cxstack_ix;	\
         PUTBACK;				\
 	JMPENV_PUSH(ret);			\
 	switch (ret) {				\
@@ -637,8 +638,12 @@ sub output_runtime {
 	    PL_op = ppaddr(aTHX);		\\';
     if ($PERL510) {
       # pp_leaveeval sets: retop = cx->blk_eval.retop
+      # Only of a new eval context: a failed eval or do FILE has none, and
+      # the top context is the one of the caller, as a loop with its my_op
+      # there. cx_poploop crashed with a for my loop since 5.38.
       print '
-	    cxstack[cxstack_ix].blk_eval.retop = Nullop; \\';
+	    if (cxstack_ix > cxix_eval)		\
+		cxstack[cxstack_ix].blk_eval.retop = Nullop; \\';
     } else {
       # up to 5.8 pp_entereval did set the retstack to next.
       # nullify that so that we can now exec the rest of this bblock.

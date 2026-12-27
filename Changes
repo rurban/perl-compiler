@@ -7,6 +7,10 @@
         * ByteLoader 0.14: the bytecode format has new instructions, for
           cperl extern subs, native classes, class field accessors and more.
           A .plc of 1.58_04 is not loaded by an older ByteLoader.
+        * CC: a failed eval "" or do FILE in a loop cleared the op of the loop
+          context, where the retop of a new eval context would be. A for my
+          loop crashed at its end since 5.38 (cx_poploop), next and redo
+          before.
         * Bytecode, ByteLoader: unicode names and hash keys. A glob or
           stash with a unicode name was created with the name of its bytes,
           a hash key and a constant hash key (5.44) lost the utf8 flag: new

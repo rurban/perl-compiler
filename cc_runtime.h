@@ -66,14 +66,20 @@
 /* Anyone using eval "" deserves this mess */
 #if PERL_VERSION > 9
 
+/* The retop of the new eval context is nulled, to run the eval here. A
+   failed eval or do FILE has none: then the top context is the one of
+   the caller, as of a loop, whose my_op is at the place of retop:
+   cx_poploop crashed with a for my loop since 5.38, next and redo before. */
 #define PP_EVAL(ppaddr, nxt) do {		\
 	int ret;				\
+	const I32 cxix_eval = cxstack_ix;	\
 	PUTBACK;				\
 	JMPENV_PUSH(ret);			\
 	switch (ret) {				\
 	case 0:					\
 	    PL_op = ppaddr(aTHX);		\
-            cxstack[cxstack_ix].blk_eval.retop = Nullop; \
+            if (cxstack_ix > cxix_eval)		\
+                cxstack[cxstack_ix].blk_eval.retop = Nullop; \
 	    if (PL_op != nxt) CALLRUNOPS(aTHX);	\
 	    JMPENV_POP;				\
 	    break;				\
