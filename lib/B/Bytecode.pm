@@ -465,7 +465,9 @@ sub B::GV::ix {
       asm "gp_io", $ioix if $ioix;
       asm "gp_cvgen", $gv->CVGEN if $gv->CVGEN;
       asm "gp_form",  $formix if $formix;
-      asm "gp_file",  pvix $gv->FILE;
+      # none after undef *glob
+      my $gvfile = $gv->FILE;
+      asm "gp_file",  pvix $gvfile if defined $gvfile and length $gvfile;
       asm "gp_line",  $gv->LINE if $gv->LINE;
       asm "formfeed", $svix if $name eq "main::\cL" and $] < 5.018;
     }
