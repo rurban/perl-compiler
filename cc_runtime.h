@@ -136,9 +136,11 @@ bc_ncmp(int lt, IV li, NV ln, int rt, IV ri, NV rn)
 	}				\
    } while (0)
 
+/* As pp_sassign: the taint of the statement does not go to the target with
+   an untainted source. The macro read a variable left of the function, not
+   its argument: SEGV with -T when that was not set (op/taint.t). */
 #define MAYBE_TAINT_SASSIGN_SRC(sv) \
-    if (PL_tainting && PL_tainted && (!SvGMAGICAL(left) || !SvSMAGICAL(left) || \
-        !((mg=mg_find(left, 't')) && mg->mg_len & 1)))\
+    if (PL_tainting && PL_tainted && !SvTAINTED(sv)) \
         TAINT_NOT
 
 /* As pp_preinc: only a plain IV is incremented inline. Not a tied or
