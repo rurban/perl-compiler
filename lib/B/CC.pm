@@ -5967,7 +5967,9 @@ sub pp_padsv {
       # state vars keep their value
       intro_lexical($ix) unless $private & $OPpPAD_STATE;
     }
-    elsif ( $private & OPpDEREF ) {
+    # also with LVINTRO: ++my $x->{foo}; died with Can't use an undefined
+    # value as a HASH reference (op/my.t)
+    if ( $private & OPpDEREF ) {
       # coverage: 18
       if ($] >= 5.015002) {
 	runtime(sprintf( "PL_curpad[%d] = Perl_vivify_ref(aTHX_ PL_curpad[%d], %d);",
