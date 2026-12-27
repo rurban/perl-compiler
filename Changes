@@ -18,6 +18,9 @@
           as ok() of t/test.pl, called a copy of the sub with its own closed
           over lexicals, or crashed the compiler: the gv op of such a call
           holds a reference to the sub since 5.22. Now its glob by name.
+        * Bytecode: a constant closure, sub () { $x }, a handle blessed into
+          a class without a fileno method, and a B::Concise with a developer
+          version under -w died in the compiler.
         * Bytecode: a shift without args was saved as a COP with a
           DEBUGGING perl and Opcodes: every sub with my $x = shift crashed.
         * C, CC: cperl extern subs (ffi), extern sub f() :symbol(), sub f()

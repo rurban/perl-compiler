@@ -173,7 +173,7 @@ sub op_flags($) {
 
 # This is also for -S commented assembler output
 sub sv_flags($;$) {
-  return '' if $quiet or $B::Concise::VERSION < 0.74;    # or ($] == 5.010);
+  return '' if $quiet;
   return '' unless $debug{Comment};
   return 'B::SPECIAL' if $_[0]->isa('B::SPECIAL');
   return 'B::PADLIST' if $_[0]->isa('B::PADLIST');
@@ -924,15 +924,13 @@ sub B::IO::bsave($$) {
   }
   # issue93: restore std handles
   if (!$PERL56) {
+    # not the method: the handle may be blessed into any class
     my $o = $io->object_2svref();
-    eval "require ".ref($o).";";
-    my $fd = $o->fileno();
-    # use IO::Handle ();
-    # my $fd = IO::Handle::fileno($o);
-    bwarn( "io ix=$ix perlio no fileno for ".ref($o) ) if $fd < 0;
+    my $fd = fileno($o);
+    bwarn( "io ix=$ix perlio no fileno for ".ref($o) ) if defined $fd and $fd < 0;
     my $i = 0;
     foreach (qw(stdin stdout stderr)) {
-      if ($io->IsSTD($_) or $fd == -$i) { # negative stdout = error
+      if ($io->IsSTD($_) or (defined $fd and $fd == -$i)) { # negative stdout = error
 	nice1 "-perlio_$_($fd)-";
 	# bwarn( "io $ix perlio_$_($fd)" );
 	asm "xio_flags",  $io->IoFLAGS;
@@ -971,7 +969,9 @@ sub B::CV::bsave($$) {
     $rootix  = $cv->ROOT->ix;
   }
   # TODO 5.14 will need CvGV_set to add backref magic
-  my $xsubanyix  = ($cv->CONST and !$PERL56) ? $cv->XSUBANY->ix : 0;
+  # Only a constant XSUB has its value there. The prototype of a constant
+  # closure, sub () { $x }, is CvCONST with its START in this union.
+  my $xsubanyix  = ($cv->CONST and !$PERL56 and $cv->XSUB) ? $cv->XSUBANY->ix : 0;
   my $muarg = mu_accessor($cv, $name_hek);
 
   $cv->B::PVMG::bsave($ix);
