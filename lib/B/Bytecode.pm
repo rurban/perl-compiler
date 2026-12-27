@@ -453,9 +453,12 @@ sub B::GV::ix {
       return $ix
         unless $desired || desired $gv;
       # the magical $1, $&, $$, $0, $! ... are created by gv_fetchpvx, and
-      # ${^PREMATCH}, ${^MATCH}, ${^POSTMATCH}: as saved scalars they were
-      # undef
-      $svix = $name =~ /^main::(?:\d+|[^\w\@:\x00-\x1f]|\cPREMATCH|\cMATCH|\cPOSTMATCH)\z/
+      # ${^PREMATCH}, ${^GLOBAL_PHASE} and the like: as saved scalars they
+      # were undef, or the value of compile-time
+      $svix = $name =~ /^main::(?:\d+|[^\w\@:\x00-\x1f]|\cPREMATCH|\cMATCH|\cPOSTMATCH
+                                 |\cGLOBAL_PHASE|\cCHILD_ERROR_NATIVE|\cLAST_FH|\cTAINT
+                                 |\cUNICODE|\cUTF8LOCALE|\cUTF8CACHE|\cSAFE_LOCALES
+                                 |\cENCODING|\cOPEN|\cWARNING_BITS)\z/x
         ? 0 : $gv->SV->ix;
       my $av = $gv->AV;
       # the magical @+, @- and @{^CAPTURE} are created by gv_fetchpvx
