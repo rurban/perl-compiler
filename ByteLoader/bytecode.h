@@ -236,9 +236,15 @@ static int bget_swab = 0;
 				    
 #define BSET_sv_refcnt_add(svrefcnt, arg)	svrefcnt += arg
 #define BSET_gp_refcnt_add(gprefcnt, arg)	gprefcnt += arg
+/* *alias = *glob; The count of the shared GP is the saved one, with the
+   alias. The own GP of the alias is freed. */
 #define BSET_gp_share(sv, arg) STMT_START {	\
-	gp_free((GV*)sv);			\
-	GvGP_set(sv, GvGP(arg));                \
+	if (GvGP((GV*)sv) != GvGP((GV*)arg)) {	\
+	    if (GvGP((GV*)sv))			\
+		GvGP((GV*)sv)->gp_refcnt = 1;	\
+	    gp_free((GV*)sv);			\
+	    GvGP_set(sv, GvGP((GV*)arg));	\
+	}					\
     } STMT_END
 
 /* New GV's are stored as HE+HEK, which is alloc'ed anew */ 

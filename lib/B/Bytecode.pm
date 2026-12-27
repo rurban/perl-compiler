@@ -429,6 +429,23 @@ sub B::GV::ix {
 
       asm "gp_refcnt", $gv->GvREFCNT;
       asm "load_glob", $ix if $name eq "CORE::GLOBAL::glob";
+      # *alias = *glob; with the sub of a file which is required again at
+      # load-time. That sub is not saved, the alias would have none:
+      # share the GP of the glob, which gets it, as BEGIN { *is = *main::is }
+      if ($PERL510 and $gv->can('EGV')) {
+        my $egv = $gv->EGV;
+        my $cv  = $gv->CV;
+        if ( $$egv and $$egv != $$gv and ref($egv) eq 'B::GV' and $egv->isGV_with_GP
+          and $egv->GP == $gv->GP
+          and $$cv and $cv->can('FILE') and !defined $files{ $cv->FILE } )
+        {
+          my $egvix = $egv->ix;
+          nice1 "-GP of *" . $egv->STASH->NAME . "::" . $egv->NAME . "-";
+          asm "ldsv", $varix = $ix unless $ix == $varix;
+          asm "gp_share", $egvix;
+          return $ix;
+        }
+      }
       return $ix
         unless $desired || desired $gv;
       # the magical $1, $&, $$, $0, $! ... are created by gv_fetchpvx
