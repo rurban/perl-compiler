@@ -192,8 +192,8 @@ without DEBUGGING on the first machine: it did not see the assertions.
 
 ## ByteLoader
 
-- [ ] Bump the bytecode format version: there are new instructions since
-      1.58_03.
+- [x] ByteLoader 0.14: the format version is bumped for the new
+      instructions since 1.58_03.
 
 ## B::CC
 
