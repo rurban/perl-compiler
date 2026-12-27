@@ -1006,6 +1006,11 @@ sub B::CV::bsave($$) {
   } else {
     $cvflags |= 0x400 if $] >= 5.013 and !$cv->MAGIC and $gvix;
   }
+  # cperl: the proto of multi subs or method combinations is an XSUB with
+  # its candidates in XSUBANY. Saved as stub, CVf_MULTI without CVf_ISXSUB,
+  # the first call rebuilds it from the stash: multi_rebuild [cperl #16]
+  $cvflags &= ~0x8
+    if $Config{usecperl} and ($cvflags & 0x1000008) == 0x1000008 and !$cv->CONST;
   asm "xcv_flags",       $cvflags;
   if ($gvix) {
     asm "xcv_gv",        $gvix;
