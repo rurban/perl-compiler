@@ -1013,6 +1013,13 @@ sub B::CV::bsave($$) {
     $startix = $cv->START->opwalk
       if $$cv == ${main_cv()} ? $] < 5.018 : ${$cv->ROOT};
     $rootix  = $cv->ROOT->ix;
+    # cperl: the signature op of a sub with signature, an op of its body.
+    # prototype(\&sub) is made from it, and the multi dispatch decodes the
+    # param types of the candidates from it [cperl #456]
+    if ($Config{usecperl} and $cv->CvFLAGS & 0x40000 and $cv->can('SIGOP')) { # CVf_HASSIG
+      my $sigop = $cv->SIGOP;
+      $sigopix = $sigop->ix if $sigop and $$sigop and $rootix;
+    }
   }
   # TODO 5.14 will need CvGV_set to add backref magic
   # Only a constant XSUB has its value there. The prototype of a constant
