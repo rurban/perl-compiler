@@ -5580,6 +5580,77 @@ sub logop_runtime {
 
 # state $x = ...: op_other initializes, op_next skips it
 sub pp_once { logop_runtime(@_) }
+
+# given/when, 5.10 - 5.40. A when which is false skips its block, to the op
+# after its leavewhen.
+sub pp_enterwhen {
+  my $op   = shift;
+  my $sym  = $op->save;
+  my $skip = $op->other->next;
+  default_pp($op);
+  reload_lexicals();
+  if ($$skip) {
+    unshift( @bblock_todo, $skip );
+    save_or_restore_lexical_state($$skip);
+    runtime( sprintf( "if (PL_op != (%s)->op_next) goto %s;", $sym, label($skip) ) );
+  }
+  else {
+    runtime( sprintf( "if (PL_op != (%s)->op_next) { PUTBACK; return NULL; }", $sym ) );
+  }
+  return $op->next;
+}
+
+# The op where a leavewhen or break continues: the leavegiven of its given,
+# or with $for the next op of its foreach loop. Searched lexically.
+sub topicalizer_leaveop {
+  my ( $op, $for ) = @_;
+  return undef unless $op->can('parent');
+  while ( $op = $op->parent and $$op ) {
+    my $name = $op->name;
+    return $op if $name eq 'leavegiven';
+    if ( $for and $name eq 'leaveloop' ) {
+      my $first = $op->first;
+      return $first->nextop if $$first and $first->name eq 'enteriter';
+    }
+  }
+  return undef;
+}
+
+# These never return their op_next. Without the jump the block of the given
+# after a when was run, and then its context popped twice (op/switch.t).
+# A topicalizer of a caller is left via the run-loop.
+sub givwhen_leave {
+  my ( $op, $target ) = @_;
+  default_pp($op);
+  if ( $target and $$target ) {
+    my $sym = $target->save;
+    push( @bblock_todo, $target );
+    save_or_restore_lexical_state($$target);
+    runtime( sprintf( "if (PL_op == %s) goto %s;", $sym, label($target) ) );
+  }
+  runtime( "PUTBACK;", "return PL_op;" );
+  $know_op = 0;
+  return $op->next;
+}
+
+sub pp_leavewhen { givwhen_leave( $_[0], topicalizer_leaveop( $_[0], 1 ) ) }
+sub pp_break     { givwhen_leave( $_[0], topicalizer_leaveop( $_[0], 0 ) ) }
+
+# continue leaves the when, to the op after its leavewhen
+sub pp_continue {
+  my $op = shift;
+  my $target;
+  if ( $op->can('parent') ) {
+    my $p = $op;
+    while ( $p = $p->parent and $$p ) {
+      next unless $p->name eq 'leavewhen';
+      $target = $p->next;
+      last;
+    }
+  }
+  return givwhen_leave( $op, $target );
+}
+
 # $a // $b: op_next if defined, else op_other
 sub pp_dor  { logop_runtime(@_) }
 

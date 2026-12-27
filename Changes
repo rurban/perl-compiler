@@ -57,6 +57,9 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: given/when: a false when skips its block, leavewhen, break and
+          continue jump to the leave op of their topicalizer. SEGV in
+          op/switch.t.
         * CC: the replacement code of s///e is run by the run-loop too, after
           a die caught by try/catch: SEGV in lib/builtin.t with 5.44.
         * ByteLoader: a BEGIN block which is run again sees $^H and %^H of
