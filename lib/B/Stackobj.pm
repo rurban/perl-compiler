@@ -62,6 +62,8 @@ sub confess {
 #
 
 my $runtime_callback = sub { confess "set_callback not yet called" };
+# Set while the left arg of += or -= is loaded: undef is 0 without a warning
+our $use_left;
 sub set_callback (&) { $runtime_callback = shift }
 sub runtime { &$runtime_callback(@_) }
 
@@ -311,6 +313,9 @@ sub B::Stackobj::Padsv::load_int {
   if ( $obj->{flags} & VALID_NUM ) {
     runtime("$obj->{iv} = $obj->{nv};");
   }
+  elsif ($use_left) {
+    runtime("$obj->{iv} = bc_iv_use_left(aTHX_ $obj->{sv});");
+  }
   elsif ( $obj->{type} == T_INT or $obj->{type} == T_NUM ) {
     runtime("$obj->{iv} = SvOK($obj->{sv}) ? SvIV($obj->{sv}) : 0;");
   }
@@ -331,6 +336,10 @@ sub B::Stackobj::Padsv::load_double {
   elsif ( $obj->{type} == T_INT or $obj->{type} == T_NUM ) {
     $obj->write_back;
     runtime("$obj->{nv} = SvOK($obj->{sv}) ? SvNV($obj->{sv}) : 0;");
+  }
+  elsif ($use_left) {
+    $obj->write_back;
+    runtime("$obj->{nv} = bc_nv_use_left(aTHX_ $obj->{sv});");
   }
   else {
     $obj->write_back;

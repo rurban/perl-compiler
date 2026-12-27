@@ -13,6 +13,30 @@
 #define DOOP(ppname) PUTBACK; PL_op = ppname(aTHX); SPAGAIN
 #define CCPP(s)   OP * s(pTHX)
 
+/* The left arg of += and -=: undef is 0 without a warning, as with USE_LEFT
+   in pp_add, pp_subtract, pp_i_add and pp_i_subtract. */
+#ifndef SvNV_nomg
+# define SvNV_nomg(sv) SvNV(sv)
+#endif
+#ifndef SvIV_nomg
+# define SvIV_nomg(sv) SvIV(sv)
+#endif
+#ifndef PERL_STATIC_INLINE
+# define PERL_STATIC_INLINE static
+#endif
+PERL_STATIC_INLINE NV
+bc_nv_use_left(pTHX_ SV *sv)
+{
+    SvGETMAGIC(sv);
+    return SvOK(sv) ? SvNV_nomg(sv) : 0.0;
+}
+PERL_STATIC_INLINE IV
+bc_iv_use_left(pTHX_ SV *sv)
+{
+    SvGETMAGIC(sv);
+    return SvOK(sv) ? SvIV_nomg(sv) : 0;
+}
+
 #define PP_LIST(g) do {			\
 	dMARK;				\
 	if (g != G_ARRAY) {		\

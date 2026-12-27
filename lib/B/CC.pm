@@ -954,6 +954,19 @@ sub valid_numeric { $_[0]->{flags} & ( VALID_INT | VALID_NUM ) }
 sub valid_str     { $_[0]->{flags} & VALID_STR }
 sub valid_sv      { $_[0]->{flags} & VALID_SV }
 
+# The left arg of $x += and $x -=, numeric or with $int as integer: undef is
+# 0 without a warning, as in perl (USE_LEFT). use warnings; $h{$k} += 1;
+# warned with Use of uninitialized value.
+sub top_use_left {
+  my $int = shift;
+  my $fn  = $int ? "bc_iv_use_left" : "bc_nv_use_left";
+  return "$fn(aTHX_ TOPs)" unless @stack;
+  my $obj = $stack[-1];
+  return "$fn(aTHX_ $obj->{sv})" if ref($obj) eq 'B::Stackobj::Aelem';
+  local $B::Stackobj::use_left = 1;
+  return $int ? $obj->as_int : $obj->as_numeric;
+}
+
 sub top_int     { @stack ? $stack[-1]->as_int     : "TOPi" }
 sub top_double  { @stack ? $stack[-1]->as_double  : "TOPn" }
 sub top_numeric { @stack ? $stack[-1]->as_numeric : "TOPn" }
@@ -6728,13 +6741,15 @@ sub int_binop {
     # the element of a native array, which was not pushed
     my $native = %native_pending && delete $native_pending{$$op};
     push @stack, $native if $native;
+    my $use_left = $op->name =~ /^i_(?:add|subtract)$/;
     if ( @stack >= 1 ) {
-      my $left = top_int();
+      my $left = $use_left ? top_use_left(1) : top_int();
       $stack[-1]->set_int( &$operator( $left, $right ), $unsigned );
     }
     else {
       my $sv_setxv = $unsigned ? 'sv_setuv' : 'sv_setiv';
-      runtime_store( sprintf( "$sv_setxv(TOPs, %s);", &$operator( "TOPi", $right ) ) );
+      runtime_store( sprintf( "$sv_setxv(TOPs, %s);",
+        &$operator( $use_left ? top_use_left(1) : "TOPi", $right ) ) );
     }
     native_void( $op, $native );
   }
@@ -6770,8 +6785,9 @@ sub numeric_binop {
     # the element of a native array, which was not pushed
     my $native = %native_pending && delete $native_pending{$$op};
     push @stack, $native if $native;
+    my $use_left = $op->name =~ /^(?:add|subtract)$/;
     if ( @stack >= 1 ) {
-      my $left = top_numeric();
+      my $left = $use_left ? top_use_left(0) : top_numeric();
       if ($force_int) {
         $stack[-1]->set_int( &$operator( $left, $right ) );
       }
@@ -6786,7 +6802,8 @@ sub numeric_binop {
         # with set magic: $_ *= 2 in for ($#a), a tied or substr lvalue
         runtime_store(
           sprintf(
-            "sv_setiv(TOPs, %s);", &$operator( "TOPi", $$rightruntime )
+            "sv_setiv(TOPs, %s);",
+            &$operator( $use_left ? top_use_left(1) : "TOPi", $$rightruntime )
           ),
           $opt_magic ? "SvSETMAGIC(TOPs);" : ()
         );
@@ -6796,7 +6813,8 @@ sub numeric_binop {
         runtime( sprintf( "$$rightruntime = %s;\t/* %s */", $right, $op->name ) );
         runtime_store(
           sprintf(
-            "sv_setnv(TOPs, %s);", &$operator( "TOPn", $$rightruntime )
+            "sv_setnv(TOPs, %s);",
+            &$operator( $use_left ? top_use_left(0) : "TOPn", $$rightruntime )
           ),
           $opt_magic ? "SvSETMAGIC(TOPs);" : ()
         );

@@ -57,6 +57,7 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: $x += and $x -= with an undef $x do not warn, as in perl.
         * CC: given/when: a false when skips its block, leavewhen, break and
           continue jump to the leave op of their topicalizer. SEGV in
           op/switch.t.
