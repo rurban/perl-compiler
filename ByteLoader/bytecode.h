@@ -721,10 +721,14 @@ EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
 #define BSET_data(dummy,arg)						\
     STMT_START {							\
 	GV *gv;								\
-	const char *pname = (arg == 'D') ?                              \
-          HvNAME(PL_curstash ? PL_curstash : PL_defstash)               \
+	/* P: the package of __DATA__, in the preceding newpv */		\
+	const char *pname = (arg == 'P' && bstate->bs_pv.pv)            \
+          ? bstate->bs_pv.pv : (arg == 'D')                             \
+          ? HvNAME(PL_curstash ? PL_curstash : PL_defstash)             \
           : "main";                                                     \
-	gv = gv_fetchpv(Perl_form(aTHX_ "%s::DATA", pname), GV_ADD, SVt_PVIO);\
+	const char *gvname = Perl_form(aTHX_ "%s::DATA", pname);	\
+	gv = gv_fetchpvn_flags(gvname, strlen(gvname),			\
+		GV_ADD|bl_name_utf8(gvname), SVt_PVIO);			\
 	GvMULTI_on(gv);							\
 	if (!GvIO(gv))							\
 	    GvIOp(gv) = newIO();					\

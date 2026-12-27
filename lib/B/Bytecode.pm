@@ -2347,7 +2347,31 @@ use ByteLoader '$ByteLoader::VERSION';
       no strict 'refs';
       nice "<DATA>";
       my $dh = $PERL56 ? *main::DATA : *{ defstash->NAME . "::DATA" };
-      unless ( eof $dh ) {
+      # package Name; ... __DATA__ is Name::DATA: of the last statement
+      my $datapkg;
+      if ( !$PERL56 and !defined fileno($dh) and ref(main_root) ne "B::NULL" ) {
+        my $last;
+        for ( my $op = main_root->first ; $$op ; $op = $op->sibling ) {
+          $op = $op->first if $op->name eq 'lineseq' and !$last;
+          $last = $op if $op->isa('B::COP');
+        }
+        my $pkg = $last ? $last->stashpv : undef;
+        if ( defined $pkg and $pkg ne 'main' and exists ${"$pkg\::"}{DATA}
+          and defined fileno( *{"$pkg\::DATA"} ) )
+        {
+          $datapkg = $pkg;
+          $dh      = *{"$pkg\::DATA"};
+        }
+      }
+      if ( defined $datapkg and !eof $dh ) {
+        local undef $/;
+        my $name = $datapkg;
+        utf8::encode($name) if utf8::is_utf8($name);
+        asm "newpv", pvstring $name;
+        asm "data", ord 'P';
+        print <$dh>;
+      }
+      elsif ( !eof $dh ) {
         local undef $/;
         asm "data", ord 'D' if !$PERL56;
         print <$dh>;
