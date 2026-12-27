@@ -1213,3 +1213,5 @@ __END__
 0   14	cop_hints_store	PL_op					svindex		x
 0   14	cop_hints_stx	PL_op					none		x
 0   14	cop_hints_copy	PL_op					svindex		x
+# pregcomp of a utf8 pattern
+0   10	pregcomp_utf8	PL_op				pvcontents	x

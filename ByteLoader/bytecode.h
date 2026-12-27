@@ -447,7 +447,7 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
       }									\
       if (arg) {							\
         REGEXP *bl_rx;							\
-        BL_REGCOMP(newSVpvn(arg, strlen(arg)), BL_PMFLAGS_RX(o), bl_rx); \
+        BL_REGCOMP(newSVpvn_flags(arg, strlen(arg), bl_pat_utf8), BL_PMFLAGS_RX(o), bl_rx); \
         PM_SETRE(cPMOPx(o), bl_rx);					\
       }									\
       bl_pm_once(aTHX_ cPMOPx(o));					\
@@ -517,7 +517,7 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
     STMT_START {					\
       if (arg) {					\
         REGEXP *bl_rx;					\
-        BL_REGCOMP(newSVpvn(arg, strlen(arg)), BL_PMFLAGS_RX(o), bl_rx); \
+        BL_REGCOMP(newSVpvn_flags(arg, strlen(arg), bl_pat_utf8), BL_PMFLAGS_RX(o), bl_rx); \
         PM_SETRE((PMOP*)(o), bl_rx);			\
       }							\
       bl_pm_once(aTHX_ (PMOP*)(o));			\
@@ -531,6 +531,15 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
     ((PMOP*)o)->op_pmregexp = arg   \
         ? CALLREGCOMP(aTHX_ arg, arg + bstate->bs_pv.cur, ((PMOP*)o)) : 0
 #endif
+
+/* A utf8 pattern is compiled as such: m/(?<name>abc)/ with a unicode name
+   died with Group name must start with a non-digit word character. */
+static U32 bl_pat_utf8 = 0;
+#define BSET_pregcomp_utf8(o, arg) STMT_START {	\
+	bl_pat_utf8 = SVf_UTF8;			\
+	BSET_pregcomp(o, arg);			\
+	bl_pat_utf8 = 0;			\
+    } STMT_END
 
 /* A match-once pattern, m?pat?, is registered with its stash, in the
    symtab magic as toke.c does it: for reset. Without this reset; did

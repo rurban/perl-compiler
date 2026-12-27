@@ -1709,7 +1709,7 @@ sub B::PMOP::bsave {
     }
     asm "op_code_list", $rtcodeix if $rtcodeix;
     asm "newpv", pvstring $pv;
-    asm "pregcomp";
+    asm( ( defined $pv and utf8::is_utf8($pv) ) ? "pregcomp_utf8" : "pregcomp" );
     # pregcomp does not set the extflags correctly, just the pmflags
     asm "op_reflags", $op->reflags if $pv; # so overwrite the extflags
   }
