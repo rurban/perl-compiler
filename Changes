@@ -57,6 +57,9 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: the dups of STDOUT and STDERR of a BEGIN block are restored as
+          with C, as the handles of Test2 (no test output with Test2::V0),
+          and the layers of use open ':std'.
         * CC: a compiled format returns the op after its write, also to the
           run-loop (op/goto.t), and to its top-of-form format.
         * CC: $x += and $x -= with an undef $x do not warn, as in perl.

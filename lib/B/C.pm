@@ -11389,13 +11389,7 @@ sub save_main_rest {
     $init->add(extern_phase_avs());
 
     save_context();
-    # #31: restore compile-time layers on the std handles, e.g. use open qw(:std :utf8)
-    # after dl_init, :encoding needs PerlIO::encoding
-    for my $h (qw(stdin stdout stderr)) {
-      next unless $std_layers{$h};
-      $init2->add(sprintf("PerlIO_apply_layers(aTHX_ PerlIO_%s(), NULL, %s);",
-                         $h, cstring($std_layers{$h})));
-    }
+    restore_std_layers();
     # warn "use_xsloader=$use_xsloader\n" if $verbose;
     # If XSLoader was forced later, e.g. in curpad, INIT or END block
     force_saving_xsloader() if $use_xsloader;
@@ -11523,6 +11517,31 @@ sub mark_skip {
   }
 }
 
+# The layers and files of the std handles at compile-time, before -o reopens
+# STDOUT. Also for B::CC.
+sub init_std_handles {
+  return if $] < 5.008;
+  no strict 'refs';
+  for my $h (qw(STDIN STDOUT STDERR)) {
+    my @l = PerlIO::get_layers(*{"main::$h"});
+    shift @l while @l and $l[0] =~ /^(unix|perlio|stdio)$/;
+    $std_layers{lc $h} = join(" ", map { ":$_" } @l) if @l;
+    # the device and inode, to detect its dups. no inode on windows
+    my @st = stat(*{"main::$h"});
+    $std_file{lc $h} = "$st[0]:$st[1]" if @st and $st[1];
+  }
+}
+
+# #31: restore the compile-time layers on the std handles, e.g. use open
+# qw(:std :utf8). After dl_init, :encoding needs PerlIO::encoding.
+sub restore_std_layers {
+  for my $h (qw(stdin stdout stderr)) {
+    next unless $std_layers{$h};
+    $init2->add(sprintf("PerlIO_apply_layers(aTHX_ PerlIO_%s(), NULL, %s);",
+                       $h, cstring($std_layers{$h})));
+  }
+}
+
 sub compile {
   my @options = @_;
   start_inc();
@@ -11530,17 +11549,7 @@ sub compile {
   $DB::single = 1 if defined &DB::DB;
   my ( $option, $opt, $arg );
   my @eval_at_startup;
-  if ($] >= 5.008) { # before -o reopens STDOUT
-    no strict 'refs';
-    for my $h (qw(STDIN STDOUT STDERR)) {
-      my @l = PerlIO::get_layers(*{"main::$h"});
-      shift @l while @l and $l[0] =~ /^(unix|perlio|stdio)$/;
-      $std_layers{lc $h} = join(" ", map { ":$_" } @l) if @l;
-      # the device and inode, to detect its dups. no inode on windows
-      my @st = stat(*{"main::$h"});
-      $std_file{lc $h} = "$st[0]:$st[1]" if @st and $st[1];
-    }
-  }
+  init_std_handles();
   $B::C::can_delete_pkg = 1;
   $B::C::save_sig = 1;
   $B::C::destruct = 1;

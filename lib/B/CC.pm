@@ -8348,6 +8348,7 @@ sub cc_main {
     # forbid run-time extends of curpad syms, names and INC
     warn "save context:\n" if $verbose;
     $init->add("/* save context */");
+    B::C::restore_std_layers();
     # as B::C::save_context: the -w and -T of the command-line or #! line
     $init->add( "/* honor -w */",
       sprintf "PL_dowarn = ( %s ) ? G_WARN_ON : G_WARN_OFF;", $^W );
@@ -8718,6 +8719,7 @@ OPTION:
 # -MO=CC entry point
 sub compile {
   my @options = @_;
+  B::C::init_std_handles();    # before -o reopens STDOUT
   @options = import(@options);
   B::C::start_inc();
 
