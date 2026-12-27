@@ -245,10 +245,12 @@ sub B::OP::ix($) {
       } elsif ($DEBUGGING) { # only needed when we want to check for new wrong BASEOP's
 	if (eval "require Opcodes;") {
 	  my $class = Opcodes::opclass($op->type);
-	  # Not the dynamic classes: PVOP_OR_SVOP, BASEOP_OR_UNOP, FILESTATOP,
-	  # LOOPEXOP. A shift without args is a BASEOP, B is right.
-	  if ($class > 0 and $class <= 10 and $class != 8) {
-	    my $classname = $optype[$class];
+	  # Only the static classes of opcode.pl, in its order, which is not
+	  # the one of @optype. Not the dynamic ones: PVOP_OR_SVOP (7),
+	  # BASEOP_OR_UNOP (10), FILESTATOP, LOOPEXOP. A shift without args is a
+	  # BASEOP, B is right: it was taken for a COP with a DEBUGGING perl.
+	  if ($class > 0 and $class < 7) {
+	    my $classname = (qw(OP UNOP BINOP LOGOP LISTOP PMOP SVOP))[$class];
             if ($classname) {
               my $name = $op->name;
               warn "Upgrading $name BASEOP to $classname...\n"  unless $quiet;
