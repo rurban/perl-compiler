@@ -423,7 +423,16 @@ sub B::GV::ix {
       my $stashix = $PERL510 && $gv->FLAGS & 0x00100000 ? $gv->SvSTASH->ix : 0;
       nice "[GV $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
-      asm "gv_fetchpvx", cstring $name;
+      # The tied %!, %+ and %- are made by the fetch of their glob as hash,
+      # which loads Errno or Tie::Hash::NamedCapture. Saved as they are
+      # their class was not loaded: $!{ENOENT} was false.
+      my $tiedhash = ($PERL510 and $name =~ /^main::[!+-]\z/ and ${ $gv->HV }) ? 1 : 0;
+      if ($tiedhash) {
+        asm "newpv", pvstring $name;
+        asm "gv_fetchpvn_flags", ( 1 << 7 ) | B::SVt_PVHV();    # GV_ADD
+      } else {
+        asm "gv_fetchpvx", cstring $name;
+      }
       asm "stsv", $tix if $PERL56;
       $svtab{$$gv} = $varix = $ix = $tix++;
       asm "sv_flags",  $gv->FLAGS, as_hex($gv->FLAGS);
@@ -466,7 +475,7 @@ sub B::GV::ix {
       # the magical @+, @- and @{^CAPTURE} are created by gv_fetchpvx
       $avix = ($$av and $av->MAGICAL and grep { $_->TYPE eq 'D' } $av->MAGIC)
         ? 0 : $av->ix;
-      $hvix = $gv->HV->ix;
+      $hvix = $tiedhash ? 0 : $gv->HV->ix;
 
       # XXX {{{{
       my $cv = $gv->CV;
