@@ -1727,7 +1727,9 @@ sub B::PADOP::bsave {
 sub B::PVOP::bsave {
   my ( $op, $ix ) = @_;
   $op->B::OP::bsave($ix);
-  return unless my $pv = $op->pv;
+  # goto ""; has an empty label, not none
+  my $pv = $op->pv;
+  return unless defined $pv and (length $pv or $op->name ne 'trans');
 
   if ( $op->name eq 'trans' ) {
     asm "op_pv_tr", join ',', length($pv) / 2, unpack( "s*", $pv );
