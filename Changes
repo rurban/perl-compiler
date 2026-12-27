@@ -57,6 +57,9 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: no Use of uninitialized value for a lexical which is loaded at
+          the join of two paths, when it is not in scope on one of them, as
+          with each failed test of Test::More 1.3 in Test2::Formatter::TAP.
         * CC: use integer; my $x = 4.5; $z = $x + 1; left $x as 4.
         * CC: the dups of STDOUT and STDERR of a BEGIN block are restored as
           with C, as the handles of Test2 (no test output with Test2::V0),

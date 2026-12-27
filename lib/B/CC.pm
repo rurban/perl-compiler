@@ -963,7 +963,7 @@ sub top_use_left {
   return "$fn(aTHX_ TOPs)" unless @stack;
   my $obj = $stack[-1];
   return "$fn(aTHX_ $obj->{sv})" if ref($obj) eq 'B::Stackobj::Aelem';
-  local $B::Stackobj::use_left = 1;
+  local $B::Stackobj::no_uninit = 1;
   return $int ? $obj->as_int : $obj->as_numeric;
 }
 
@@ -1032,6 +1032,9 @@ sub save_or_restore_lexical_state {
       next if ( $old_flags eq $lex->{flags} );
       # Load what was valid with the first path, and forget the rest. The SV
       # of a typed lexical is not valid on the first path, if not there.
+      # On this path the lexical may be not in scope, or not yet assigned:
+      # no Use of uninitialized value warning for its undef SV.
+      local $B::Stackobj::no_uninit = 1;
       $lex->write_back  if $old_flags & VALID_SV  and !( $lex->{flags} & VALID_SV );
       $lex->load_double if $old_flags & VALID_NUM and !( $lex->{flags} & VALID_NUM );
       $lex->load_int    if $old_flags & VALID_INT and !( $lex->{flags} & VALID_INT );

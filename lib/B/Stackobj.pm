@@ -62,8 +62,9 @@ sub confess {
 #
 
 my $runtime_callback = sub { confess "set_callback not yet called" };
-# Set while the left arg of += or -= is loaded: undef is 0 without a warning
-our $use_left;
+# Set while the left arg of += or -=, or a lexical at the join of two paths
+# is loaded: undef is 0 without a warning
+our $no_uninit;
 sub set_callback (&) { $runtime_callback = shift }
 sub runtime { &$runtime_callback(@_) }
 
@@ -311,13 +312,13 @@ sub B::Stackobj::Padsv::as_obj {
 sub B::Stackobj::Padsv::load_int {
   my $obj = shift;
   if ( $obj->{flags} & VALID_NUM ) {
-    runtime("$obj->{iv} = $obj->{nv};");
     # A pending store of the double first: write_back prefers the int, and
     # stored the truncated value. use integer; my $x = 4.5; $z = $x + 1;
     # left $x as 4 (lib/integer.t).
     $obj->write_back;
+    runtime("$obj->{iv} = $obj->{nv};");
   }
-  elsif ($use_left) {
+  elsif ($no_uninit) {
     runtime("$obj->{iv} = bc_iv_use_left(aTHX_ $obj->{sv});");
   }
   elsif ( $obj->{type} == T_INT or $obj->{type} == T_NUM ) {
@@ -341,7 +342,7 @@ sub B::Stackobj::Padsv::load_double {
     $obj->write_back;
     runtime("$obj->{nv} = SvOK($obj->{sv}) ? SvNV($obj->{sv}) : 0;");
   }
-  elsif ($use_left) {
+  elsif ($no_uninit) {
     $obj->write_back;
     runtime("$obj->{nv} = bc_nv_use_left(aTHX_ $obj->{sv});");
   }
