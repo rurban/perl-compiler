@@ -844,7 +844,10 @@ sub B::PVMG::domagic($$) {
   # Not the sv magic \0, and not the regdata D of @+ and @-, whose mg_obj
   # is no SV but the name. Their GVs create them.
   # Nor the backrefs <: rv_weaken adds them for each weak reference.
-  my @mglist = grep { ord($_->TYPE) and $_->TYPE ne 'D' and $_->TYPE ne '<' } $sv->MAGIC;
+  # Nor the call checker ] of a sub, a C function: an imported builtin
+  # function or a cperl macro. Loaded without it a string eval with a call
+  # of the sub crashed in newUNOP. So the call is checked as of any sub.
+  my @mglist = grep { ord($_->TYPE) and $_->TYPE !~ /^[D<\]]\z/ } $sv->MAGIC;
   my ( @mgix, @namix );
   for my $mg (@mglist) {
     push @mgix, $mg->OBJ->ix;
