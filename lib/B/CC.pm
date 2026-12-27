@@ -8040,6 +8040,11 @@ sub pp_last {
       }
     }
   }
+  else {
+    # last $label is a UNOP, with the label at run-time. It jumped out of
+    # the first loop of the function (op/loopctl.t).
+    return loopex_dynamic($op);
+  }
   default_pp($op);
   if ($cxstack[$cxix]->{lastop} and $cxstack[$cxix]->{lastop}->next) {
     my $lastop = $cxstack[$cxix]->{lastop}->next;

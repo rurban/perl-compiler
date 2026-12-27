@@ -57,6 +57,8 @@
           del_backref.
         * Bytecode: the tied %!, %+ and %- are made at load-time, with their
           class: $!{ENOENT} was false.
+        * CC: last $label with the label at run-time left the first loop of
+          the sub.
         * CC: panic: leaveloop, no cxstack with a loop which is not compiled
           as C loop, as for (1..10) after a list range of strings.
         * CC: compiles lib/overload.t (an overloaded UNIVERSAL), and
