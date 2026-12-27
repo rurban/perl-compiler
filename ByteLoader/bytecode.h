@@ -1357,6 +1357,19 @@ XS_EXTERNAL(injected_constructor); /* class.c */
  *       the perl opnum table and to define the converters.
  */
 
+/* cperl: the proto of multi subs is loaded as stub. pp_entersub rebuilds
+   its dispatcher at the first call, but not goto &multi, \&multi or
+   defined &multi. So at the end of the load. */
+#if defined(CvMULTIPROTO) && defined(multi_rebuild)
+# define BSET_xcv_multi_rebuild(cv) STMT_START {			\
+	if (SvTYPE((SV*)(cv)) == SVt_PVCV && CvMULTI((CV*)(cv))	\
+	    && !CvROOT((CV*)(cv)))					\
+	    (void)multi_rebuild((CV*)(cv));				\
+    } STMT_END
+#else
+# define BSET_xcv_multi_rebuild(cv) NOOP
+#endif
+
 /* cperl checks the script of a unicode name also at run-time, with
    Unicode::UCD. Loaded inside of an op, as pp_bless, the stack is moved
    under it: Can't bless non-reference value, or a crash [cperl #491]. */

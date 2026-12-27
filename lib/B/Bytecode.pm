@@ -70,7 +70,7 @@ my $PERL520 = ( $] >= 5.019002 );
 my $PERL522 = ( $] >= 5.021005 );
 my $DEBUGGING = ($Config{ccflags} =~ m/-DDEBUGGING/);
 our ($quiet, $includeall, $savebegins, $T_inhinc);
-my ( $varix, $opix, %debug, %walked, %files, %mainfile, @cloop, %oplisted, $fat_ops,
+my ( $varix, $opix, %debug, %walked, %files, %mainfile, @multi_protos, @cloop, %oplisted, $fat_ops,
      @readonly_stashes );
 my %strtab  = ( 0, 0 );
 my %svtab   = ( 0, 0 );
@@ -1052,8 +1052,10 @@ sub B::CV::bsave($$) {
   # cperl: the proto of multi subs or method combinations is an XSUB with
   # its candidates in XSUBANY. Saved as stub, CVf_MULTI without CVf_ISXSUB,
   # the first call rebuilds it from the stash: multi_rebuild [cperl #16]
-  $cvflags &= ~0x8
-    if $Config{usecperl} and ($cvflags & 0x1000008) == 0x1000008 and !$cv->CONST;
+  if ($Config{usecperl} and ($cvflags & 0x1000008) == 0x1000008 and !$cv->CONST) {
+    $cvflags &= ~0x8;
+    push @multi_protos, $ix;
+  }
   asm "xcv_flags",       $cvflags;
   if ($gvix) {
     asm "xcv_gv",        $gvix;
@@ -2363,6 +2365,11 @@ use ByteLoader '$ByteLoader::VERSION';
       asm "main_cv",    main_cv->ix;
       nice '<curpad>';
       asm "curpad",     ( comppadlist->ARRAY )[1]->ix;
+    }
+    # cperl: the dispatchers of the multi protos, with all candidates loaded
+    for my $ix (@multi_protos) {
+      asm "ldsv", $varix = $ix unless $ix == $varix;
+      asm "xcv_multi_rebuild";
     }
     # close the readonly stashes after all their GVs
     for (@readonly_stashes) {

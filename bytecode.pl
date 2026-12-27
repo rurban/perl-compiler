@@ -1221,3 +1221,6 @@ __END__
 # Load Unicode::UCD and its script table before the program runs: for the
 # script check of unicode names with cperl, which the parser had loaded.
 0   8	ucd_scripts	bstate->u.bs_sv				none		x
+# cperl: rebuild the dispatcher of a multi proto from its candidates, once
+# they are loaded
+0   22	xcv_multi_rebuild	bstate->u.bs_sv			none		x
