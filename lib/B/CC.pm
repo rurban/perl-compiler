@@ -7480,7 +7480,7 @@ sub goto_save_root {
   B::walkoptree_slow( $root, "save" );
   # cc cleared it, as it does not save the kids
   $init->add( sprintf( "(%s)->op_flags |= OPf_KIDS;", $root->save ) )
-    if $] >= 5.031 and $root->name =~ /^leavesub/;
+    if $] >= 5.031 and $root->name =~ /^leave(?:sub|write)/;
 }
 
 # coverage: 1-39, c_argv.t 2
@@ -8247,9 +8247,10 @@ sub cc {
     # because it will not get compiled if located in dead code.
     $root->save;
     # The kids of the root are not saved. Since 5.31.x cv_undef of a clone
-    # walks them with find_and_forget_pmops
+    # walks them with find_and_forget_pmops. Also of a format which
+    # closes over a lexical: each write clones it (comp/form_scope.t).
     $init->add( sprintf( "(%s)->op_flags &= ~OPf_KIDS;", $root->save ) )
-      if $] >= 5.031 and $root->name =~ /^leavesub/;
+      if $] >= 5.031 and $root->name =~ /^leave(?:sub|write)/;
     unshift @bblock_todo, ($start) if $$start;
   }
   else {
