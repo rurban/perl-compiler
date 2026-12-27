@@ -139,6 +139,20 @@ sub as_numeric {
   return $obj->{type} == T_INT ? $obj->as_int : $obj->as_double;
 }
 
+# 'i' or 'n' if the C value of the object is its value, an IV or an NV: a
+# typed lexical, a number constant, a bool, a native element, or the pending
+# result of an inlined op. '' for any SV: it may be a string, a UV, a
+# reference with overloading or magical, so its number needs a check.
+sub num_kind {
+  my $obj = shift;
+  my ( $type, $flags ) = ( $obj->{type}, $obj->{flags} );
+  return ''  if $flags & VALID_UNSIGNED;
+  return 'i' if $type == T_INT;
+  return 'n' if $type == T_NUM;
+  return ''  if $flags & VALID_SV or ref $obj ne 'B::Stackobj::Padsv';
+  return $flags & VALID_INT ? 'i' : $flags & VALID_NUM ? 'n' : '';
+}
+
 sub as_bool {
   my $obj = shift;
   if ( $obj->{flags} & VALID_INT ) {

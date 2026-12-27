@@ -37,6 +37,94 @@ bc_iv_use_left(pTHX_ SV *sv)
     return SvOK(sv) ? SvIV_nomg(sv) : 0;
 }
 
+/* Arithmetic on values which are not known to be numbers at compile-time.
+   An IV within the precision of an NV is exact as both. */
+#ifdef NV_PRESERVES_UV
+# define BC_NV_INT(n) ((n) > (NV)IV_MIN && (n) < (NV)IV_MAX)
+#else
+# define BC_NV_INT(n) ((n) > -(NV)((UV)1 << NV_PRESERVES_UV_BITS) \
+                       && (n) < (NV)((UV)1 << NV_PRESERVES_UV_BITS))
+#endif
+
+/* The number of a plain scalar: 1 with *iv, also for an integral NV as
+   SvIV_please does it, 0 with *nv. -1 for the perl op: a string, undef, a UV,
+   a reference, which may be overloaded, or a value with get magic. */
+PERL_STATIC_INLINE int
+bc_num(SV *sv, IV *iv, NV *nv)
+{
+    const U32 f = SvFLAGS(sv);
+    if (f & (SVf_ROK|SVs_GMG|SVf_IVisUV))
+        return -1;
+    if (f & SVf_IOK) {
+        *iv = SvIVX(sv);
+        return 1;
+    }
+    if (f & SVf_NOK) {
+        const NV n = SvNVX(sv);
+        if (BC_NV_INT(n)) {
+            const IV i = (IV)n;
+            if ((NV)i == n) {
+                *iv = i;
+                return 1;
+            }
+        }
+        *nv = n;
+        return 0;
+    }
+    return -1;
+}
+
+#if (defined(__GNUC__) && __GNUC__ >= 5) || defined(__clang__)
+# define BC_ADD_OVF(a, b, res) __builtin_add_overflow(a, b, res)
+# define BC_SUB_OVF(a, b, res) __builtin_sub_overflow(a, b, res)
+# define BC_MUL_OVF(a, b, res) __builtin_mul_overflow(a, b, res)
+#else
+# define BC_ADD_OVF(a, b, res) \
+    ((((b) > 0 && (a) > IV_MAX - (b)) || ((b) < 0 && (a) < IV_MIN - (b))) \
+     ? 1 : (*(res) = (a) + (b), 0))
+# define BC_SUB_OVF(a, b, res) \
+    ((((b) < 0 && (a) > IV_MAX + (b)) || ((b) > 0 && (a) < IV_MIN + (b))) \
+     ? 1 : (*(res) = (a) - (b), 0))
+/* only of two 32 bit values, else the perl op */
+# define BC_MUL_OVF(a, b, res) \
+    (((a) != (IV)(I32)(a) || (b) != (IV)(I32)(b)) \
+     ? 1 : (*(res) = (a) * (b), 0))
+#endif
+
+/* The operands as of bc_num, or of a C value: lt and rt are 1 for the IV, 0
+   for the NV. As the perl ops two integers give an integer. False with an
+   overflow, for the perl op: it has the UV or NV. */
+#define BC_ARITH(name, OVF, op)						\
+PERL_STATIC_INLINE bool							\
+name(pTHX_ SV *targ, int lt, IV li, NV ln, int rt, IV ri, NV rn)	\
+{									\
+    if (lt && rt) {							\
+        IV res;								\
+        if (OVF(li, ri, &res))						\
+            return FALSE;						\
+        sv_setiv(targ, res);						\
+    }									\
+    else								\
+        sv_setnv(targ, (lt ? (NV)li : ln) op (rt ? (NV)ri : rn));	\
+    return TRUE;							\
+}
+BC_ARITH(bc_add,      BC_ADD_OVF, +)
+BC_ARITH(bc_subtract, BC_SUB_OVF, -)
+BC_ARITH(bc_multiply, BC_MUL_OVF, *)
+
+/* -1, 0, 1 as <=>, or 2 with a NaN */
+PERL_STATIC_INLINE int
+bc_ncmp(int lt, IV li, NV ln, int rt, IV ri, NV rn)
+{
+    if (lt && rt)
+        return li < ri ? -1 : li > ri;
+    else {
+        const NV l = lt ? (NV)li : ln;
+        const NV r = rt ? (NV)ri : rn;
+        return l < r ? -1 : l > r ? 1 : l == r ? 0 : 2;
+    }
+}
+
 #define PP_LIST(g) do {			\
 	dMARK;				\
 	if (g != G_ARRAY) {		\
