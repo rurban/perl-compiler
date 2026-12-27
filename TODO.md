@@ -26,9 +26,15 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
   backtrace on a crash, `BT=n` frames. Output in `/tmp/ct1_*`, `/tmp/ctc_*`.
 - `reg.sh <544|c532> t/x.t ...`: one summary line per test of the dist.
 - `core.sh <builddir> <list>`: run a list of compiled core tests, with
-  `CDIR=CC-COMPILED`, `SUM=<summary>`, `LOGD=<logdir>`. Resumable. It
-  edits the known_errors file of the build dir, so start with one which
-  has only the COMPAT and SKIP entries.
+  `CDIR=CC-COMPILED`, `SUM=<summary>`, `LOGD=<logdir>`, `TMO=<seconds>`,
+  and for 5.44 `V=v5.44 COREPERL=<perl>`. Resumable. It edits the
+  known_errors file of the build dir, so start with one which has only the
+  COMPAT and SKIP entries. `azb.sh` copies the one of the repo over it:
+  save it before the next sync. Keep the lists in `/var/tmp/bcc`, `/tmp`
+  is cleared with a reboot. Run it in `systemd-run --user --scope -p
+  MemoryMax=8G -p OOMPolicy=continue`, 2 jobs for CC, 3 for C. Do not
+  export these variables in the shell: `ct1.sh` and `ctc.sh` read `V` and
+  `COREPERL` too.
 - `aztodo.pl <log> <tag>`, `azt.sh`, `azcls*.sh`, `cls*.sh`, `clstodo.pl`:
   the agentzh corpus runs and their TODO list.
 - `bench.sh`, `ccrun.sh`, `ct.sh`, `mk.sh`, `reg1.sh`: older variants.
@@ -161,8 +167,19 @@ without DEBUGGING on the first machine: it did not see the assertions.
 
 ## Core tests, perl 5.44 (`t/CORE/v5.44`)
 
-- [ ] Full run of `C-COMPILED`, fix the failures, write `known_errors`.
-- [ ] Full run of `CC-COMPILED`, same.
+- [x] Full run of `C-COMPILED` with `perl5.44.0-nt-nolto`: 511 of 540 pass,
+      `known_errors.txt` has 29 entries, 24 of them COMPAT (before: 137).
+      Fixed from it: `op/gv`, `comp/parser` (sub declarations as stash
+      scalars), `op/method` (the stash `main::::`), `op/const-optree`
+      (`CvMETHOD_on`).
+- [ ] `lib/overload`: tests out of sequence, found 5216 but expected 5215.
+- [ ] `op/coresubs` 3, 5, 11, 186, 901: inlinability of `CORE::__CLASS__`
+      and `CORE::__FILE__`.
+- [ ] `re/qr_gc` 1: `Regexp::DESTROY` of `my $rx = qr//` at scope exit. Not
+      reproduced without test.pl.
+- [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
+- [ ] Full run of `CC-COMPILED`, same. There is no `v5.44/CC-COMPILED`
+      directory yet.
 - [ ] Bytecode, same.
 
 ## agentzh port
