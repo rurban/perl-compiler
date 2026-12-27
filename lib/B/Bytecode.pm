@@ -1052,6 +1052,8 @@ sub B::CV::bsave($$) {
   # Nor for the sub of its glob: that reference is weak, a backref of the
   # glob which the ByteLoader adds. With the flag the glob was freed twice.
   my $gvcv = $gvix ? $cv->GV->CV : undef;
+  # and the format of its glob
+  $gvcv = $cv->GV->FORM if $gvix and ref($cv) eq 'B::FM';
   if ($gvcv and $$gvcv == $$cv and $] >= 5.017) {
     $cvflags &= ~0x400;
   } else {

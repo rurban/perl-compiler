@@ -385,8 +385,11 @@ bl_name_utf8(const char *name)
    the uncounted CVf_CVGV_RC of before the glob was freed twice. */
 PERL_STATIC_INLINE void
 bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
-    if (!cv || !gv || SvTYPE((SV*)cv) != SVt_PVCV || SvTYPE((SV*)gv) != SVt_PVGV
-        || !isGV_with_GP(gv) || !GvGP(gv) || GvCV(gv) != cv)
+    /* also a format: with the weak reference to the glob of a format in
+       a sub, cv_undef died with panic: del_backref, svp=0 */
+    if (!cv || !gv || (SvTYPE((SV*)cv) != SVt_PVCV && SvTYPE((SV*)cv) != SVt_PVFM)
+        || SvTYPE((SV*)gv) != SVt_PVGV || !isGV_with_GP(gv) || !GvGP(gv)
+        || (GvCV(gv) != cv && GvFORM(gv) != cv))
         return;
 # ifdef CvNAMED
     if (CvNAMED(cv))
@@ -405,12 +408,19 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
         GvCV_set(bstate->u.bs_sv, (CV*)arg);                            \
         bl_cvgv_weak(aTHX_ (CV*)arg, (GV*)bstate->u.bs_sv);             \
     } STMT_END
+# define BSET_gp_form(sv, arg)	STMT_START {                          \
+        GvFORM((GV*)bstate->u.bs_sv) = (CV*)arg;                        \
+        bl_cvgv_weak(aTHX_ (CV*)arg, (GV*)bstate->u.bs_sv);             \
+    } STMT_END
 #else
 # if PERL_VERSION > 13
 #  define BSET_xcv_gv(sv, arg)	((SvANY((CV*)bstate->u.bs_sv))->xcv_gv = (GV*)arg)
 # else
 #  define BSET_xcv_gv(sv, arg)	(*(SV**)&CvGV(bstate->u.bs_sv) = arg)
 # endif
+#endif
+#ifndef BSET_gp_form
+# define BSET_gp_form(sv, arg)	(*(SV**)&GvFORM(bstate->u.bs_sv) = arg)
 #endif
 #ifndef BSET_gp_cv
 # if PERL_VERSION > 13 || defined(GvCV_set)

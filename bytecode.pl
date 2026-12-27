@@ -1013,7 +1013,7 @@ __END__
 87 <9 	gp_file		GvFILE(bstate->u.bs_sv)			pvindex
 87 9 	gp_file		bstate->u.bs_sv				pvindex		x
 88 0 	gp_io		*(SV**)&GvIOp(bstate->u.bs_sv)		svindex
-89 0 	gp_form		*(SV**)&GvFORM(bstate->u.bs_sv)		svindex
+89 0 	gp_form		bstate->u.bs_sv				svindex		x
 90 0 	gp_cvgen	GvCVGEN(bstate->u.bs_sv)	        U32
 91 0 	gp_line		GvLINE(bstate->u.bs_sv)			line_t
 92 0 	gp_share	bstate->u.bs_sv				svindex		x

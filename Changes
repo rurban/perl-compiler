@@ -52,6 +52,9 @@
         * Bytecode: the method cache of a glob and the call checker magic of
           a sub are not saved. A string eval with a call of an imported
           builtin function crashed (5.36).
+        * Bytecode, ByteLoader: the glob of a format is a weak reference of
+          it, as of a sub. A format in a sub died when freed with panic:
+          del_backref.
         * ByteLoader: a constant sub is callable, &PI or \&PI: only its
           value was loaded, not its XSUB.
         * ByteLoader: only the regex flags of a PMOP for the regex compiler.
