@@ -35,6 +35,11 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
   MemoryMax=8G -p OOMPolicy=continue`, 2 jobs for CC, 3 for C. Do not
   export these variables in the shell: `ct1.sh` and `ctc.sh` read `V` and
   `COREPERL` too.
+- `corebc.pl <builddir> <perl> <vdir> <list> <summary>`: the core tests
+  with B::Bytecode and ByteLoader, one PASS or FAIL line per test, with
+  "(perl too)" if it fails the same way uncompiled. Resumable. Run it with
+  a perl which has TAP::Parser, as `perl5.44.0-nt-nolto`. `rb.sh` reads
+  `RRS` as `rr.sh`.
 - `aztodo.pl <log> <tag>`, `azt.sh`, `azcls*.sh`, `cls*.sh`, `clstodo.pl`:
   the agentzh corpus runs and their TODO list.
 - `bench.sh`, `ccrun.sh`, `ct.sh`, `mk.sh`, `reg1.sh`: older variants.
@@ -163,7 +168,27 @@ without DEBUGGING on the first machine: it did not see the assertions.
 
 ### Bytecode
 
-- [ ] Run the core tests with the Bytecode backend, and fix what shows up.
+First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
+With the fixes 368. There is no known_errors list for it yet, the summaries
+are `/var/tmp/bcc/coreBC/sum*.txt`.
+
+- [x] "Upgrading shift BASEOP to COP": every sub with `my $x = shift`
+      crashed with a DEBUGGING perl and Opcodes. `t/bytecode.t` 10 and 26.
+- [x] Unicode names of globs and stashes, unicode hash keys
+      (`hv_store_utf8`), utf8 shared hash key strings.
+- [x] `use base 'Class'` with a class of the compiled file: "Base class
+      package is empty". The packages named in a BEGIN block are saved
+      before it is run again.
+- [ ] 178 fail, 13 of them as with perl: 21 crash or die in the compiler
+      (`lib/DB`, `comp/use`, `lib/overload`, `io/crlf`, `lib/less`,
+      `op/blocks`, `op/const-optree`, `op/each`, `op/magic-27839`,
+      `re/substT`, `re/subst`, `op/dbm`, `lib/locale`, `op/anonconst`,
+      `op/override`, `re/anyof`, `op/taint`, `re/pat_advanced`, ...), 44
+      crash at run-time (`comp/parser`, `op/gv`, `op/pack`, `op/split`,
+      `op/pos`, `op/goto`, `op/signatures`, `op/class`, `re/pat_re_eval`,
+      ...), 75 end early or fail tests without a message.
+- [ ] A known_errors list and a `BC-COMPILED` directory with the template,
+      once the number is lower.
 
 ## Core tests, perl 5.44 (`t/CORE/v5.44`)
 
@@ -175,8 +200,8 @@ without DEBUGGING on the first machine: it did not see the assertions.
 - [ ] `lib/overload`: tests out of sequence, found 5216 but expected 5215.
 - [ ] `op/coresubs` 3, 5, 11, 186, 901: inlinability of `CORE::__CLASS__`
       and `CORE::__FILE__`.
-- [ ] `re/qr_gc` 1: `Regexp::DESTROY` of `my $rx = qr//` at scope exit. Not
-      reproduced without test.pl.
+- [x] `re/qr_gc`: the compiler made a Regexp object with every sub, which
+      a `Regexp::DESTROY` of the program counted.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
 - [ ] Full run of `CC-COMPILED`, same.
 - [ ] Bytecode, same.
