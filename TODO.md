@@ -109,14 +109,17 @@ without DEBUGGING on the first machine: it did not see the assertions.
 - [ ] The cost of the run-time checks. First numbers, 5.44 without LTO on
       the loaded machine, 20e6 iterations (`/var/tmp/bcc/bench`):
       `$x += $v * $dt; $v -= $x * $dt` with inferred nums: 0.25s as before
-      (perl 1.80s). The same untyped (`-O0`, or the lexicals passed to
-      printf, whose args are lvalues): 1.18s, before 0.65s. `$s += $i * 2 %
-      7; $s -= 3 if $s > 1000` at `-O2`: 0.68s, before 0.25s as doubles
-      (perl 2.07s): integers are not inferred anymore, they may overflow.
+      (perl 1.80s). The same untyped (the lexicals passed to printf, whose
+      args are lvalues): 0.96s, before 0.36s unsound. `$s += $i * 2 % 7;
+      $s -= 3 if $s > 1000` at `-O2`: 0.56s, before 0.25s as doubles (perl
+      2.07s): integers are not inferred anymore, they may overflow.
+      Done (02dcf8e3): the result SV of a checked op is a C variable, not
+      on the perl stack; the typed lexicals are written back and loaded
+      again only in the branch of the perl op.
       Ideas: a range analysis for `int` (loop counters, small constants);
-      keep the result SV of a checked op in a C variable instead of the
-      perl stack; write back and reload the typed lexicals only in the
-      branch of the perl op.
+      the left operand of `op=` from its lexical, not from the perl stack;
+      a lexical used as lvalue arg of printf or a sub is still typed, when
+      it is written back before and loaded after.
 - [x] `goto LABEL`: the optrees of all subs are saved completely.
       `comp/decl`, `op/lvref`, `op/rt119311`, `op/sort`, `uni/fold` pass.
 - [x] `op/goto` 12: `goto NOWHERE` recursed endlessly in `S_dofindlabel`:
