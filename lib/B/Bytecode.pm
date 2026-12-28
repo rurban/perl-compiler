@@ -560,10 +560,14 @@ sub B::GV::ix {
       $cvix = !$cvcache && $$cv && $cv->can('FILE') && defined $files{ $cv->FILE } ? $cv->ix : 0;
       # *alias = \&XS::sub; The CV is only a stub with the GV of the XSUB,
       # which pp_entersub calls, when its module is loaded.
-      if ( !$cvcache and !$cvix and $$cv and $cv->can('XSUB') and $cv->XSUB and !$cv->CONST ) {
+      # And *myabs = \&CORE::abs; a core sub which gv.c makes with the glob
+      # in CORE, saved with its ops.
+      if ( !$cvcache and !$cvix and $$cv and $cv->can('XSUB') and !$cv->CONST
+           and ( $cv->XSUB or $cv->FILE eq 'gv.c' ) ) {
         my $cvgv = $cv->GV;
         my $orig = eval { $cvgv->STASH->NAME . "::" . $cvgv->NAME };
-        $cvix = $cv->ix if defined $orig and $orig ne $name and $orig !~ /^__ANON__::/;
+        $cvix = $cv->ix if defined $orig and $orig ne $name and $orig !~ /^__ANON__::/
+          and ( $cv->XSUB or $orig =~ /^CORE::\w+\z/ );
       }
       my $form = $gv->FORM;
       $formix = $$form && $form->can('FILE') && defined $files{ $form->FILE } ? $form->ix : 0;
