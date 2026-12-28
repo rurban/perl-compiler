@@ -162,6 +162,8 @@
           number: ref \$h{k} of a tied hash was LVALUE, not SCALAR, with
           Attempt to free unreferenced scalar. And the index of the
           element of a tied array was 0.
+        * Bytecode: the utf8 cache magic of a string is not saved, the
+          length of a unicode string of a BEGIN block was 0 and its pos -1.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

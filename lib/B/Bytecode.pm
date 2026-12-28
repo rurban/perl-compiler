@@ -935,7 +935,9 @@ sub B::PVMG::domagic($$) {
   # Nor the call checker ] of a sub, a C function: an imported builtin
   # function or a cperl macro. Loaded without it a string eval with a call
   # of the sub crashed in newUNOP. So the call is checked as of any sub.
-  my @mglist = grep { ord($_->TYPE) and $_->TYPE !~ /^[D<\]]\z/ } $sv->MAGIC;
+  # Nor the utf8 cache w, its offsets are no string: it was loaded with
+  # the length 0 and the position -1 (panic: sv_len_utf8 cache with cperl).
+  my @mglist = grep { ord($_->TYPE) and $_->TYPE !~ /^[D<\]w]\z/ } $sv->MAGIC;
   my ( @mgix, @namix );
   for my $mg (@mglist) {
     push @mgix, $mg->OBJ->ix;
