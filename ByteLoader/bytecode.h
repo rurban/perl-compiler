@@ -1198,6 +1198,16 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
 	    CvLVALUE_on(GvCV((GV*)sv));					\
     } STMT_END
 
+/* cperl: the call checker of a macro, which runs it, is a C function. Its
+   magic is not saved, macro_install sets it again. */
+#ifdef CVf_MACRO
+#define BSET_xcv_macro(sv)						\
+    Perl_macro_install(aTHX_ (CV*)sv,					\
+		       newPADNAMEpvn(bstate->bs_pv.pv, bstate->bs_pv.cur))
+#else
+#define BSET_xcv_macro(sv)	NOOP
+#endif
+
 /* A saved @ISA: only its change enters the class into PL_isarev of its
    parents, by its set magic. Without, a method redefined at run-time in a
    parent was not seen by a class which had it cached. */

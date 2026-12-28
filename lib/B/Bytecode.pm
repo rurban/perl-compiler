@@ -1197,6 +1197,13 @@ sub B::CV::bsave($$) {
   #  asm "xcv_name_hek",  pvix "_";
   }
   asm "xcv_file",        pvix $cv->FILE if $cv->FILE;    # XXX AD
+  # cperl: the call checker of a macro runs it. A C function, its magic ]
+  # is not saved: a string eval called the macro as a sub (comp/macro.t)
+  if ($Config{usecperl} and $cvflags & 0x10000000    # CVf_MACRO
+      and grep { $_->TYPE eq ']' } $cv->MAGIC) {
+    asm "newpv", pvstring '&' . (defined $name_hek ? $name_hek : $cv->GV->NAME);
+    asm "xcv_macro";
+  }
   bsave_extern($cv) if $ffi;
 }
 
