@@ -354,9 +354,10 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 
 - [ ] Continue the port topic by topic, Bytecode first, then C.
 - [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
-      perl 5.44 at `2dee3188`: 125 pass, 161 TODO blocks fail, 39 of
-      the TODO blocks pass now. 252 crashed, a tied element reference of
-      type T: fixed, with 244.
+      At `2dee3188`: perl 5.44 125 pass, 161 TODO blocks fail; cperl 146
+      pass, 138 fail; 39 of the TODO blocks pass now with each. 252
+      crashed, a tied element reference of type T, 275 and 280 failed an
+      assertion of cperl, a qr object without mother_re: fixed, with 244.
 - [ ] `t/agentzh/bytecode.t`: 83 TODO blocks fail with 5.44, 78 with
       cperl at `b12ea035` (before 144 and 133). `dev/azwhy.pl` prints
       why. Fixed from it: glob copies as stash entries (322, 328-336,
@@ -395,11 +396,23 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       but slowly. As `entertry` with its own JMPENV.
 - [x] One PP_EVAL: the macro of `cc_runtime.h` for 5.10 and later was
       overridden by the one which `output_runtime` printed.
+- [x] `PL_curcop` in a basic block within a statement, as a branch of
+      `?:`, was the one of a statement before, or of the block which was
+      compiled before: `confess` and `Carp::longmess` had no args, `**
+      Incomplete caller override detected **` (`lib/inline` 73 with
+      cperl). Written before each jump and at the end of a block.
+- [x] cperl: the init of a `:const` variable or field (`lib/fields`), the
+      assignment to a folded `:const` lexical (`5 = 6;` in the C code).
 
 ## Before the release
 
 - [ ] Rerun `t/programs.t`, `t/bytecode.t` and `t/agentzh/bytecode.t` with
-      both perls after the last batches.
+      both perls after the last batches. All 143 `t/*.t` with perl 5.44
+      at `b12ea035` (`dev/txrel.sh 544`): 3144 pass, 4 files failed.
+      Fixed: `t/perlcc_m.t` 13 (the globs of a compiled module were
+      freed once too often), `t/issue201.t` (unused `targ` of dl_init),
+      `t/manifest.t` (order). `t/modules.t` timed out for Pod::Usage,
+      Pod::Simple and Pod::Perldoc at a load of 6: rerun it alone.
 - [ ] Benchmarks with the LTO perls, at a load below 2. Check that the
       FREETMPS, division and modulo changes of CC cost nothing measurable.
 - [ ] README: report the benchmarks. Tables without the `-nt-lto` suffix,
