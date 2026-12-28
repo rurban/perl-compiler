@@ -1247,6 +1247,8 @@ __END__
 0   10	xcv_macro	bstate->u.bs_sv				none		x
 # cperl: the pristine optree of an inlinable sub
 0   10	xcv_inline	bstate->u.bs_sv				opindex		x
+# cperl: the type of the value of an op, with its origin
+0   10	op_rettype	PL_op					U8		x
 # A saved @ISA: its set magic enters the class into PL_isarev of its
 # parents, for the method caches.
 0   10	isa_changed	bstate->u.bs_sv				none		x

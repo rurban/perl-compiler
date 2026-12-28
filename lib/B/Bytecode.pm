@@ -1490,6 +1490,10 @@ sub B::HV::bwalk {
 ######################################################
 
 my $op_custom = B::opnumber('custom');
+# cperl: the type of the value of an op with the origin of it: declared,
+# inferred or a hint, as of a multihint guard
+my $op_rettype = B::OP->can('rettype') ? 1 : 0;
+
 sub B::OP::bsave_thin {
   my ( $op, $ix ) = @_;
   bwarn( B::peekop($op), ", ix: $ix" ) if $debug{o};
@@ -1508,6 +1512,7 @@ sub B::OP::bsave_thin {
   # ex-scope of a regex code block, and for the names in warnings
   asm "op_targ",    $op->targ if $op->targ;
   asm "op_private", $op->private if $op->private;          # private concise flags?
+  asm "op_rettype", $op->rettype if $op_rettype and $op->rettype;
   if ($] >= 5.017 and $op->can('slabbed')) {
     # The ops are allocated by ByteLoader, which sets op_slabbed, from the
     # slab of the compiling CV or not. op_savefree and op_static are

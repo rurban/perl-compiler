@@ -1216,6 +1216,13 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
 #define BSET_xcv_inline(cv, arg)	NOOP
 #endif
 
+/* cperl: the type of the value of an op, with its origin */
+#ifdef OpRETTYPE
+#define BSET_op_rettype(o, arg)		((o)->op_rettype = (U8)(arg))
+#else
+#define BSET_op_rettype(o, arg)		NOOP
+#endif
+
 /* A saved @ISA: only its change enters the class into PL_isarev of its
    parents, by its set magic. Without, a method redefined at run-time in a
    parent was not seen by a class which had it cached. */

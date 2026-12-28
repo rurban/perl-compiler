@@ -147,6 +147,8 @@
         * Bytecode: the pristine optree of an inlinable cperl sub is saved:
           undef &name was ignored by its inlined calls. New instruction
           xcv_inline.
+        * Bytecode: op_rettype of cperl is saved, the type of the value of
+          an op with its origin. New instruction op_rettype.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the
