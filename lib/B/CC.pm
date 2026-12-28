@@ -7989,24 +7989,14 @@ sub pp_entereval { doeval(@_) }
 sub pp_dofile    { doeval(@_) }
 
 # coverage: 28
-#pp_require is protected by pp_entertry, so no protection for it.
-sub pp_require {
-  my $op = shift;
-  $curcop->write_back;
-  write_back_lexicals( REGISTER | TEMPORARY );
-  write_back_stack();
-  my $sym = doop($op);
-  # sometimes needs an additional check
-  my $ck_next = ${$op->next} ? "PL_op != ($sym)->op_next && " : "";
-  runtime("while ($ck_next PL_op != (OP*)0 ) {", #(test 28).
-          "  PL_op = (*PL_op->op_ppaddr)(aTHX);",
-          "  SPAGAIN;",
-          "}");
-  $know_op = 1;
-  invalidate_lexicals( REGISTER | TEMPORARY );
-  # B::C::check_require($op); # mark package
-  return $op->next;
-}
+# As an eval, with its own JMPENV and the retop of its context nulled.
+# Called via call_sv, as in a TIEHASH or a sort block, pp_require runs the
+# file in the run loop of docatch, which did not stop at the next op: it
+# ran the rest of the sub and of its callers with their ops, and the C code
+# then again, without their contexts. An assertion of pp_leavesub failed
+# for the require Cwd of File::Spec::Unix::_cwd, called by the TIEHASH of
+# DB_File (op/dbm.t with cperl).
+sub pp_require { doeval(@_) }
 
 # coverage: 32
 sub pp_entertry {
