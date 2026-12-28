@@ -218,14 +218,37 @@ bc_ncmp(int lt, IV li, NV ln, int rt, IV ri, NV rn)
     } while(0)
 #endif
 
-/* Anyone using eval "" deserves this mess */
-#if PERL_VERSION > 9
+/* Anyone using eval "" deserves this mess. Used by entereval and dofile.
 
-/* The retop of the new eval context is nulled, to run the eval here. A
+   The retop of the new eval context is nulled, to run the eval here. A
    failed eval or do FILE has none: then the top context is the one of
    the caller, as of a loop, whose my_op is at the place of retop:
-   cx_poploop crashed with a for my loop since 5.38, next and redo before. */
+   cx_poploop crashed with a for my loop since 5.38, next and redo before.
+   Up to 5.8 pp_entereval did set the retstack to next.
+
+   A die which is caught by an eval {} or try within the code of the eval
+   lands here, as it was entered with this env: its code is continued
+   here as in docatch. Passed on to the env of perl_run it was continued
+   in the main run-loop, which ended at the leaveeval without retop: the
+   program exited silently (lib/dumpvar.t, lib/utf8.t, op/coreamp.t).
+   Not the die of the eval itself while it is compiled, as of a use: its
+   retop is still the next op, which is continued in C. */
+#if PERL_VERSION >= 14
+# define BC_EVAL_RESTART (PL_restartop && PL_restartjmpenv == PL_top_env)
+# define BC_EVAL_RESTARTED PL_restartjmpenv = NULL
+#else
+# define BC_EVAL_RESTART 0
+# define BC_EVAL_RESTARTED NOOP
+#endif
+#if PERL_VERSION > 9
+# define BC_EVAL_NO_RETOP(cxix)			\
+	if (cxstack_ix > cxix)			\
+	    cxstack[cxstack_ix].blk_eval.retop = Nullop
+#else
+# define BC_EVAL_NO_RETOP(cxix)	PL_retstack[PL_retstack_ix - 1] = Nullop
+#endif
 #define PP_EVAL(ppaddr, nxt) do {		\
+	dJMPENV;				\
 	int ret;				\
 	const I32 cxix_eval = cxstack_ix;	\
 	PUTBACK;				\
@@ -233,21 +256,30 @@ bc_ncmp(int lt, IV li, NV ln, int rt, IV ri, NV rn)
 	switch (ret) {				\
 	case 0:					\
 	    PL_op = ppaddr(aTHX);		\
-            if (cxstack_ix > cxix_eval)		\
-                cxstack[cxstack_ix].blk_eval.retop = Nullop; \
+	    BC_EVAL_NO_RETOP(cxix_eval);	\
 	    if (PL_op != nxt) CALLRUNOPS(aTHX);	\
 	    JMPENV_POP;				\
 	    break;				\
 	case 1: JMPENV_POP; JMPENV_JUMP(1);	\
 	case 2: JMPENV_POP; JMPENV_JUMP(2);	\
 	case 3:					\
+	    if (BC_EVAL_RESTART && PL_restartop != nxt) { \
+		BC_EVAL_RESTARTED;		\
+		PL_op = PL_restartop;		\
+		PL_restartop = 0;		\
+		CALLRUNOPS(aTHX);		\
+		JMPENV_POP;			\
+		break;				\
+	    }					\
 	    JMPENV_POP;				\
-	    if (PL_restartop && PL_restartop != nxt)		\
+	    if (PL_restartop && PL_restartop != nxt) \
 		JMPENV_JUMP(3);			\
 	}					\
 	PL_op = nxt;				\
 	SPAGAIN;				\
     } while (0)
+
+#if PERL_VERSION > 9
 
 #define PP_ENTERTRY(label)  		\
 	STMT_START {                    \
@@ -261,30 +293,6 @@ bc_ncmp(int lt, IV li, NV ln, int rt, IV ri, NV rn)
 	} STMT_END
 
 #else /* 5.6 and 5.8 */
-
-#define PP_EVAL(ppaddr, nxt) do {		\
-	dJMPENV;				\
-	int ret;				\
-	PUTBACK;				\
-	JMPENV_PUSH(ret);			\
-	switch (ret) {				\
-	case 0:					\
-	    PL_op = ppaddr(aTHX);		\
-	    PL_retstack[PL_retstack_ix - 1] = Nullop;	\
-	    if (PL_op != nxt) CALLRUNOPS();		\
-	    JMPENV_POP;				\
-	    break;				\
-	case 1: JMPENV_POP; JMPENV_JUMP(1);	\
-	case 2: JMPENV_POP; JMPENV_JUMP(2);	\
-	case 3:					\
-	    JMPENV_POP;				\
-	    if (PL_restartop && PL_restartop != nxt)		\
-		JMPENV_JUMP(3);			\
-	}					\
-	PL_op = nxt;				\
-	SPAGAIN;				\
-    } while (0)
-
 
 #define PP_ENTERTRY(jmpbuf,label)  \
 	STMT_START {                    \
