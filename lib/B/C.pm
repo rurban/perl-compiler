@@ -9808,15 +9808,21 @@ sub walksymtable {
     next if ref($ref) and $sym =~ /^(?:BEGIN|INIT|CHECK|UNITCHECK|END)$/;
     if (ref($ref) eq 'SCALAR' and $method eq 'savecv' and $sym !~ /::$/) {
       my $package = $prefix eq '::' ? 'main::' : $prefix =~ /^(.+)::$/ ? $1 : 'main';
+      my $xs = grep { $_ eq $package or index($package, "$_\::") == 0 } @DynaLoader::dl_modules;
+      # decide on its package as the savecv of a glob does
+      should_save($package)
+        if !$module and !$xs and $package ne 'main' and !exists $include_package{$package};
       # not the constants of an XS module, its boot function creates them,
       # as IO does it for IO::Handle and IO::Seekable
       if (($package eq 'main' or $include_package{$package})
-          and !$extern_pkg{$package} and !skip_pkg($package)
-          and !grep { $_ eq $package or index($package, "$_\::") == 0 }
-                 @DynaLoader::dl_modules) {
+          and !$extern_pkg{$package} and !skip_pkg($package) and !$xs) {
         save_proxy_const($package, $sym, $ref);
         next;
       }
+      # Not included: do not upgrade it to a glob below either. With B::CC
+      # the first walk did so, and the walk which included its package
+      # saved a glob with a constant sub: gv_try_downgrade (op/gv.t 280)
+      next if !$module and !$xs;
     }
     # A sub declaration without a glob, sub name; or sub name($$); its stash
     # holds -1 or the prototype. \*name upgraded it to a glob, and the
