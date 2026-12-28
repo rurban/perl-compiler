@@ -8818,6 +8818,7 @@ sub cc_main {
   B::C::mark_pad_lexicals( $comppadlist[1] ) if $Config{usecperl} and $] >= 5.022002;
   B::C::count_begin_refs();
   B::C::fix_test2();
+  B::C::init_encode();
   my $curpad_nam  = $comppadlist[0]->save('curpad_name');
   my $curpad_sym  = $comppadlist[1]->save('curpad_syms');;
   # It is too late for the INIT blocks of a module

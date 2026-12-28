@@ -11218,6 +11218,20 @@ sub count_begin_refs {
   };
 }
 
+# Encode.pm defines its XS encodings when it is loaded: with onBOOT, which
+# calls define_encoding for each by name. Both again at init, the XS
+# objects are not saved. Without it only utf8 was known: encode("latin1",
+# ...) died with "Unknown encoding". Also for B::CC: use open OUT =>
+# ":encoding(cp1252)" could not find the encoding (io/layers.t), since
+# Encode.pm is in %INC and not loaded again at run-time.
+sub init_encode {
+  return unless $INC{'Encode.pm'} and defined &Encode::define_encoding and defined &Encode::onBOOT;
+  no strict 'refs';
+  mark_package( 'Encode', 1 );
+  svref_2object( \*{'Encode::define_encoding'} )->save;
+  $init2->add_eval('Encode::onBOOT() if defined &Encode::onBOOT;');
+}
+
 # The file of the main program, to save the subs which it defines in other
 # packages: by its first cop, not by the first saved cop of package main,
 # which is of a required file with B::CC (./test.pl: sub IO::Handle::self
@@ -11259,16 +11273,7 @@ sub save_main {
   set_curcv B::main_cv;
   seek( STDOUT, 0, 0 );    #exclude print statements in BEGIN{} into output
   binmode( STDOUT, ':utf8' ) unless $PERL56;
-  # Encode.pm defines its XS encodings when it is loaded: with onBOOT, which
-  # calls define_encoding for each by name. Both again at init, the XS
-  # objects are not saved. Without it only utf8 was known: encode("latin1",
-  # ...) died with "Unknown encoding".
-  if ( $INC{'Encode.pm'} and defined &Encode::define_encoding and defined &Encode::onBOOT ) {
-    no strict 'refs';
-    mark_package( 'Encode', 1 );
-    svref_2object( \*{'Encode::define_encoding'} )->save;
-    $init2->add_eval('Encode::onBOOT() if defined &Encode::onBOOT;');
-  }
+  init_encode();
 
   $verbose
     ? walkoptree_slow( main_root, "save" )
