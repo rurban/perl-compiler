@@ -137,7 +137,17 @@ without DEBUGGING on the first machine: it did not see the assertions.
       rv2gv was its own kid, a hack for 5.6.
 - [ ] `op/goto` with cperl: 98 "tied arg returning sub ref" (Can't find
       label 1), and an abort at the end in the `leavesub` of the lexical
-      sub `bar`, which is run by the main run loop.
+      sub `bar`, which is run by the main run loop. Before it a warning
+      of the DEBUGGING run loop: previous op null failed to extend arg
+      stack, at line 546.
+- [x] `op/dbm`, `op/coreamp`: an assertion of `pp_leavesub`. `require` in
+      a sub called via `call_sv` (TIEHASH of DB_File) ran the rest of
+      its callers in the run loop of docatch. As an eval now (`PP_EVAL`).
+      And Cwd was not booted for the XSUBs of File::Spec::Unix (C too).
+- [x] `lib/fields`: the init of a `:const` field. `lib/inline` 73:
+      `PL_curcop` in a branch of `?:`, see B::CC below. `op/sort` passes.
+- [ ] `lib/unroll`: 22 tests count the `enteriter` ops of a sub with B. A
+      CC sub has only its fake op: COMPAT.
 - [x] `op/alarm`: passes 5 of 5 since 6c6736e1, signals are checked after
       the inlined `and`, `or` and `unstack`. Now also after `nextstate`
       and `cond_expr`, for `op/sigsystem`.
@@ -151,14 +161,20 @@ without DEBUGGING on the first machine: it did not see the assertions.
 - [ ] `op/universal` 78-80: `UNIVERSAL::can(*STDOUT, "turn")` with `sub
       IO::Handle::turn {}` fails after `ok UNIVERSAL::can(23, "can")` of
       test.pl, lines 116-121. Not reproduced without test.pl.
-- [ ] `op/gv` 280, 281 "gv_downgrade". `op/method` 175, 198: cperl static
-      XS method call with `local *name` and after `delete $Class::{name}`
-      (the other 9 are fixed: the class of a method call was created).
+- [x] `op/gv` 280, 282 "gv_downgrade": a proxy constant of a package
+      which CC includes late was upgraded to a glob.
+- [ ] `op/method` 175, 198: cperl static XS method call with `local
+      *name` and after `delete $Class::{name}` (the other 9 are fixed:
+      the class of a method call was created).
 - [ ] A lexical kept in a C variable is written back only before a call.
       Magic runs perl code without one: `my $n; sub FETCH { $n++ }`,
       `$n = 0; ++$tied; print $n` prints 0. At all levels.
-- [ ] `comp/parser` 222: line number inside `qq/<newline>${...}/`.
-- [ ] `op/sort`: aborts (signal 134), before: 153 "sort sub refcnt".
+- [x] `comp/parser` 222: line number inside `qq/<newline>${...}/`. caller
+      finds the nulled nextstate of the inner block by the kids and
+      siblings of the statement (`closest_cop`): only the ops which are
+      run were saved. Now the whole optree, as with a `goto LABEL`.
+- [x] `op/sort`: aborted (signal 134), before: 153 "sort sub refcnt".
+      Passes in the harness with `b12ea035`.
 - [x] `op/switch`: given/when is compiled, `enterwhen`, `leavewhen`,
       `break` and `continue` jump.
 - [x] Fixed with the 5.44 run, also for cperl: the replacement code of

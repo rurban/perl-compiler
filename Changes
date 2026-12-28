@@ -202,6 +202,9 @@
           assertion or crash in pp_leavesub.
         * CC: enterxssub of cperl is compiled as entersub, the sub may be a
           perl sub at run-time.
+        * CC: the whole optree of each sub is saved, not only with a goto
+          LABEL: caller, warn and die find the line within a statement by
+          the nulled nextstate of an inner block, as in "\n${ f() }".
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

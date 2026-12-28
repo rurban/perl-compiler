@@ -8689,7 +8689,12 @@ sub cc {
       runtime( sprintf( "goto %s;", label($op) ) );
     }
   }
-  goto_save_root($root) if $goto_label;
+  # Always: caller, warn and die find the line of a nulled nextstate by
+  # the op_first and siblings from the statement to the running op
+  # (closest_cop), as in "\n${ f() }" or a block without ENTER. With only
+  # the ops which are run saved the line was the one of the statement
+  # (comp/parser.t 222).
+  goto_save_root($root);
   if ( $debug{timings} ) {
     warn sprintf( "Saving runtime at %s\n", timing_info );
   }
