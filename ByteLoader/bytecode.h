@@ -610,12 +610,43 @@ bl_pm_once(pTHX_ PMOP *pm)
 #endif
 
 /* A literal pattern with a code block, (?{ }) or (??{ }), is compiled again
-   from its source: allowed as with use re "eval", it is no run-time pattern. */
+   from its source: allowed as with use re "eval", it is no run-time pattern.
+   A \N{name} left in the pattern, as with m'\N{name}', is resolved by the
+   regex compiler with the charnames handler of %^H: pregcomp_hh gives the
+   one of its statement for the next pattern of the op. Such a pattern is
+   compiled at the end, when the module of the handler is loaded: until
+   then the op has a pattern which never matches, freed here. The handler
+   of a module is given by its name. */
+static HV *bl_pat_hh = NULL;
+static void
+bl_pregcomp_hh(pTHX_ PMOP *pm, HV *hh)
+{
+    REGEXP * const old = PM_GETRE(pm);
+    if (old)
+        ReREFCNT_dec(old);
+    bl_pat_hh = hh;
+    if (hh) {
+        SV ** const svp = hv_fetchs(hh, "charnames", 0);
+        if (svp && SvPOK(*svp) && !SvROK(*svp)) {
+            CV * const cv = get_cv(SvPVX_const(*svp), 0);
+            if (cv)
+                (void)hv_stores(hh, "charnames", newRV_inc((SV*)cv));
+        }
+    }
+}
+#define BSET_pregcomp_hh(o, arg)	bl_pregcomp_hh(aTHX_ cPMOPx(o), (HV*)(arg))
 #ifdef HINT_RE_EVAL
 # define BL_REGCOMP(pat, flags, rx) STMT_START {		\
 	const U32 bl_hints = PL_hints;				\
+	HV * const bl_hh = GvHV(PL_hintgv);			\
 	PL_hints |= HINT_RE_EVAL;				\
+	if (bl_pat_hh) {					\
+	    GvHV(PL_hintgv) = bl_pat_hh;			\
+	    PL_hints |= HINT_LOCALIZE_HH;			\
+	    bl_pat_hh = NULL;					\
+	}							\
 	rx = CALLREGCOMP(pat, flags);				\
+	GvHV(PL_hintgv) = bl_hh;				\
 	PL_hints = bl_hints;					\
     } STMT_END
 #else

@@ -70,7 +70,7 @@ my $PERL520 = ( $] >= 5.019002 );
 my $PERL522 = ( $] >= 5.021005 );
 my $DEBUGGING = ($Config{ccflags} =~ m/-DDEBUGGING/);
 our ($quiet, $includeall, $savebegins, $T_inhinc);
-my ( $varix, $opix, %debug, %walked, %files, %mainfile, @multi_protos, @cloop, %oplisted, $fat_ops,
+my ( $varix, $opix, %debug, %walked, %files, %mainfile, @multi_protos, @late_regcomp, @cloop, %oplisted, $fat_ops,
      @readonly_stashes );
 my %strtab  = ( 0, 0 );
 my %svtab   = ( 0, 0 );
@@ -1656,6 +1656,12 @@ sub B::PMOP::bsave {
     my $code_list = $op->code_list;
     $rtcodeix = $code_list->ix if $code_list and $$code_list;
   }
+  # the cop with the charnames handler for a \N{name} left in the pattern
+  my $late_cop;
+  if ( $PERL510 ) {
+    my $pv = $op->precomp;
+    $late_cop = charnames_cop($op) if defined $pv and $pv =~ /\\N\{(?!U\+)/;
+  }
   if ( $] >= 5.018 and $op->can('code_list') and defined $op->precomp
        and defined &B::RXf_EVAL_SEEN and $op->reflags & B::RXf_EVAL_SEEN() )
   {
@@ -1766,11 +1772,116 @@ sub B::PMOP::bsave {
       return;
     }
     asm "op_code_list", $rtcodeix if $rtcodeix;
+    if ($late_cop) {
+      # until late_regcomp a pattern which never matches
+      asm "newpv", pvstring "(?!)";
+      asm "pregcomp";
+      push @late_regcomp, [ $ix, $late_cop, $pv, $op->reflags ];
+      return;
+    }
     asm "newpv", pvstring $pv;
     asm( ( defined $pv and utf8::is_utf8($pv) ) ? "pregcomp_utf8" : "pregcomp" );
     # pregcomp does not set the extflags correctly, just the pmflags
     asm "op_reflags", $op->reflags if $pv; # so overwrite the extflags
   }
+}
+
+# The cop of the statement of an op: the last one before it among its
+# siblings, or among the ones of its parents.
+sub op_cop {
+  my $op = shift;
+  return unless $op->can('parent');
+  while ($$op) {
+    my $parent = $op->parent;
+    return unless $parent and $$parent and $parent->can('first');
+    my $cop;
+    for ( my $kid = $parent->first; $$kid and $$kid != $$op; $kid = $kid->sibling ) {
+      $cop = $kid if $kid->isa('B::COP');
+    }
+    return $cop if $cop;
+    $op = $parent;
+  }
+  return;
+}
+
+# A \N{name} left in a pattern, as with m'\N{name}', is resolved by the
+# regex compiler with the charnames handler of %^H: the one of the hints
+# of the cop of the pattern, if it has one.
+sub charnames_cop {
+  my $cop = op_cop(shift) or return;
+  return unless $] >= 5.014 and $cop->can('hints_hash');
+  my $rhe = $cop->hints_hash;
+  return unless $rhe and $$rhe and $rhe->can('HASH');
+  my $handler = $rhe->HASH->{charnames};
+  return ( defined $handler and $handler =~ /^CODE\(0x[0-9a-f]+\)\z/ ) ? $cop : undef;
+}
+
+# Such a pattern is compiled after everything else is loaded: the handler
+# is a sub of _charnames.pm or of another module, which the BEGIN block of
+# its use loads, for a pattern in a sub after the ops of the sub.
+sub late_regcomp {
+  while ( my $late = shift @late_regcomp ) {
+    my ( $ix, $cop, $pv, $reflags ) = @$late;
+    my $hhix = charnames_hints($cop) || 0;
+    asm "ldop", $opix = $ix unless $ix == $opix;
+    asm "pregcomp_hh", $hhix;
+    asm "newpv", pvstring $pv;
+    asm( utf8::is_utf8($pv) ? "pregcomp_utf8" : "pregcomp" );
+    asm "op_reflags", $reflags;
+  }
+}
+
+# Returns the index of a %^H with the charnames hints of a cop. There the
+# handler is only the string CODE(0x...): find the sub with this address, a
+# closure is gone. The sub of a file which is not compiled is fetched by
+# its name: the pattern calls the one which the program has loaded, with
+# its state, not a copy.
+my @charnames_keep;
+sub charnames_hints {
+  my $cop = shift;
+  my $hints = $cop->hints_hash->HASH;
+  my $handler = $hints->{charnames} or return;
+  $handler =~ /^CODE\(0x([0-9a-f]+)\)\z/ or return;
+  my $addr = hex $1;
+  my ( $code, $codename, %seen );
+  my @todo = ( '_charnames::', 'main::' );
+  no strict 'refs';
+PKG: while ( defined( my $pkg = shift @todo ) ) {
+    next if $seen{$pkg}++;
+    my $stash = \%{$pkg};
+    for my $name ( keys %$stash ) {
+      if ( $name =~ /::\z/ ) {
+        push @todo, ( $pkg eq 'main::' ? '' : $pkg ) . $name if $name ne 'main::';
+        next;
+      }
+      my $entry = $stash->{$name};
+      my $cv = ref \$entry eq 'GLOB' ? *{$entry}{CODE} : ref $entry eq 'CODE' ? $entry : undef;
+      if ( $cv and 0 + $cv == $addr ) { $code = $cv; $codename = $pkg . $name; last PKG }
+    }
+  }
+  return unless $code;
+  my $cvo = B::svref_2object($code);
+  my %hh = ( charnames => ( $cvo->can('FILE') and !$files{ $cvo->FILE } ) ? $codename : $code );
+  # _charnames keeps its aliases as hashes in %^H, and for the run-time
+  # also stringified: only these strings are in the hints of the cop.
+  my %stringified = ( charnames_name_aliases => 'charnames_stringified_names',
+                      charnames_ord_aliases  => 'charnames_stringified_ords',
+                      charnames_inverse_ords => 'charnames_stringified_inverse_ords' );
+  for my $key ( grep { /^charnames./ } keys %$hints ) {
+    my $val = $hints->{$key};
+    next unless defined $val;
+    if ( $val =~ /^[A-Z]+\(0x[0-9a-f]+\)\z/ ) {
+      my $str = $stringified{$key} or next;
+      my @kv = split /,/, defined $hints->{$str} ? $hints->{$str} : '';
+      pop @kv if @kv % 2;
+      $hh{$key} = {@kv};
+    }
+    else {
+      $hh{$key} = $val;
+    }
+  }
+  push @charnames_keep, \%hh;    # keeps its address, as its index
+  return B::svref_2object( \%hh )->ix;
 }
 
 # Since 5.22 the gv op of a call holds a reference to its sub, if the stash
@@ -2409,6 +2520,7 @@ use ByteLoader '$ByteLoader::VERSION';
       nice '<curpad>';
       asm "curpad",     ( comppadlist->ARRAY )[1]->ix;
     }
+    late_regcomp();
     # cperl: the dispatchers of the multi protos, with all candidates loaded
     for my $ix (@multi_protos) {
       asm "ldsv", $varix = $ix unless $ix == $varix;
