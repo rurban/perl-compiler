@@ -2647,6 +2647,14 @@ use ByteLoader '$ByteLoader::VERSION';
         asm "signal", cstring $sig;
       }
     }
+    # cperl: the scripts of the unicode identifiers of the program, the
+    # first one seen and the ones of use utf8 'Script'. A string eval
+    # checks its identifiers against them: without any, each was valid.
+    if ( $Config{usecperl} and !$module ) {
+      no strict 'refs';
+      B::svref_2object( \*{"utf8::SCRIPTS"} )->ix(1)
+        if grep { !/^(?:Common|Inherited|Latin)\z/ } keys %{"utf8::SCRIPTS"};
+    }
     save_init_end;
 
     unless ($module) {
