@@ -558,6 +558,12 @@ sub B::GV::ix {
       my $cvcache = $gv->CVGEN ? 1 : 0;
       # a freed CV is a B::NULL
       $cvix = !$cvcache && $$cv && $cv->can('FILE') && defined $files{ $cv->FILE } ? $cv->ix : 0;
+      # my sub f { } BEGIN { *alias = \&f } The sub in the pad is empty, in
+      # no file, until introcv gives it the body of its prototype: the
+      # glob has the same one.
+      $cvix = $cv->ix
+        if !$cvcache and !$cvix and $$cv and $cv->can('CvFLAGS') and $PERL522
+        and $cv->CvFLAGS & 0x10000 and !$cv->XSUB and !${ $cv->ROOT }; # CVf_LEXICAL
       # *alias = \&XS::sub; The CV is only a stub with the GV of the XSUB,
       # which pp_entersub calls, when its module is loaded.
       # And *myabs = \&CORE::abs; a core sub which gv.c makes with the glob

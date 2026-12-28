@@ -171,6 +171,8 @@
         * Bytecode: a boolean of a BEGIN block stays one for
           builtin::is_bool, our $b; BEGIN { $b = (1 == 1) }. New instruction
           sv_bool.
+        * Bytecode: the glob alias of a lexical sub, my sub f { } BEGIN {
+          *alias = \&f }, has the sub of the pad: Undefined subroutine.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the
