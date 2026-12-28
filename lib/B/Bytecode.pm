@@ -981,11 +981,35 @@ sub B::BM::bsave($$) {
   asm "xbm_rare",     $sv->RARE;
 }
 
+# True for an in-memory handle. Via a glob: PerlIO::get_layers of cperl
+# 5.32 returns nothing for the reference to an IO.
+sub io_is_scalar {
+  my $o = shift;
+  local *B::Bytecode::IO_TMP;
+  *B::Bytecode::IO_TMP = $o;
+  return scalar grep { $_ eq 'scalar' } PerlIO::get_layers(*B::Bytecode::IO_TMP);
+}
+
+my @io_text;
 sub B::IO::bsave($$) {
   my ( $io, $ix ) = @_;
   my $topix    = $io->TOP_GV->ix;
   my $fmtix    = $io->FMT_GV->ix;
   my $bottomix = $io->BOTTOM_GV->ix;
+  # not the method: the handle may be blessed into any class
+  my $o  = $PERL56 ? undef : $io->object_2svref();
+  my $fd = $PERL56 ? undef : fileno($o);
+  # An in-memory handle to read from, BEGIN { open $fh, '<', \$text }, is
+  # opened again on the rest of its text. The variable is not known.
+  my $textix;
+  if ( $PERL510 and defined $fd and $fd == -1 and $io->IoTYPE eq '<' and io_is_scalar($o) ) {
+    my $pos  = tell($o);
+    my $rest = do { local $/; readline($o) };
+    seek( $o, $pos, 0 );
+    $rest = '' unless defined $rest;
+    push @io_text, \( my $rv = \$rest );    # kept: the index is cached by address
+    $textix = B::svref_2object( $io_text[-1] )->ix;
+  }
   $io->B::PVMG::bsave($ix);
   asm "xio_lines",       $io->LINES;
   asm "xio_page",        $io->PAGE;
@@ -1003,17 +1027,24 @@ sub B::IO::bsave($$) {
     asm "xio_flags",       $io->IoFLAGS;
   } else {
     # XXX IOf_NOLINE off was added with 5.8, but not used (?)
-    asm "xio_flags", ord($io->IoFLAGS) & ~32;		# XXX IOf_NOLINE 32
+    # IoFLAGS is a number since 5.10: its ord was 48 for 0, IOf_UNTAINT, and
+    # 51 for 32, with IOf_ARGV: the handle was closed at eof.
+    my $ioflags = $io->IoFLAGS;
+    $ioflags = ord $ioflags unless $PERL510;
+    asm "xio_flags", $ioflags & ~32;			# XXX IOf_NOLINE 32
   }
   # issue93: restore std handles
-  if (!$PERL56) {
-    # not the method: the handle may be blessed into any class
-    my $o = $io->object_2svref();
-    my $fd = fileno($o);
+  if ($textix) {
+    asm "xio_scalar", $textix;
+  }
+  elsif (!$PERL56) {
     bwarn( "io ix=$ix perlio no fileno for ".ref($o) ) if defined $fd and $fd < 0;
     my $i = 0;
     foreach (qw(stdin stdout stderr)) {
-      if ($io->IsSTD($_) or (defined $fd and $fd == -$i)) { # negative stdout = error
+      # A handle without fd is taken as stdout. But not one to read from:
+      # a readline from it set the error flag of STDOUT, and the next
+      # print of an integer stopped after it.
+      if ($io->IsSTD($_) or (defined $fd and $fd == -$i and !($i and $io->IoTYPE eq '<'))) {
 	nice1 "-perlio_$_($fd)-";
 	# bwarn( "io $ix perlio_$_($fd)" );
 	asm "xio_flags",  $io->IoFLAGS;

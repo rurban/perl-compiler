@@ -98,6 +98,11 @@
           compiled in the package of its statement, not in main: Unknown
           user-defined property name \p{main::IsProperty}. New instruction
           pregcomp_stash.
+        * C, CC, Bytecode: an in-memory handle to read from, opened in a
+          BEGIN block, is opened again on the rest of its text. It was
+          STDOUT: a readline from it set the error flag of STDOUT, and the
+          next print of an integer stopped after it. New instruction
+          xio_scalar.
         * CC: two pseudo-registers of one kind at the same time were the
           same C variable, when one was used before: ($n != 3) + ($n == 3)
           with a typed $n compared b0 with b0. Without one before, the

@@ -1233,6 +1233,9 @@ __END__
 # The package of the next pregcomp, if not main: a user-defined property
 # \p{IsMine} is a sub of the package of the pattern.
 0   14	pregcomp_stash	PL_op					svindex		x
+# An in-memory handle to read from, BEGIN { open $fh, '<', \$text }: opened
+# again on the reference to its text.
+0   8	xio_scalar	bstate->u.bs_sv				svindex		x
 # The %^H for the next pregcomp of this op, with the charnames handler of
 # the statement: for a \N{name} left in the pattern, as with m'\N{name}'.
 # At the end, it replaces the first pattern of the op.

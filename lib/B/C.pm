@@ -7592,6 +7592,16 @@ sub B::IO::save_data {
   }
 }
 
+# True for an in-memory handle. Via a glob: PerlIO::get_layers of cperl
+# 5.32 returns nothing for the reference to an IO.
+sub io_is_scalar {
+  my $o = shift;
+  local *B::C::IO_TMP;
+  *B::C::IO_TMP = $o;
+  return scalar grep { $_ eq 'scalar' } PerlIO::get_layers(*B::C::IO_TMP);
+}
+
+my @io_text;
 sub B::IO::save {
   my ($io, $fullname, $is_DATA) = @_;
   my $sym = objsym($io);
@@ -7718,12 +7728,19 @@ sub B::IO::save {
     my $o = $io->object_2svref();
     # the IO may be blessed into any class (overload.t: refsgalore), not just IO::File
     my $fd = CORE::fileno($o);
-    my $i = 0;
+    # A handle without fd is taken as stdout, as before: with -q STDOUT is
+    # no file while the BEGIN blocks run. But not one to read from, BEGIN {
+    # open $fh, '<', \$text }: a readline from it set the error flag of
+    # STDOUT, and the next print of an integer stopped after it
+    # (lib/overload.t: "1ok 5215").
+    my $nofd_out = (defined($fd) and $fd == -1 and $io->IoTYPE ne '<');
     foreach (qw(stdin stdout stderr)) {
-      if ($io->IsSTD($_) or (defined($fd) and $fd == -$i)) {
+      if ($io->IsSTD($_)
+          or ($_ eq 'stdin' and defined($fd) and $fd == 0)
+          or ($_ eq 'stdout' and $nofd_out))
+      {
 	$perlio_func = $_;
       }
-      $i++;
     }
     if ($perlio_func) {
       $init->add("IoIFP(${sym}) = IoOFP(${sym}) = PerlIO_${perlio_func}();");
@@ -7778,6 +7795,28 @@ sub B::IO::save {
           $init->add(sprintf( "%sIoIFP(%s) = IoOFP(%s) = PerlIO_fdopen(%d, %s);%s",
                               $fd<3?'':'/*', $sym, $sym, $fd, cstring($mode), $fd<3?'':'*/'));
         }
+      }
+      elsif ($iotype eq '<' and defined $fd and $fd < 0 and io_is_scalar($o)) {
+        # An in-memory handle, BEGIN { open $fh, '<', \$text }: opened again
+        # on the rest of its text. The variable is not known.
+        my $pos = tell($o);
+        my $rest = do { local $/; readline($o) };
+        seek($o, $pos, 0);
+        $rest = '' unless defined $rest;
+        # kept: the symbols are cached by address
+        push @io_text, \( my $rv = \$rest );
+        my $ref = svref_2object( $io_text[-1] )->save;
+        # one line: an init section is only split between its lines
+        $init2->add("{ SV *bc_text = (SV*)$ref; IoIFP($sym) = IoOFP($sym) = "
+                    . "PerlIO_openn(aTHX_ NULL, \"r\", -1, 0, 0, NULL, 1, &bc_text); }");
+        $use_xsloader = 1; # layers are not detected as XSUB CV, so force it
+        require PerlIO unless $savINC{'PerlIO.pm'};
+        require PerlIO::scalar unless $savINC{'PerlIO/scalar.pm'};
+        mark_package("PerlIO", 1);
+        $curINC{'PerlIO.pm'} = $INC{'PerlIO.pm'};
+        mark_package("PerlIO::scalar", 1);
+        $curINC{'PerlIO/scalar.pm'} = $INC{'PerlIO/scalar.pm'};
+        $xsub{'PerlIO::scalar'} = 'Dynamic-'.$INC{'PerlIO/scalar.pm'}; # force dl_init boot
       }
       elsif ($iotype =~ /[<#\+]/) {
         # skips warning if it's one of our PerlIO::scalar __DATA__ handles

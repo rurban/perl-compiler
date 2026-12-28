@@ -1144,6 +1144,12 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
 /* old reading new + new reading old */
 #define BSET_op_pmflags(r, arg)		r = arg
 
+/* An in-memory handle to read from, opened in a BEGIN block: opened again
+   on the reference to the rest of its text. */
+#define BSET_xio_scalar(sv, arg) STMT_START {				\
+	SV *bl_text = (SV*)(arg);					\
+	IoIFP(sv) = PerlIO_openn(aTHX_ NULL, "r", -1, 0, 0, NULL, 1, &bl_text); \
+    } STMT_END
 /* restore dups for stdin, stdout and stderr */
 #define BSET_xio_ifp(sv,fd) STMT_START {            \
     if (fd == 0) {				    \
