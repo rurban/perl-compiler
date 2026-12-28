@@ -199,11 +199,21 @@ sub pvstring($) {
   defined($pv) ? cstring( $pv . "\0" ) : "\"\"";
 }
 
-# The glob with this name as new object. A strconst ends at a NUL: the name
-# of *{"Foo\0A::bar"} is a pv with its length.
+# True for a name which is no strconst argument. A strconst ends at a NUL:
+# the name of *{"Foo\0A::bar"} is a pv with its length. And it is read into
+# PL_tokenbuf, at most 128 bytes: the file glob of a long #line "name" got
+# the end of its name (comp/parser.t 175).
+sub no_strconst {
+  my $name = shift;
+  return 1 if $name =~ /\0/;
+  utf8::encode($name) if utf8::is_utf8($name);
+  return length($name) > 120;
+}
+
+# The glob with this name as new object
 sub asm_gv_fetch {
   my $name = shift;
-  if ( $PERL510 and $name =~ /\0/ ) {
+  if ( $PERL510 and no_strconst($name) ) {
     asm "newpv", pvstring $name;
     asm "gv_fetchpvn_flags", ( 1 << 7 ) | B::SVt_PVGV();    # GV_ADD
   }
@@ -563,7 +573,7 @@ sub B::HV::ix {
     if ($name) {
       nice "[STASH $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
-      if ( $PERL510 and $name =~ /\0/ ) {    # no strconst
+      if ( $PERL510 and no_strconst($name) ) {
         asm "newpv", pvstring $name;
         asm "gv_stashpvn";
       }
@@ -574,7 +584,7 @@ sub B::HV::ix {
       asm "sv_flags", $flags, as_hex($flags);
       $svtab{$$hv} = $varix = $ix = $tix++;
       # a pvindex is a C string: gv_stashpvn has set the name with a NUL
-      asm "xhv_name", pvix $name unless $name =~ /\0/;
+      asm "xhv_name", pvix $name unless $PERL510 and no_strconst($name);
 
       # my $pmrootix = $hv->PMROOT->ix;	# XXX
       asm "ldsv", $varix = $ix unless $ix == $varix;

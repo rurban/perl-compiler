@@ -283,13 +283,25 @@ bl_name_utf8n(const char *name, STRLEN len)
 #define BSET_gv_fetchpv(sv, arg)	sv = (SV*)gv_fetchpv(savepv(arg), GV_ADD, \
                                             BL_GV_NOSCALAR(arg) ? SVt_PVGV : SVt_PV)
 #endif
+/* The glob of a file, main::_<name, is no name to parse: its entry in the
+   main stash, as gv_fetchfile. A ' or :: in the file name was taken as a
+   package separator, and caller returned the rest of the name:
+   #line 53 "...God's future draws nigh". */
+#define BL_GV_IS_FILE(name, len) \
+    ((len) > 8 && memEQ(name, "main::_<", 8))
 #define BSET_gv_fetchpvx(sv, arg) STMT_START {	\
-	BSET_gv_fetchpv(sv, arg);		\
+	if (BL_GV_IS_FILE(arg, strlen(arg)))	\
+	    sv = (SV*)gv_fetchfile(arg + 8);	\
+	else					\
+	    BSET_gv_fetchpv(sv, arg);		\
 	BSET_OBJ_STOREX(sv);			\
     } STMT_END
 #define BSET_gv_fetchpvn_flags(sv, arg) STMT_START {	 \
         int flags = (arg & 0xff80) >> 7; SVTYPE_t type = (SVTYPE_t)(arg & 0x7f); \
-	sv = (SV*)gv_fetchpvn_flags(bstate->bs_pv.pv, bstate->bs_pv.cur, \
+	if (BL_GV_IS_FILE(bstate->bs_pv.pv, bstate->bs_pv.cur))		\
+	    sv = (SV*)gv_fetchfile_flags(bstate->bs_pv.pv + 8, bstate->bs_pv.cur - 8, 0); \
+	else								\
+	    sv = (SV*)gv_fetchpvn_flags(bstate->bs_pv.pv, bstate->bs_pv.cur, \
                flags|bl_name_utf8n(bstate->bs_pv.pv, bstate->bs_pv.cur), type); \
 	BSET_OBJ_STOREX(sv);				 \
     } STMT_END
