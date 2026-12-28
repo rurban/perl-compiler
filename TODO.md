@@ -43,6 +43,17 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
   MemoryMax=8G -p OOMPolicy=continue`, 2 jobs for CC, 3 for C. Do not
   export these variables in the shell: `ct1.sh` and `ctc.sh` read `V` and
   `COREPERL` too.
+- `azx.sh <544x|c532x>`: as `azb.sh` for the light dirs `az544x` and
+  `azc532x`, whose `t/CORE` is a link to the one of the b dir: rsync
+  without it, and make. `bcchk.sh [blocks]`: both, `t/bytecode.t` and the
+  given agentzh blocks with both perls. `azwhy.pl [blocks]`: why the TODO
+  blocks of `t/agentzh` fail with Bytecode, run in a build dir.
+- `ccfull.sh`, `bcfull.sh`: the full `CC-COMPILED` and `BC-COMPILED` runs
+  of both perls with `core.sh`, 2 jobs; `bcz.sh`: all core tests but
+  `re/uniprops` with `corebc.pl` in the x dirs, 12 minutes per perl;
+  `aztx.sh`, `aztxc.sh`: `t/agentzh/bytecode.t` and `c.t` with both perls.
+  Start them as `systemd-run --user --unit=NAME --collect`, a job of the
+  shell is killed with it.
 - `corebc.pl <builddir> <perl> <vdir> <list> <summary>`: the core tests
   with B::Bytecode and ByteLoader, one PASS or FAIL line per test, with
   "(perl too)" if it fails the same way uncompiled. Resumable. Run it with
@@ -212,9 +223,8 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 514, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 14
-COMPAT and 18 known errors (1 EXIT, 5 PLAN, 12 TESTS), each with its
-failing tests or message.
+With the fixes 528, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 16
+COMPAT and 2 known errors, each with its failing tests or message.
 The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 `test.t` to `test_bc.plc` and runs it with `t/CORE/lib/run_bytecode.pl`.
 
@@ -259,49 +269,99 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       keeps the flags of the optimizer (SEGV in `re_intuit_start`). Globs
       and stashes with a NUL in the name (`gv_stashpvn`). `re/pat_advanced`
       fails only 800, the handler with a state, as with B::C.
-- [ ] The 18 known errors of `BC-COMPILED` (cperl):
-  - in the compiler: `op/override` (`Config_heavy.pl` subs redefined)
-  - `comp/form_scope` 13: a format closing over a redefined sub
-  - `op/caller`: Attempt to free unreferenced scalar
-  - `re/regexp`: Bizarre copy of CODE in scalar assignment
-  - single tests: `lib/vmsish` 1 (`$^H` at run-time), `re/qr_gc`,
-    `op/sub_lval` 136, `op/lexsub` 78, `op/split` 101, `re/overload` 86,
-    `lib/inline` 49, `lib/overload`, `op/taint` 791..,
-    `op/tie_fetch_count` 59, `op/type-origin` 22, `re/pat_advanced` 800,
-    `uni/normalize`, `comp/require` 54
+- [x] The lexical of `my $x; BEGIN { require Foo; $x = ... }` was freed
+      with the BEGIN block, when it ran again at load-time: its reference
+      was not counted (`count_begin_refs`). The main program had any other
+      SV there, depending on the hash seed of the compiler: `io/layers`
+      crashed with 5 of 8 seeds, `re/regexp` died with Bizarre copy,
+      `op/caller` with Attempt to free unreferenced scalar,
+      `uni/normalize` failed 12078.
+- [x] Handles and files: an in-memory handle of a BEGIN block
+      (`xio_scalar`, it was STDOUT: `lib/overload`), `IoFLAGS` as number
+      (every handle was `IOf_UNTAINT`), an empty `__DATA__` section
+      (`op/tie_fetch_count`), `PerlIO/encoding.pm` taken as a file of the
+      program (`io/layers`: Unknown PerlIO layer "encoding"), file globs
+      with `'` or `::` in the name of a `#line` directive and names of
+      more than 128 bytes (`comp/parser` 175).
+- [x] A pattern with a NUL (`op/split`), the taint magic of a value of a
+      BEGIN block (`op/taint`), the utf8 name of a lexical sub
+      (`op/lexsub` 78, 142), `$^H` at run-time (`main_hints`,
+      `lib/vmsish`), `@ISA` of compile-time in `PL_isarev` (`isa_changed`).
+- [x] A BEGIN block which is run again sees the subs of its file defined
+      after it as stubs, filled with their bodies after it ran
+      (`begin_stub`): `re/qr_gc`, `BEGIN { require './test.pl'; undef
+      &Regexp::DESTROY }` removed the sub of the program. The stubs
+      named `Is...` and `In...` are filled before a pattern with `\p{}`.
+- [x] cperl: the call checker of a macro (`xcv_macro`, `comp/macro` 50,
+      52), the inline cache of a sub (`xcv_inline`: `lib/inline` 49, 50,
+      `comp/form_scope` 13), `op_rettype` (`op/type-origin` 22), the
+      scripts of the unicode identifiers (`%utf8::SCRIPTS`, `op/lexsub`
+      100), Opcodes with a `CORE::GLOBAL::require` of the program
+      (`op/override`).
+- [x] `sub utf8::valid :lvalue;` for an XSUB (`gp_cv_attrs`,
+      `op/sub_lval` 136); a glob copy in a scalar or constant (`gv_copyx`,
+      `gv_newx`: `op/gv` 267 and crashes); `%^H` for a BEGIN block
+      without a pragma before it (`uni/write`).
+- [ ] The 2 known errors of `BC-COMPILED`, with both perls:
+  - `re/overload` 86: a `(??{ })` pattern rewritten by `overload::constant
+    qr` and a concat overload. Its code block is compiled again at
+    load-time, outside of the scope of its lexicals. As with C and CC.
+  - `re/pat_advanced` 800: a charnames handler with a state is called
+    again at load-time for `m'\N{EVIL}'`. As with C and CC (800, 801).
 - [ ] `bless {}, "class"` with a unicode name crashes cperl itself
       (perl11/cperl#491): `uni/bless`, `op/pos`, `op/lc`, `mro/*_utf8`.
 - [x] A known_errors list and a `BC-COMPILED` directory with the template.
-- [x] The call checker magic of a sub is not saved (`comp/macro`), nor
-      the method cache of a glob.
+- [x] The call checker magic of a sub is not saved, nor the method cache
+      of a glob.
 
 ## Core tests, perl 5.44 (`t/CORE/v5.44`)
 
-- [x] Full run of `C-COMPILED` with `perl5.44.0-nt-nolto`: 511 of 540 pass,
-      `known_errors.txt` has 29 entries, 24 of them COMPAT (before: 137).
+- [x] Full run of `C-COMPILED` with `perl5.44.0-nt-nolto`: 514 of 540 pass,
+      `known_errors.txt` has 26 entries, 24 of them COMPAT (before: 137).
       Fixed from it: `op/gv`, `comp/parser` (sub declarations as stash
       scalars), `op/method` (the stash `main::::`), `op/const-optree`
       (`CvMETHOD_on`).
-- [ ] `lib/overload`: tests out of sequence, found 5216 but expected 5215.
-- [ ] `op/coresubs` 3, 5, 11, 186, 901: inlinability of `CORE::__CLASS__`
-      and `CORE::__FILE__`.
+- [x] `lib/overload`: tests out of sequence, found 5216 but expected 5215.
+      An in-memory handle opened in a BEGIN block was restored as STDOUT,
+      as every handle without fd: the readline from it set the error flag
+      of STDOUT, and `print length $o, "\n"` stopped after the integer. It
+      is opened again on the rest of its text (C, CC and Bytecode).
+- [x] `op/coresubs` 3, 5, 11, 186, 901: inlinability of `CORE::__CLASS__`
+      and `CORE::__FILE__`. `local *B::OP::pushname = sub { }` of the test
+      was called only for the ops of class B::OP, all tests compared two
+      short lists. The B classes were not in `PL_isarev` of B::OP:
+      `mro_isa_changed_in` was only emitted for a class with HvAMAGIC,
+      which is off again for a class whose objects the compiler compared.
+      Now for every saved `@ISA`.
 - [x] `re/qr_gc`: the compiler made a Regexp object with every sub, which
       a `Regexp::DESTROY` of the program counted.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
-- [ ] Full run of `CC-COMPILED`, same.
-- [x] `BC-COMPILED` with 5.44: 501 of 540 pass, `known_errors.txt` has 25
-      COMPAT and 14 known errors (1 EXIT, 3 PLAN, 10 TESTS), about the
-      same tests as with cperl. Fixed from its first run: `lib/less` (the
-      method cache of a glob), `lib/builtin` and `op/lexsub` (the call
-      checker of an imported builtin function), `op/hash-rt85026` (custom
-      ops, `op_custom`), `re/pat` (`${^LAST_SUCCESSFUL_PATTERN}`).
+- [x] Full run of `CC-COMPILED` with `e407189d`: 536 of 540 with the
+      harness, `known_errors.txt` has 24 COMPAT and 2 known errors,
+      `re/overload` and `re/pat_advanced`. `lib/overload` (the in-memory
+      handle of a BEGIN block) and `op/gv` 280, 282 (a proxy constant of
+      a package which CC includes late was upgraded to a glob) are fixed
+      since and pass with the harness.
+- [x] `BC-COMPILED` with 5.44: 512 of 540 pass, `known_errors.txt` has 26
+      COMPAT and 2 known errors, `re/overload` and `re/pat_advanced`.
+      Fixed from its first run: `lib/less` (the method cache of a glob),
+      `lib/builtin` and `op/lexsub` (the call checker of an imported
+      builtin function), `op/hash-rt85026` (custom ops, `op_custom`),
+      `re/pat` (`${^LAST_SUCCESSFUL_PATTERN}`), and the ones of cperl
+      above.
 
 ## agentzh port
 
 - [ ] Continue the port topic by topic, Bytecode first, then C.
 - [ ] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
-- [ ] `t/agentzh/bytecode.t`: 144 TODO blocks fail with 5.44, 133 with
-      cperl.
+- [ ] `t/agentzh/bytecode.t`: 108 TODO blocks fail with 5.44, 100 with
+      cperl at `4ea8657e` (before 144 and 133). `dev/azwhy.pl` prints
+      why. Fixed from it since: glob copies as stash entries (322,
+      328-336, 347), tied element references (244, 246, 250, 252), the
+      utf8 cache (258, 259), `use vars` (264), `:method` of an XSUB (204),
+      aliases of core subs (208, 218), booleans (89). The rest are single
+      cases, as `BEGIN { delete $main::{"Foo::"} }`, `%ENV` of a BEGIN
+      block, `$~` and `$=` of STDOUT, weak references to XSUBs.
 - [ ] To clear with Yichun: the cperl breakage in his fork, the license
       lines, the ByteLoader format version, the git history.
 
