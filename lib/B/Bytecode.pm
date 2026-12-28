@@ -501,13 +501,14 @@ sub B::GV::ix {
 
       asm "gp_refcnt", $gv->GvREFCNT;
       asm "load_glob", $ix if $name eq "CORE::GLOBAL::glob";
-      # sub utf8::valid :lvalue; The attribute of a declaration for an XSUB,
-      # which is not saved: perl or its module makes it again, without.
+      # sub utf8::valid :lvalue :method; The attributes of a declaration
+      # for an XSUB, which is not saved: perl or its module makes it again,
+      # without.
       if ( $PERL510 and !$gv->CVGEN ) {
         my $xsub = $gv->CV;
-        asm "gp_cv_lvalue"
-          if $$xsub and $xsub->can('XSUB') and $xsub->XSUB and !$xsub->CONST
-          and $xsub->CvFLAGS & B::CVf_LVALUE();
+        my $attrs = ( $$xsub and $xsub->can('XSUB') and $xsub->XSUB and !$xsub->CONST )
+          ? $xsub->CvFLAGS & ( B::CVf_LVALUE() | B::CVf_METHOD() ) : 0;
+        asm "gp_cv_attrs", $attrs if $attrs;
       }
       # *alias = *glob; with the sub of a file which is required again at
       # load-time. That sub is not saved, the alias would have none:

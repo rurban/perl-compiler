@@ -1241,8 +1241,8 @@ __END__
 # preceding newpv, the arg its stash.
 0   10	gv_copyx	bstate->u.bs_sv				svindex		x
 0   16	gv_newx		bstate->u.bs_sv				svindex		x
-# The :lvalue of a sub declaration for the XSUB of the glob
-0   10	gp_cv_lvalue	bstate->u.bs_sv				none		x
+# The :lvalue and :method of a sub declaration for the XSUB of the glob
+0   10	gp_cv_attrs	bstate->u.bs_sv				U32		x
 # cperl: the call checker of a macro, with its name in bs_pv
 0   10	xcv_macro	bstate->u.bs_sv				none		x
 # cperl: the pristine optree of an inlinable sub

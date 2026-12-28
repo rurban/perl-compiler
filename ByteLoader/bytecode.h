@@ -1190,12 +1190,12 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
     } STMT_END
 #endif
 
-/* sub utf8::valid :lvalue; The attribute of a declaration for an XSUB,
-   which is not saved. Not yet there if its module is loaded later. */
-#define BSET_gp_cv_lvalue(sv)						\
+/* sub utf8::valid :lvalue :method; The attributes of a declaration for an
+   XSUB, which is not saved. Not yet there if its module is loaded later. */
+#define BSET_gp_cv_attrs(sv, arg)					\
     STMT_START {							\
 	if (sv && isGV_with_GP(sv) && GvCV((GV*)sv))			\
-	    CvLVALUE_on(GvCV((GV*)sv));					\
+	    CvFLAGS(GvCV((GV*)sv)) |= (arg);				\
     } STMT_END
 
 /* cperl: the call checker of a macro, which runs it, is a C function. Its

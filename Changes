@@ -137,8 +137,8 @@
           was the glob of the stash itself: an assignment to the scalar
           removed the glob of the program, Undefined subroutine &main::5.
           New instructions gv_copyx and gv_newx.
-        * Bytecode: sub utf8::valid :lvalue; the attribute of a declaration
-          for an XSUB. New instruction gp_cv_lvalue.
+        * Bytecode: sub utf8::valid :lvalue :method; the attributes of a
+          declaration for an XSUB. New instruction gp_cv_attrs.
         * Bytecode: the call checker of a cperl macro is installed again, a
           string eval called the macro as a sub. New instruction xcv_macro.
         * Bytecode: the scripts of the unicode identifiers of a cperl
