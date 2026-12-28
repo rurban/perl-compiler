@@ -267,7 +267,8 @@ sub B::OP::ix($) {
           bless $op, "B::$class";
         }
       } elsif ($DEBUGGING) { # only needed when we want to check for new wrong BASEOP's
-	if (eval "require Opcodes;") {
+	# not with a CORE::GLOBAL::require of the program (op/override.t)
+	if (defined &Opcodes::opclass or eval "CORE::require Opcodes;") {
 	  my $class = Opcodes::opclass($op->type);
 	  # Only the static classes of opcode.pl, in its order, which is not
 	  # the one of @optype. Not the dynamic ones: PVOP_OR_SVOP (7),
