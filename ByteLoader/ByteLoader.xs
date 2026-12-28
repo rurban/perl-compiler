@@ -112,10 +112,13 @@ byteloader_filter(pTHX_ int idx, SV *buf_sv, int maxlen)
 /* KLUDGE */
     /*  byterun loads incrementally from DATA, jitrun might require the whole
 	buffer at once. best via mmap */
-    if (byterun(aTHX_ &bstate)
-        && (len = SvCUR(data.datasv) - (STRLEN)data.next_out))
-    {
-	PerlIO_seek(PL_RSFP, -len, SEEK_CUR);
+    if (byterun(aTHX_ &bstate)) {
+	/* The rest of the file is the DATA handle, also when it is empty:
+	   else the lexer closed it at EOF, and the DATA of an empty
+	   __DATA__ section was a closed PerlIO. */
+	len = SvCUR(data.datasv) - (STRLEN)data.next_out;
+	if (len)
+	    PerlIO_seek(PL_RSFP, -len, SEEK_CUR);
 	PL_RSFP = NULL;
     }
     filter_del(byteloader_filter);

@@ -2596,7 +2596,8 @@ use ByteLoader '$ByteLoader::VERSION';
           $dh      = *{"$pkg\::DATA"};
         }
       }
-      if ( defined $datapkg and !eof $dh ) {
+      # also an empty __DATA__ section: readline() on unopened filehandle
+      if ( defined $datapkg ) {
         local undef $/;
         my $name = $datapkg;
         utf8::encode($name) if utf8::is_utf8($name);
@@ -2604,7 +2605,7 @@ use ByteLoader '$ByteLoader::VERSION';
         asm "data", ord 'P';
         print <$dh>;
       }
-      elsif ( !eof $dh ) {
+      elsif ( $PERL56 ? !eof $dh : defined fileno($dh) ) {
         local undef $/;
         asm "data", ord 'D' if !$PERL56;
         print <$dh>;
