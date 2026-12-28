@@ -7569,6 +7569,9 @@ sub pp_sassign {
   # Exporter::import: only pp_sassign creates the glob or the constant.
   # Inlined it was a no-op, nothing was imported at run-time.
   return default_pp($op) if $op->private & 0x80;
+  # cperl: the init of a :const variable or field, has Num $x :const = 1.0;
+  # Only pp_sassign may store into the readonly value, with OPf_SPECIAL.
+  return default_pp($op) if $Config{usecperl} and $op->flags & OPf_SPECIAL;
   return sassign( $op, $op->private & OPpASSIGN_BACKWARDS );
 }
 
