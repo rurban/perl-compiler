@@ -14,12 +14,12 @@ our $VERSION = '1.14';
 use Exporter ();
 @ISA       = qw(Exporter);
 our @EXPORT_OK = qw(set_callback T_UNKNOWN T_NUM T_INT T_STR VALID_UNSIGNED
-  VALID_INT VALID_NUM VALID_STR VALID_SV REGISTER TEMPORARY);
+  VALID_INT VALID_NUM VALID_STR VALID_SV REGISTER TEMPORARY SHARED);
 our %EXPORT_TAGS = (
   types => [qw(T_UNKNOWN T_NUM T_INT T_STR)],
   flags => [
     qw(VALID_INT VALID_NUM VALID_STR VALID_SV
-      VALID_UNSIGNED REGISTER TEMPORARY)
+      VALID_UNSIGNED REGISTER TEMPORARY SHARED)
   ]
 );
 
@@ -46,6 +46,11 @@ sub TEMPORARY ()      { 0x40 }    # no implicit write-back needed at all
 sub SAVE_INT ()       { 0x80 }    # if int part needs to be saved at all
 sub SAVE_NUM ()       { 0x100 }   # if num part needs to be saved at all
 sub SAVE_STR ()       { 0x200 }   # if str part needs to be saved at all
+# A lexical which other code sees: captured by a closure, a named sub or a
+# format, or with a reference to it. Magic, as the FETCH of a tied operand
+# of an inlined op, runs such code without a call: no store into its SV
+# is pending, and its value is read from the SV each time.
+sub SHARED ()         { 0x400 }
 
 # no backtraces to avoid compiler pollution
 #use Carp qw(confess);
@@ -112,6 +117,7 @@ sub as_int {
   if ( !( $obj->{flags} & VALID_INT ) ) {
     $obj->load_int;
     $obj->{flags} |= VALID_INT | SAVE_INT;
+    $obj->{flags} &= ~VALID_INT if $obj->{flags} & SHARED;
   }
   return $obj->{iv};
 }
@@ -121,6 +127,7 @@ sub as_double {
   if ( !( $obj->{flags} & VALID_NUM ) ) {
     $obj->load_double;
     $obj->{flags} |= VALID_NUM | SAVE_NUM;
+    $obj->{flags} &= ~VALID_NUM if $obj->{flags} & SHARED;
   }
   return $obj->{nv};
 }
@@ -258,6 +265,11 @@ sub set_int {
   my ( $obj, $expr, $unsigned ) = @_;
   $obj->flush_store;
   my $sval = int_expr($expr);
+  if ( $obj->{flags} & SHARED ) {
+    runtime( sprintf( "sv_set%sv_mg($obj->{sv}, $sval);", $unsigned ? "u" : "i" ) );
+    $obj->{flags} = ( $obj->{flags} & ~( VALID_INT | VALID_NUM | VALID_UNSIGNED ) ) | VALID_SV;
+    return;
+  }
   runtime("$obj->{iv} = $sval;");
   $obj->release_ref;    # after the expression, which may read the SV
   $obj->{flags} &= ~( VALID_SV | VALID_NUM );
@@ -269,6 +281,11 @@ sub set_double {
   my ( $obj, $expr ) = @_;
   $obj->flush_store;
   my $sval = double_expr($expr);
+  if ( $obj->{flags} & SHARED ) {
+    runtime("sv_setnv_mg($obj->{sv}, $sval);");
+    $obj->{flags} = ( $obj->{flags} & ~( VALID_INT | VALID_NUM | VALID_UNSIGNED ) ) | VALID_SV;
+    return;
+  }
   runtime("$obj->{nv} = $sval;");
   $obj->release_ref;
   $obj->{flags} &= ~( VALID_SV | VALID_INT );

@@ -148,6 +148,10 @@ without DEBUGGING on the first machine: it did not see the assertions.
       `PL_curcop` in a branch of `?:`, see B::CC below. `op/sort` passes.
 - [ ] `lib/unroll`: 22 tests count the `enteriter` ops of a sub with B. A
       CC sub has only its fake op: COMPAT.
+- [x] `lib/DB`: the package DB was skipped as the one of the debugger,
+      DB.pm defines `&DB::DB` too. Only the COMPAT tests 13, 24 fail.
+      `op/ref` passes. `op/write` 578 is the leak test of a static
+      format: COMPAT as with 5.44.
 - [x] `op/alarm`: passes 5 of 5 since 6c6736e1, signals are checked after
       the inlined `and`, `or` and `unstack`. Now also after `nextstate`
       and `cond_expr`, for `op/sigsystem`.
@@ -166,9 +170,11 @@ without DEBUGGING on the first machine: it did not see the assertions.
 - [ ] `op/method` 175, 198: cperl static XS method call with `local
       *name` and after `delete $Class::{name}` (the other 9 are fixed:
       the class of a method call was created).
-- [ ] A lexical kept in a C variable is written back only before a call.
+- [x] A lexical kept in a C variable is written back only before a call.
       Magic runs perl code without one: `my $n; sub FETCH { $n++ }`,
-      `$n = 0; ++$tied; print $n` prints 0. At all levels.
+      `$n = 0; ++$tied; print $n` printed 0. At all levels. Now an untyped
+      lexical which other code sees (captured, referenced, tied) has no
+      pending store and no cached value (`SHARED`, `t/cc_infer.t` 20).
 - [x] `comp/parser` 222: line number inside `qq/<newline>${...}/`. caller
       finds the nulled nextstate of the inner block by the kids and
       siblings of the statement (`closest_cop`): only the ops which are

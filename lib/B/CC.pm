@@ -873,7 +873,7 @@ sub cc_queue {
     }
     $cc_pp_sub{$name}++;
     # not for a sort block, which shares the pad of its sub
-    $flow_cv{$$root} = curcv if $opt_type_infer and @pl;
+    $flow_cv{$$root} = curcv if @pl;
     push( @cc_todo, [ $name, $root, $start, ( @pl ? @pl : @padlist ) ] );
   }
   # curse checks CvSTART->op_next->op_type of a destructor for an empty sub,
@@ -5207,12 +5207,46 @@ hack to tell the compiler when we want a lexical to be a particular type or to b
 
 =cut
 
+# The lexicals of a sub which other code sees, by their pad index: captured
+# from an outer sub, by a closure, a lexical sub or a format of this one,
+# by a named sub at compile-time, or with a reference to them, or tied.
+sub shared_lexicals {
+  my ( $root, $names, $values ) = @_;
+  my $cv = ( $root and $$root ) ? $flow_cv{$$root} : undef;
+  my %captured;
+  if ($cv) {
+    $flow_formats ||= flow_formats();
+    %captured = %{ $flow_formats->{$$cv} || {} };
+  }
+  foreach my $sv (@$values) {
+    flow_captures( $sv, \%captured ) if ref $sv and $$sv and $sv->isa('B::CV');
+  }
+  foreach my $name (@$names) {    # my sub, with its prototype in the padname
+    my ($pv) = flow_padname($name) or next;
+    next unless $pv =~ /^&./;
+    my $proto = $name->can('PROTOCV') && $name->PROTOCV;
+    flow_captures( $proto, \%captured ) if ref $proto and $$proto and $proto->isa('B::CV');
+  }
+  my %shared;
+  for my $ix ( 1 .. $#$names ) {
+    my ( $pv, $outer ) = flow_padname( $names->[$ix] ) or next;
+    next unless $pv =~ /^\$/;
+    my $sv = $values->[$ix];
+    $shared{$ix} = 1
+      if $outer or $captured{$pv}
+      or !( ref $sv and $$sv and ref $sv ne 'B::SPECIAL' and $sv->REFCNT == 1
+            and !( $sv->FLAGS & ( SVs_GMG | SVs_SMG | SVs_RMG ) ) );
+  }
+  return \%shared;
+}
+
 sub load_pad {
   my ( $namelistav, $valuelistav ) = @_;
   @padlist = @_;
   my @namelist  = $namelistav->ARRAY;
   my @valuelist = $valuelistav->ARRAY;
   @padvalues = @valuelist;
+  my $shared = shared_lexicals( $cc_root, \@namelist, \@valuelist );
   my $ix;
   @pad = ();
   debug "load_pad: $#namelist names, $#valuelist values\n" if $debug{pad};
@@ -5309,6 +5343,7 @@ sub load_pad {
         $type  = $flow_types->[$ix];
         $flags = VALID_SV | ( $type == T_INT ? VALID_INT : VALID_NUM );
       }
+      $flags |= SHARED if $type == T_UNKNOWN and $shared->{$ix};
     }
     $name =~ s/\W/_/g;    # as the $_[0] of a sub inlined by cperl
     $name = "${ix}_$name";

@@ -205,6 +205,10 @@
         * CC: the whole optree of each sub is saved, not only with a goto
           LABEL: caller, warn and die find the line within a statement by
           the nulled nextstate of an inner block, as in "\n${ f() }".
+        * CC: a lexical which other code sees, captured by a closure, a
+          named sub or a format, or with a reference to it, has no pending
+          store and no cached C value. my $n; sub FETCH { $n++ } ... $n = 0;
+          ++$tied; print $n printed 0, the store of 0 came after the FETCH.
         * CC: the package DB of a program which uses DB.pm is compiled. It
           was skipped as the one of the debugger: local $DB::sub = sub { }
           died with Modification of a read-only value attempted.

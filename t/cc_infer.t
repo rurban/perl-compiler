@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 19;
+plan tests => 20;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -583,3 +583,17 @@ print join(" ", tot(100), nest(), refs(), clos(), modi(), ctl(), call(), strv(),
 EOF
 ctest(19, '^'.quotemeta("5050 1314123242 1,2,3 1,2,3 12 134 12 2x3x 8 e e56 12 30 2 keep Range iterator outside integer range").'$',
       "CC,-O2", $base, $defloops, "C iteration over \$_");
+
+# A lexical which other code sees has no pending store and no cached value:
+# the FETCH of a tied operand of an inlined op runs without a call.
+my $shared = <<'EOF';
+my $n;
+package T; sub TIESCALAR { bless [] } sub FETCH { $n++; 5 } sub STORE {}
+package main;
+tie my $t, "T";
+$n = 0; ++$t; print "$n ";
+$n = 1.5; my $x = $t + $n; print $n + 1, " $x ";
+my $c = 0; my $f = sub { $c += 2 }; $c = 1; $f->(); $c = $c * 2 + $t; print "$c ";
+my $r = 0; my $ref = \$r; $r = 3; $$ref++; print $r + 1, "\n";
+EOF
+ctest(20, '^1 3\.5 7\.5 11 5$', "CC,-O2", $base, $shared, "store into a captured lexical before magic");
