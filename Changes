@@ -155,6 +155,9 @@
           &Regexp::DESTROY } removed the sub of the program.
         * Bytecode: Opcodes is loaded with CORE::require, not with a
           CORE::GLOBAL::require of the program (DEBUGGING only).
+        * Bytecode: a glob copy as stash entry, BEGIN { $main::{Q} = *STDOUT },
+          is stored under its key: Can't use an undefined value as a
+          symbol reference.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

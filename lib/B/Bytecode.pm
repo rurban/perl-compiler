@@ -1511,6 +1511,19 @@ sub B::HV::bwalk {
   #while ( my ( $k, $v ) = each %stash )
   foreach my $k (keys %stash) {
     my $v = $stash{$k};
+    # $main::{Q} = *STDOUT; a glob copy as stash entry, not the glob of its
+    # name: stored by its key. Fetched by its name the entry was gone.
+    if ( $PERL522 and $v->SvTYPE == $SVt_PVGV and $v->FLAGS & 0x01000000 # SVf_FAKE
+         and $k !~ /::\z/ and $v->can('NAME') and $v->NAME ne $k
+         and !( $] > 5.013005 and $hv->NAME eq 'B' ) ) {
+      nice "[stash entry $k]";
+      my $vix = $v->ix;
+      my $hvix = $hv->ix;
+      asm "ldsv", $varix = $hvix unless $hvix == $varix;
+      asm "newpv", pvstring $k;
+      asm utf8::is_utf8($k) ? "hv_store_utf8" : "hv_store", $vix;
+      next;
+    }
     if ( !$PERL56 and $v->SvTYPE == $SVt_PVGV ) { # XXX ref $v eq 'B::GV'
       my $hash = $v->HV if $v->can("HV");
       if ( $hash and $$hash && $hash->NAME ) {
