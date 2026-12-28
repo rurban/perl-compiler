@@ -120,6 +120,7 @@
           128 bytes of a strconst.
         * Bytecode: a tainted value of a BEGIN block stays tainted: my $p;
           BEGIN { $p = $ENV{PATH} } under -T.
+        * ByteLoader: the name of a lexical sub with a unicode name is utf8.
         * CC: two pseudo-registers of one kind at the same time were the
           same C variable, when one was used before: ($n != 3) + ($n == 3)
           with a typed $n compared b0 with b0. Without one before, the

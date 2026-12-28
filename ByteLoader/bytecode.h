@@ -1387,7 +1387,10 @@ static U32 bc_no_cop_features;
   STMT_START {                                                          \
     U32 hash; I32 len = strlen(arg);                                    \
     PERL_HASH(hash, arg, len);                                          \
-    ((XPVCV*)MUTABLE_PTR(SvANY(cv)))->xcv_gv_u.xcv_hek = share_hek(arg,len,hash); \
+    /* a unicode name as utf8 hek: Undefined subroutine &name with the  \
+       bytes of the name of my sub */                                   \
+    ((XPVCV*)MUTABLE_PTR(SvANY(cv)))->xcv_gv_u.xcv_hek =                \
+        share_hek(arg, bl_name_utf8(arg) ? -len : len, hash);           \
     CvNAMED_on(cv);                                                     \
   } STMT_END
 #endif
