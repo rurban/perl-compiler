@@ -5421,6 +5421,17 @@ sub B::CV::save {
     }
   }
 
+  # mark_package above may have saved the subs of its package, and this one
+  # with them, by a reference of another sub: saved twice, \&nil in
+  # overload.pm was not the &nil of the glob of a method by name, and
+  # overload::Method returned it instead of the method (lib/overload.t 105
+  # with B::CC).
+  $sym = objsym($cv);
+  if ( defined $sym ) {
+    warn sprintf( "CV 0x%x %s saved meanwhile as $sym\n", $$cv, $fullname ) if $debug{cv};
+    return $sym;
+  }
+
   # This define is forwarded to the real sv below
   # The new method, which saves a SV only works since 5.10 (? Does not work in newer perls)
   my $sv_ix = $svsect->index + 1;
