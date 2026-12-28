@@ -188,6 +188,9 @@
           block. A block within a statement, as a branch of ?:, ran with
           the one of a statement before: Carp::longmess and confess had
           no args, ** Incomplete caller override detected **.
+        * C: the references of the ops to the globs of a perlcc -m compiled
+          module are counted, after the module is loaded: Attempt to free
+          unreferenced scalar at the exit of the program.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

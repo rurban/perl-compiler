@@ -162,6 +162,7 @@ sub new {
   my $section   = $class->SUPER::new(@_);
 
   $section->[-1]{evals}     = [];
+  $section->[-1]{late}      = [];
   $section->[-1]{initav}    = [];
   $section->[-1]{chunks}    = [];
   $section->[-1]{nosplit}   = 0;
@@ -216,6 +217,12 @@ sub add_eval {
   push @{ $section->[-1]{evals} }, @strings;
 }
 
+# C code after the evals
+sub add_late {
+  my $section = shift;
+  push @{ $section->[-1]{late} }, @_;
+}
+
 sub pre_destruct {
   my $section = shift;
   push @{ $section->[-1]{pre_destruct} }, @_;
@@ -260,6 +267,7 @@ EOT
         }
       }
     }
+    print $fh "\t$_\n" for @{ $section->[-1]{late} };
     print $fh "}\n";
 
     $section->SUPER::add("${init_name}_${name}(aTHX);");
@@ -729,7 +737,7 @@ my (
     $padlistsect, $padnamesect, $padnlsect, $init0, $init1, $init2,
     $xpvobjsect, $xinvlistsect
    );
-my (%padnamesect, %avcowsect, %avcogsect, %std_layers, %std_file);
+my (%padnamesect, %avcowsect, %avcogsect, %std_layers, %std_file, %extern_gv);
 my %pad_lexical_av; # arrays in a pad: my @a and @_, never AvSTATIC
 my %stash_alias;    # *The::Count:: = \*Count:: in BEGIN
 my @padnamesect_sizes = (8, 16, 24, 32, 40, 48, 56, 64);
@@ -3040,6 +3048,13 @@ sub B::SVOP::save {
     unless $B::C::optimize_ppaddr;
   $init->add("svop_list[$ix].op_sv = $svsym;")
     unless $is_const_addr;
+  # The glob of a perlcc -m compiled module is only fetched by its name.
+  # The module sets its refcount when it is loaded, in init2: the reference
+  # of the op is counted after it. Else op_free of the main program freed
+  # the glob once too often: Attempt to free unreferenced scalar.
+  if ( %extern_gv and $svsym =~ /^\(SV\*\)(gv_list\[\d+\])\z/ and $extern_gv{$1} ) {
+    $init2->add_late("SvREFCNT_inc_simple_void_NN($svsym);");
+  }
   savesym( $op, "(OP*)&svop_list[$ix]" );
 }
 
@@ -6368,8 +6383,10 @@ sub B::GV::save {
   }
   if ($is_extern) { # only by name
     warn "  GV $sym *$fullname is extern\n" if $debug{gv};
-    $init->add("$sym = ".gv_fetchpvn($name, $notqual ? "$notqual|GV_ADD" : "GV_ADD", "SVt_PVGV").";")
-      unless $is_coresym;
+    unless ($is_coresym) {
+      $init->add("$sym = ".gv_fetchpvn($name, $notqual ? "$notqual|GV_ADD" : "GV_ADD", "SVt_PVGV").";");
+      $extern_gv{$sym} = 1 unless $module;
+    }
     return $sym;
   }
   if ($fullname =~ /^main::std(in|out|err)$/) { # same as uppercase above
