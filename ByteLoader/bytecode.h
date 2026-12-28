@@ -1208,6 +1208,14 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
 #define BSET_xcv_macro(sv)	NOOP
 #endif
 
+/* cperl: the pristine optree of an inlinable sub. cv_undef disables the
+   guards of its inlined calls only with it. */
+#ifdef CVf_INLINABLE
+#define BSET_xcv_inline(cv, arg)	(CvINLINE((CV*)(cv)) = (OP*)(arg))
+#else
+#define BSET_xcv_inline(cv, arg)	NOOP
+#endif
+
 /* A saved @ISA: only its change enters the class into PL_isarev of its
    parents, by its set magic. Without, a method redefined at run-time in a
    parent was not seen by a class which had it cached. */

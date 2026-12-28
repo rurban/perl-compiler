@@ -1151,6 +1151,20 @@ sub B::CV::bsave($$) {
       $sigopix = $sigop->ix if $sigop and $$sigop and $rootix;
     }
   }
+  # cperl: the pristine optree of an inlinable sub, its leavesub with the
+  # start op as next. cv_undef disables the cvcheck guards of the inlined
+  # calls only with it: undef &name; was ignored by them (lib/inline.t 49,
+  # 50). And an eval at run-time inlines its calls as in perl.
+  my $inlineix = 0;
+  if ($Config{usecperl} and $rootix and $cv->CvFLAGS & 0x400000 # CVf_INLINABLE
+      and defined &B::C::cv_inline_swap) {
+    if (B::C::cv_inline_swap($cv)) {
+      my $inline = $cv->ROOT;
+      $inline->next->opwalk if ${$inline->next};
+      $inlineix = $inline->ix;
+    }
+    B::C::cv_inline_swap($cv);
+  }
   # TODO 5.14 will need CvGV_set to add backref magic
   # Only a constant XSUB has its value there. The prototype of a constant
   # closure, sub () { $x }, is CvCONST with its START in this union.
@@ -1164,6 +1178,7 @@ sub B::CV::bsave($$) {
   asm "xcv_xsubany",     $xsubanyix if !$PERL56 and $xsubanyix;
   asm "xcv_padlist",     $padlistix;
   asm "xcv_sigop",       $sigopix if $sigopix;
+  asm "xcv_inline",      $inlineix if $inlineix;
   asm "xcv_mu_xsub",     $muarg if defined $muarg;
   asm "xcv_outside",     $outsideix if $outsideix;
   asm "xcv_outside_seq", $cv->OUTSIDE_SEQ if !$PERL56 and $cv->OUTSIDE_SEQ;

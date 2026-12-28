@@ -1245,6 +1245,8 @@ __END__
 0   10	gp_cv_lvalue	bstate->u.bs_sv				none		x
 # cperl: the call checker of a macro, with its name in bs_pv
 0   10	xcv_macro	bstate->u.bs_sv				none		x
+# cperl: the pristine optree of an inlinable sub
+0   10	xcv_inline	bstate->u.bs_sv				opindex		x
 # A saved @ISA: its set magic enters the class into PL_isarev of its
 # parents, for the method caches.
 0   10	isa_changed	bstate->u.bs_sv				none		x

@@ -144,6 +144,9 @@
         * Bytecode: the scripts of the unicode identifiers of a cperl
           program are saved, %utf8::SCRIPTS: a string eval accepted an
           identifier of any other script.
+        * Bytecode: the pristine optree of an inlinable cperl sub is saved:
+          undef &name was ignored by its inlined calls. New instruction
+          xcv_inline.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the
