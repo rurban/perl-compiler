@@ -111,6 +111,8 @@
         * Bytecode: the lexical of my $x; BEGIN { require Foo; $x = ... } was
           freed with the BEGIN block, when it ran again at load-time: any
           other SV in the main program, Bizarre copy of ARRAY, asserts.
+        * ByteLoader: a pattern with a NUL is compiled with its length:
+          split(" \0 ", $s) found no separator.
         * CC: two pseudo-registers of one kind at the same time were the
           same C variable, when one was used before: ($n != 3) + ($n == 3)
           with a typed $n compared b0 with b0. Without one before, the

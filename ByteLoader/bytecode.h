@@ -474,7 +474,8 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
       }									\
       if (arg) {							\
         REGEXP *bl_rx;							\
-        BL_REGCOMP(newSVpvn_flags(arg, strlen(arg), bl_pat_utf8), BL_PMFLAGS_RX(o), bl_rx); \
+        /* the length of the pv: a pattern may contain a NUL */		\
+        BL_REGCOMP(newSVpvn_flags(arg, bstate->bs_pv.cur, bl_pat_utf8), BL_PMFLAGS_RX(o), bl_rx); \
         PM_SETRE(cPMOPx(o), bl_rx);					\
       }									\
       bl_pm_once(aTHX_ cPMOPx(o));					\
@@ -544,7 +545,8 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
     STMT_START {					\
       if (arg) {					\
         REGEXP *bl_rx;					\
-        BL_REGCOMP(newSVpvn_flags(arg, strlen(arg), bl_pat_utf8), BL_PMFLAGS_RX(o), bl_rx); \
+        /* the length of the pv: split(" \0 ", $s) found no " " */ \
+        BL_REGCOMP(newSVpvn_flags(arg, bstate->bs_pv.cur, bl_pat_utf8), BL_PMFLAGS_RX(o), bl_rx); \
         PM_SETRE((PMOP*)(o), bl_rx);			\
       }							\
       bl_pm_once(aTHX_ (PMOP*)(o));			\
