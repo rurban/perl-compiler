@@ -1032,7 +1032,8 @@ sub B::PVLV::bsave($$) {
   asm "xlv_targ",    $targix if $targix and !$PERL56;
   asm "xlv_targoff", $sv->TARGOFF;
   asm "xlv_targlen", $sv->TARGLEN;
-  asm "xlv_type",    $tied ? "t" : $type;
+  # as number: the assembler took the bare char as 0
+  asm "xlv_type",    ord( $tied ? "t" : $type );
 }
 
 sub B::BM::bsave($$) {

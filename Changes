@@ -158,6 +158,10 @@
         * Bytecode: a glob copy as stash entry, BEGIN { $main::{Q} = *STDOUT },
           is stored under its key: Can't use an undefined value as a
           symbol reference.
+        * Bytecode: the type of an LV was 0, the assembler took the char as
+          number: ref \$h{k} of a tied hash was LVALUE, not SCALAR, with
+          Attempt to free unreferenced scalar. And the index of the
+          element of a tied array was 0.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the
