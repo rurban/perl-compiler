@@ -964,6 +964,10 @@ sub B::PVMG::domagic($$) {
     elsif ( $length == B::HEf_SVKEY and !$PERL56) {
       asm "mg_namex", shift @namix;
     }
+    elsif ( $length > 0 and !$PERL56 and !defined $_->PTR ) {
+      # the index of the element of a tied array (packelem), no name
+      asm "mg_len", $length;
+    }
     elsif ($length) {
       asm "newpv", pvstring $_->PTR;
       $PERL56
