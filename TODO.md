@@ -106,7 +106,17 @@ without DEBUGGING on the first machine: it did not see the assertions.
       (`++` at IV_MAX). A lexical with `int` and `num` values is a `num`,
       but `$sum - $y` of two such lexicals is not inferred as `num`: the
       inference would need the types of the lexicals, a second pass.
-      Measure the cost of the run-time checks, e.g. with nbody.
+- [ ] The cost of the run-time checks. First numbers, 5.44 without LTO on
+      the loaded machine, 20e6 iterations (`/var/tmp/bcc/bench`):
+      `$x += $v * $dt; $v -= $x * $dt` with inferred nums: 0.25s as before
+      (perl 1.80s). The same untyped (`-O0`, or the lexicals passed to
+      printf, whose args are lvalues): 1.18s, before 0.65s. `$s += $i * 2 %
+      7; $s -= 3 if $s > 1000` at `-O2`: 0.68s, before 0.25s as doubles
+      (perl 2.07s): integers are not inferred anymore, they may overflow.
+      Ideas: a range analysis for `int` (loop counters, small constants);
+      keep the result SV of a checked op in a C variable instead of the
+      perl stack; write back and reload the typed lexicals only in the
+      branch of the perl op.
 - [x] `goto LABEL`: the optrees of all subs are saved completely.
       `comp/decl`, `op/lvref`, `op/rt119311`, `op/sort`, `uni/fold` pass.
 - [x] `op/goto` 12: `goto NOWHERE` recursed endlessly in `S_dofindlabel`:
@@ -199,8 +209,8 @@ without DEBUGGING on the first machine: it did not see the assertions.
 ### Bytecode
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
-With the fixes 513, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 14
-COMPAT and 19 known errors (1 EXIT, 7 PLAN, 11 TESTS), each with its
+With the fixes 514, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 14
+COMPAT and 18 known errors (1 EXIT, 5 PLAN, 12 TESTS), each with its
 failing tests or message.
 The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 `test.t` to `test_bc.plc` and runs it with `t/CORE/lib/run_bytecode.pl`.
@@ -239,16 +249,22 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 - [x] The tied `%!`, `%+` and `%-`; the hints of compile-time for a BEGIN
       block which is run again (`use utf8` leaked into the run-time before:
       `re/subst` 112, `op/lc` 133).
-- [ ] The 19 known errors of `BC-COMPILED` (cperl):
-  - in the compiler: `op/override` (`Config_heavy.pl` subs redefined),
-    `re/pat_advanced` (a package name with NUL)
+- [x] Patterns are compiled as at compile-time: `\N{name}` of `m'...'` with
+      the charnames handler of the statement, at the end of the bytecode
+      (`pregcomp_hh`); a user-defined property `\p{IsMine}` in the package
+      of the pattern (`pregcomp_stash`, `uni/class` passes); `op_reflags`
+      keeps the flags of the optimizer (SEGV in `re_intuit_start`). Globs
+      and stashes with a NUL in the name (`gv_stashpvn`). `re/pat_advanced`
+      fails only 800, the handler with a state, as with B::C.
+- [ ] The 18 known errors of `BC-COMPILED` (cperl):
+  - in the compiler: `op/override` (`Config_heavy.pl` subs redefined)
   - `comp/form_scope` 13: a format closing over a redefined sub
   - `op/caller`: Attempt to free unreferenced scalar
   - `re/regexp`: Bizarre copy of CODE in scalar assignment
   - single tests: `lib/vmsish` 1 (`$^H` at run-time), `re/qr_gc`,
     `op/sub_lval` 136, `op/lexsub` 78, `op/split` 101, `re/overload` 86,
     `lib/inline` 49, `lib/overload`, `op/taint` 791..,
-    `op/tie_fetch_count` 59, `op/type-origin` 22, `uni/class`,
+    `op/tie_fetch_count` 59, `op/type-origin` 22, `re/pat_advanced` 800,
     `uni/normalize`, `comp/require` 54
 - [ ] `bless {}, "class"` with a unicode name crashes cperl itself
       (perl11/cperl#491): `uni/bless`, `op/pos`, `op/lc`, `mro/*_utf8`.
@@ -270,8 +286,8 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       a `Regexp::DESTROY` of the program counted.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
 - [ ] Full run of `CC-COMPILED`, same.
-- [x] `BC-COMPILED` with 5.44: 500 of 540 pass, `known_errors.txt` has 25
-      COMPAT and 15 known errors (1 EXIT, 5 PLAN, 9 TESTS), about the
+- [x] `BC-COMPILED` with 5.44: 501 of 540 pass, `known_errors.txt` has 25
+      COMPAT and 14 known errors (1 EXIT, 3 PLAN, 10 TESTS), about the
       same tests as with cperl. Fixed from its first run: `lib/less` (the
       method cache of a glob), `lib/builtin` and `op/lexsub` (the call
       checker of an imported builtin function), `op/hash-rt85026` (custom
