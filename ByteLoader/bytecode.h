@@ -591,6 +591,14 @@ bl_pm_once(pTHX_ PMOP *pm)
 #endif
 }
 
+/* The extflags of the compiler, but the flags of the optimizer are those
+   of the regex compiled now. It may differ: \p{IsMine} with a sub which is
+   defined later. The saved ones crashed in re_intuit_start without a
+   check substr. */
+#define BL_RX_OPTFLAGS (RXf_USE_INTUIT|RXf_INTUIT_TAIL|RXf_CHECK_ALL)
+#define BSET_op_reflags(extflags, arg)	\
+    extflags = ((arg) & ~BL_RX_OPTFLAGS) | ((extflags) & BL_RX_OPTFLAGS)
+
 /* Only the regex flags of a PMOP are for the regex compiler. The others,
    as PMf_GLOBAL or PMf_CONST, are extflags there: RXf_USE_INTUIT of
    s/[^[:print:]]/./g without a check substr crashed in fbm_instr. Only

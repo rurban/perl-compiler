@@ -1092,7 +1092,7 @@ __END__
 153 9-17 op_attached	PL_op->op_attached		U8
 # 5.10.0 misses the RX_EXTFLAGS macro
 154 10-10.5 op_reflags  PM_GETRE(cPMOP)->extflags	U32
-154 11  op_reflags  	RX_EXTFLAGS(PM_GETRE(cPMOP))	U32
+154 11  op_reflags  	RX_EXTFLAGS(PM_GETRE(cPMOP))	U32		x
 155 10-25.005	cop_seq_low	((XPVNV*)(SvANY(bstate->u.bs_sv)))->xnv_u.xpad_cop_seq.xlow  U32
 156 10-25.005	cop_seq_high	((XPVNV*)(SvANY(bstate->u.bs_sv)))->xnv_u.xpad_cop_seq.xhigh U32
 157 8	gv_fetchpvn_flags bstate->u.bs_sv			U32		x

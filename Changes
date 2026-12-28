@@ -87,6 +87,9 @@
         * Bytecode: globs and stashes with a NUL in the name, as
           *{"Foo\0A::bar"}: "string constant argument contains NUL". New
           instruction gv_stashpvn.
+        * ByteLoader: op_reflags keeps the flags of the optimizer of the
+          pattern compiled at load-time. With the saved ones qr/\p{Is_q}/
+          of a sub which is not defined yet crashed in re_intuit_start.
         * CC: two pseudo-registers of one kind at the same time were the
           same C variable, when one was used before: ($n != 3) + ($n == 3)
           with a typed $n compared b0 with b0. Without one before, the
