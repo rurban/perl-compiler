@@ -105,6 +105,9 @@
           xio_scalar.
         * Bytecode: an empty __DATA__ section: readline() on unopened
           filehandle DATA, or a closed PerlIO as DATA.
+        * Bytecode: PerlIO/encoding.pm, loaded for a layer by use open, was
+          taken as a file of the main program and not loaded again: Unknown
+          PerlIO layer "encoding".
         * CC: two pseudo-registers of one kind at the same time were the
           same C variable, when one was used before: ($n != 3) + ($n == 3)
           with a typed $n compared b0 with b0. Without one before, the

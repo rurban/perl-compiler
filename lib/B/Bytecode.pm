@@ -2233,8 +2233,14 @@ sub main_files {
   my $av = begin_av;
   return unless $av->isa("B::AV");
   my $main = ${ main_cv() };
+  # Not a loaded file: the BEGIN blocks of PerlIO/encoding.pm, loaded for a
+  # layer by use open, have the main program as outside too. It was taken
+  # as compiled, kept in %INC and not loaded again: Unknown PerlIO layer
+  # "encoding".
+  my %loaded = map { $_ => 1 } grep { defined and !ref } values %INC;
   for ($av->ARRAY) {
     next unless ref($_) eq "B::CV" and ${ $_->OUTSIDE } == $main;
+    next if $loaded{ $_->FILE };
     $mainfile{ $_->FILE } = $files{ $_->FILE } = 1;
   }
 }
