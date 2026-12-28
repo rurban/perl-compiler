@@ -70,7 +70,7 @@ my $PERL520 = ( $] >= 5.019002 );
 my $PERL522 = ( $] >= 5.021005 );
 my $DEBUGGING = ($Config{ccflags} =~ m/-DDEBUGGING/);
 our ($quiet, $includeall, $savebegins, $T_inhinc);
-my ( $varix, $opix, %debug, %walked, %files, %mainfile, @multi_protos, @late_regcomp, @cloop,
+my ( $varix, $opix, %debug, %walked, %files, %mainfile, @multi_protos, @late_regcomp, @isa_avs, @cloop,
      %oplisted, $fat_ops,
      @readonly_stashes );
 my %strtab  = ( 0, 0 );
@@ -533,6 +533,10 @@ sub B::GV::ix {
       # the magical @+, @- and @{^CAPTURE} are created by gv_fetchpvx
       $avix = ($$av and $av->MAGICAL and grep { $_->TYPE eq 'D' } $av->MAGIC)
         ? 0 : $av->ix;
+      # A saved @ISA is not assigned: its class is entered into PL_isarev
+      # of its parents at the end, see isa_changed
+      push @isa_avs, $avix
+        if $PERL510 and $avix and $gv->NAME eq 'ISA' and $av->FILL >= 0;
       $hvix = $tiedhash ? 0 : $gv->HV->ix;
 
       # XXX {{{{
@@ -2643,6 +2647,13 @@ use ByteLoader '$ByteLoader::VERSION';
       asm "curpad",     ( comppadlist->ARRAY )[1]->ix;
     }
     late_regcomp();
+    # Only a change of @ISA enters a class into PL_isarev of its parents.
+    # Without, a method redefined at run-time in a parent was not seen by
+    # a class with BEGIN { @ISA = 'Parent' } which had it cached.
+    for my $ix (@isa_avs) {
+      asm "ldsv", $varix = $ix unless $ix == $varix;
+      asm "isa_changed";
+    }
     # cperl: the dispatchers of the multi protos, with all candidates loaded
     for my $ix (@multi_protos) {
       asm "ldsv", $varix = $ix unless $ix == $varix;

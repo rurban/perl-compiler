@@ -1241,6 +1241,9 @@ __END__
 # preceding newpv, the arg its stash.
 0   10	gv_copyx	bstate->u.bs_sv				svindex		x
 0   16	gv_newx		bstate->u.bs_sv				svindex		x
+# A saved @ISA: its set magic enters the class into PL_isarev of its
+# parents, for the method caches.
+0   10	isa_changed	bstate->u.bs_sv				none		x
 # $^H at run-time: the hints at the end of the compilation of the program
 0   10	main_hints	PL_hints				U32
 # The %^H for the next pregcomp of this op, with the charnames handler of

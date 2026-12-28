@@ -1184,6 +1184,15 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
     } STMT_END
 #endif
 
+/* A saved @ISA: only its change enters the class into PL_isarev of its
+   parents, by its set magic. Without, a method redefined at run-time in a
+   parent was not seen by a class which had it cached. */
+#define BSET_isa_changed(sv)						\
+    STMT_START {							\
+	if (sv && SvTYPE(sv) == SVt_PVAV && SvSMAGICAL(sv))		\
+	    mg_set(sv);							\
+    } STMT_END
+
 /* An in-memory handle to read from, opened in a BEGIN block: opened again
    on the reference to the rest of its text. */
 #define BSET_xio_scalar(sv, arg) STMT_START {				\
