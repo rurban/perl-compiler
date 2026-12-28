@@ -2144,11 +2144,34 @@ sub B::OP::opwalk {
 # is packed into one file.
 # Redo only certain ops, such as push @INC ""; unshift @INC "" (TODO *INC)
 # use/require defs and boot sections are already included.
+
+# True for a BEGIN block of the main program which is run again at
+# load-time without -b: one with a require, use or eval, or with use_ok or
+# plan for the tests.
+sub begin_runs_again {
+  my $cv = shift;
+  return 0 if $includeall or !$mainfile{ $cv->FILE };
+  for ( my $op = $cv->START ; $$op ; $op = $op->next ) {
+    my $name = $op->name;
+    return 1 if $name eq 'require' or $name eq 'entereval';
+    next unless $name eq 'gv';
+    my $gv = B::class($op) eq 'SVOP'
+      ? $op->gv : ( ( $cv->PADLIST->ARRAY )[1]->ARRAY )[ $op->padix ];
+    # since 5.22 a gv op may hold a reference to its sub instead
+    return 1 if $$gv and $gv->isa("B::GV") and $gv->NAME =~ /use_ok|plan/;
+  }
+  return 0;
+}
+
 # A BEGIN block, also use, holds the lexicals it closes over until it is
 # freed, right after it ran. Under O they are all kept, and without -b not
 # saved: do not count their references. Else my $x; BEGIN { $x = ... } is
 # not freed at the exit of its scope, but replaced, and a DESTROY is late.
 # The same as in B::C.
+# But a block which is run again is saved with its pad, and freed after
+# it: with its reference not counted the lexical was freed with it, and
+# my $PERLIO; BEGIN { require './test.pl'; $PERLIO = ... } was any other SV
+# in the main program (io/layers.t, op/caller.t).
 my %begin_refs;
 sub count_begin_refs {
   return if $savebegins or $] < 5.022;
@@ -2156,6 +2179,7 @@ sub count_begin_refs {
   return unless $begin_av->isa('B::AV');
   for my $cv ($begin_av->ARRAY) {
     next unless ref($cv) eq 'B::CV' and !$cv->XSUB;
+    next if begin_runs_again($cv);
     my $padlist = $cv->PADLIST;
     next unless $$padlist and $padlist->can('ARRAYelt');
     my $names = $padlist->ARRAYelt(0);
