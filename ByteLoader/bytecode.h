@@ -264,11 +264,22 @@ bl_name_utf8(const char *name)
         s++;
     return (*s && is_utf8_string((const U8*)name, strlen(name))) ? SVf_UTF8 : 0;
 }
+/* the same for a name with its length, which may contain a NUL */
+PERL_STATIC_INLINE U32
+bl_name_utf8n(const char *name, STRLEN len)
+{
+    const U8 *s = (const U8*)name;
+    const U8 * const e = s + len;
+    while (s < e && *s < 0x80)
+        s++;
+    return (s < e && is_utf8_string((const U8*)name, len)) ? SVf_UTF8 : 0;
+}
 #define BSET_gv_fetchpv(sv, arg)	sv = (SV*)gv_fetchpvn_flags(savepv(arg), strlen(arg), \
                                             GV_ADD|bl_name_utf8(arg),       \
                                             BL_GV_NOSCALAR(arg) ? SVt_PVGV : SVt_PV)
 #else
 #define bl_name_utf8(name) 0
+#define bl_name_utf8n(name, len) 0
 #define BSET_gv_fetchpv(sv, arg)	sv = (SV*)gv_fetchpv(savepv(arg), GV_ADD, \
                                             BL_GV_NOSCALAR(arg) ? SVt_PVGV : SVt_PV)
 #endif
@@ -278,8 +289,14 @@ bl_name_utf8(const char *name)
     } STMT_END
 #define BSET_gv_fetchpvn_flags(sv, arg) STMT_START {	 \
         int flags = (arg & 0xff80) >> 7; SVTYPE_t type = (SVTYPE_t)(arg & 0x7f); \
-	sv = (SV*)gv_fetchpvn_flags(savepv(bstate->bs_pv.pv), strlen(bstate->bs_pv.pv), \
-                                    flags|bl_name_utf8(bstate->bs_pv.pv), type); \
+	sv = (SV*)gv_fetchpvn_flags(bstate->bs_pv.pv, bstate->bs_pv.cur, \
+               flags|bl_name_utf8n(bstate->bs_pv.pv, bstate->bs_pv.cur), type); \
+	BSET_OBJ_STOREX(sv);				 \
+    } STMT_END
+/* the stash with the name of the preceding newpv, which may contain a NUL */
+#define BSET_gv_stashpvn(sv) STMT_START {			 \
+	sv = (SV*)gv_stashpvn(bstate->bs_pv.pv, bstate->bs_pv.cur, \
+               GV_ADD|bl_name_utf8n(bstate->bs_pv.pv, bstate->bs_pv.cur)); \
 	BSET_OBJ_STOREX(sv);				 \
     } STMT_END
 

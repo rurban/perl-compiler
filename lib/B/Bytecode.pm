@@ -199,6 +199,19 @@ sub pvstring($) {
   defined($pv) ? cstring( $pv . "\0" ) : "\"\"";
 }
 
+# The glob with this name as new object. A strconst ends at a NUL: the name
+# of *{"Foo\0A::bar"} is a pv with its length.
+sub asm_gv_fetch {
+  my $name = shift;
+  if ( $PERL510 and $name =~ /\0/ ) {
+    asm "newpv", pvstring $name;
+    asm "gv_fetchpvn_flags", ( 1 << 7 ) | B::SVt_PVGV();    # GV_ADD
+  }
+  else {
+    asm "gv_fetchpvx", cstring $name;
+  }
+}
+
 sub pvix($) {
   my $str = pvstring shift;
   my $ix  = $strtab{$str};
@@ -431,7 +444,7 @@ sub B::GV::ix {
         asm "newpv", pvstring $name;
         asm "gv_fetchpvn_flags", ( 1 << 7 ) | B::SVt_PVHV();    # GV_ADD
       } else {
-        asm "gv_fetchpvx", cstring $name;
+        asm_gv_fetch($name);
       }
       asm "stsv", $tix if $PERL56;
       $svtab{$$gv} = $varix = $ix = $tix++;
@@ -550,11 +563,18 @@ sub B::HV::ix {
     if ($name) {
       nice "[STASH $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
-      asm "gv_stashpvx", cstring $name;
+      if ( $PERL510 and $name =~ /\0/ ) {    # no strconst
+        asm "newpv", pvstring $name;
+        asm "gv_stashpvn";
+      }
+      else {
+        asm "gv_stashpvx", cstring $name;
+      }
       asm "ldsv", $tix if $PERL56;
       asm "sv_flags", $flags, as_hex($flags);
       $svtab{$$hv} = $varix = $ix = $tix++;
-      asm "xhv_name", pvix $name;
+      # a pvindex is a C string: gv_stashpvn has set the name with a NUL
+      asm "xhv_name", pvix $name unless $name =~ /\0/;
 
       # my $pmrootix = $hv->PMROOT->ix;	# XXX
       asm "ldsv", $varix = $ix unless $ix == $varix;
@@ -1342,7 +1362,7 @@ sub B::HV::bwalk {
       }
       nice "[prototype $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
-      asm "gv_fetchpvx", cstring ($hv->NAME . "::" . $k);
+      asm_gv_fetch( $hv->NAME . "::" . $k );
       $svtab{$$v} = $varix = $tix;
       # we need the sv_flags before, esp. for DEBUGGING asserts
       asm "sv_flags",  $v->FLAGS, as_hex($v->FLAGS);
@@ -1774,7 +1794,7 @@ sub extern_cv_gvix {
     $name = $stash->NAME . "::" . $name;
     nice "[GV $tix of sub $name]";
     B::Assembler::maxsvix($tix) if $debug{A};
-    asm "gv_fetchpvx", cstring $name;
+    asm_gv_fetch($name);
     $extcvgv{$$cv} = $varix = $ix = $tix++;
   }
   # one for the stash and one for each op

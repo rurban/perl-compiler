@@ -1227,3 +1227,6 @@ __END__
 # The pp function of a custom op, as of Devel::Peek::Dump: found by its name
 # among the registered custom ops, once its module is loaded.
 0   14	op_custom	PL_op					strconst	x
+# The stash with the name of the preceding newpv: a name with a NUL is no
+# strconst. Its globs are fetched with newpv and gv_fetchpvn_flags.
+0   8	gv_stashpvn	bstate->u.bs_sv				none		x
