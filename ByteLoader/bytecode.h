@@ -959,6 +959,12 @@ bl_begin_hints(pTHX_ CV *cv, U32 *old_hints, HV **old_hh)
                 SvREFCNT_dec(chain);
                 PL_hints |= HINT_LOCALIZE_HH;
             }
+            else {
+                /* never without: ${^OPEN} = ... of open.pm stores into it,
+                   and crashed in the mg_set of the lost value */
+                hv = newHV();
+                hv_magic(hv, NULL, PERL_MAGIC_hints);
+            }
             GvHV(PL_hintgv) = hv;
             return TRUE;
         }
