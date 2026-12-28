@@ -176,6 +176,9 @@
         * C, CC: the reference to an element of a tied hash or array of a
           BEGIN block is saved as LV of type t, without its HE: SEGV when
           it was freed.
+        * CC: -O1, -ffreetmps-each-bblock, does not delay FREETMPS to the end
+          of the basic block anymore: an object held by a temp was
+          destroyed late. It is the same as -ffreetmps-each-loop of -O2.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

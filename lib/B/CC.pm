@@ -108,7 +108,7 @@ pv_copy_on_grow
 
 B<-O1> sets B<-ffreetmps-each-bblock> and B<-ftype-attr>.
 
-B<-O2> sets B<-ffreetmps-each-loop> instead, adds B<-ftype-infer> since
+B<-O2> adds B<-ftype-infer> since
 perl 5.18, with the native arrays, and C<-faelem> on non-threaded perls.
 
 B<-O3> adds B<-fno-taint> and B<-fno-magic> to B<-O2>. The compiled code
@@ -135,20 +135,13 @@ Unknown optimizations are passed down to L<B::C>.
 
 =item B<-ffreetmps-each-bblock>
 
-Delays FREETMPS from the end of each statement to the end of the each
-basic block.
-
-Enabled with B<-O1>.
-
 =item B<-ffreetmps-each-loop>
 
 Omits the FREETMPS of a statement, if the statement before it in its
 basic block consists only of inlined ops, which leave no temporaries.
-Before 1.58_04 it delayed FREETMPS to the end of the group of basic
-blocks forming a loop, which destroyed objects too late.
-At most one of the freetmps-each-* options can be used.
-
-Enabled with B<-O2>.
+Before 1.58_04 they delayed FREETMPS to the end of the basic block, or
+of the group of basic blocks forming a loop, which destroyed objects too
+late. Both are the same now, enabled with B<-O1> and B<-O2>.
 
 =item B<-faelem>
 
@@ -427,9 +420,6 @@ my @cxstack;       # Shadows the (compile-time) cxstack for next,last,redo
 my $labels;         # hashref to array of op labels
 my %constobj;      # OP_CONST constants as Stackobj-derived objects
                     # keyed by $$sv.
-my $need_freetmps = 0;	# We may postpone FREETMPS to the end of each basic
-			# block or even to the end of each loop of blocks,
-			# depending on optimisation options.
 my $know_op       = 0;	# Set when C variable op already holds the right op
 			# (from an immediately preceding DOOP(ppname)).
 my $compile_op;		# the op which is compiled now, for its warnings
@@ -485,7 +475,6 @@ $async_signals{$_} = 1 for # more 5.16 ops which do PERL_ASYNC_CHECK
   qw(substcont next redo goto leavewhen);
 # perl patchlevel to generate code for (defaults to current patchlevel)
 my $patchlevel = int( 0.5 + 1000 * ( $] - 5 ) );    # XXX unused?
-my $MULTI      = $Config{usemultiplicity};
 my $ITHREADS   = $Config{useithreads};
 my $PERL510    = ( $] >= 5.009005 );
 my $PERL512    = ( $] >= 5.011 );
@@ -6019,18 +6008,16 @@ sub pp_nextstate {
   debug( sprintf( "CopLABEL %s\n", $op->label ) ) if $op->label and $debug{cxstack};
   runtime("TAINT_NOT;") if $opt_taint; # TODO Not always needed (resets PL_taint = 0)
   runtime("sp = PL_stack_base + cxstack[cxstack_ix].blk_oldsp;"); # TODO reset sp not needed always
-  if ($freetmps_each_loop) {
+  if ($freetmps_each_loop or $freetmps_each_bblock) {
     # Only after a statement which called a pp function, or at the start
-    # of a basic block. Not delayed to the end of the loop: an object which
-    # is held by a temp, as the result of a new, must be destroyed with the
-    # statement as in perl. my $o = C->new; undef $o; did not call DESTROY.
+    # of a basic block. Not delayed to the end of the basic block or the
+    # loop: an object which is held by a temp, as the result of a new, must
+    # be destroyed with the statement as in perl. my $o = C->new; undef $o;
+    # did not call DESTROY.
     if ($tmps_dirty) {
       runtime("FREETMPS;");
       $tmps_dirty = 0;
     }
-  }
-  elsif ($freetmps_each_bblock) {
-    $need_freetmps = 1;
   }
   else {
     runtime("FREETMPS;"); # TODO Not always needed
@@ -8676,13 +8663,6 @@ sub cc {
     do {
       $done{$$op} = $name;
       $op = compile_bblock($op);
-      # The delayed FREETMPS only at the end of a statement. A basic block
-      # ends also within one, with its temps on the stack. bless {} with 5.38
-      if ( $need_freetmps && $freetmps_each_bblock
-           && defined($op) && $$op && $op->isa('B::COP') ) {
-        runtime("FREETMPS;");
-        $need_freetmps = 0;
-      }
     } while defined($op) && $$op && !$done{$$op};
     if ( !$$op ) {
       runtime( "PUTBACK;",

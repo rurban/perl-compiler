@@ -353,15 +353,22 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 ## agentzh port
 
 - [ ] Continue the port topic by topic, Bytecode first, then C.
-- [ ] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
-- [ ] `t/agentzh/bytecode.t`: 108 TODO blocks fail with 5.44, 100 with
-      cperl at `4ea8657e` (before 144 and 133). `dev/azwhy.pl` prints
-      why. Fixed from it since: glob copies as stash entries (322,
-      328-336, 347), tied element references (244, 246, 250, 252), the
-      utf8 cache (258, 259), `use vars` (264), `:method` of an XSUB (204),
-      aliases of core subs (208, 218), booleans (89). The rest are single
-      cases, as `BEGIN { delete $main::{"Foo::"} }`, `%ENV` of a BEGIN
-      block, `$~` and `$=` of STDOUT, weak references to XSUBs.
+- [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
+      perl 5.44 at `2dee3188`: 125 pass, 161 TODO blocks fail, 39 of
+      the TODO blocks pass now. 252 crashed, a tied element reference of
+      type T: fixed, with 244.
+- [ ] `t/agentzh/bytecode.t`: 83 TODO blocks fail with 5.44, 78 with
+      cperl at `b12ea035` (before 144 and 133). `dev/azwhy.pl` prints
+      why. Fixed from it: glob copies as stash entries (322, 328-336,
+      347), tied element references (244, 246, 250, 252), the utf8 cache
+      (258, 259), `use vars` (264), `:method` of an XSUB (204), aliases of
+      core subs (208, 218), booleans (89), the alias of a lexical sub
+      (141). The rest are single cases: `BEGIN { delete $main::{"Foo::"}
+      }` with subs and globs of the deleted stash, XSUBs installed by
+      hand, `%ENV` of a BEGIN block (304, 365), `$~` and `$=` of STDOUT
+      (366), a qr object with a code block of a BEGIN block (179), weak
+      references to XSUBs (281). 364 is the `-qq` of the test, see O.pm
+      below.
 - [ ] To clear with Yichun: the cperl breakage in his fork, the license
       lines, the ByteLoader format version, the git history.
 
@@ -372,9 +379,10 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 
 ## B::CC
 
-- [ ] `-O1`, `-ffreetmps-each-bblock`: still delays FREETMPS to the end of
-      the basic block, so an object held by a temp is destroyed late
-      there. `-O2` was fixed.
+- [x] `-O1`, `-ffreetmps-each-bblock`: delayed FREETMPS to the end of the
+      basic block, so an object held by a temp was destroyed late there.
+      Now as `-ffreetmps-each-loop` of `-O2`, only omitted after a
+      statement of inlined ops.
 - [x] The global `dJMPENV;` of `C.pm` is gone: the two END block runners
       of B::C have their own.
 - [x] `%need_curcop` is removed: `doop` always writes `PL_curcop`.
@@ -385,8 +393,8 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 - [ ] try/catch is not compiled: a die caught by a `catch` continues the
       rest of the function in the run loop, with the static ops. Works,
       but slowly. As `entertry` with its own JMPENV.
-- [ ] One PP_EVAL: the macro of `cc_runtime.h` for 5.10 and later is
-      overridden by the one which `output_runtime` prints.
+- [x] One PP_EVAL: the macro of `cc_runtime.h` for 5.10 and later was
+      overridden by the one which `output_runtime` printed.
 
 ## Before the release
 
