@@ -1241,6 +1241,8 @@ __END__
 # preceding newpv, the arg its stash.
 0   10	gv_copyx	bstate->u.bs_sv				svindex		x
 0   16	gv_newx		bstate->u.bs_sv				svindex		x
+# The :lvalue of a sub declaration for the XSUB of the glob
+0   10	gp_cv_lvalue	bstate->u.bs_sv				none		x
 # A saved @ISA: its set magic enters the class into PL_isarev of its
 # parents, for the method caches.
 0   10	isa_changed	bstate->u.bs_sv				none		x

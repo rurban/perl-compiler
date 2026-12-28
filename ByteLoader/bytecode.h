@@ -1190,6 +1190,14 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
     } STMT_END
 #endif
 
+/* sub utf8::valid :lvalue; The attribute of a declaration for an XSUB,
+   which is not saved. Not yet there if its module is loaded later. */
+#define BSET_gp_cv_lvalue(sv)						\
+    STMT_START {							\
+	if (sv && isGV_with_GP(sv) && GvCV((GV*)sv))			\
+	    CvLVALUE_on(GvCV((GV*)sv));					\
+    } STMT_END
+
 /* A saved @ISA: only its change enters the class into PL_isarev of its
    parents, by its set magic. Without, a method redefined at run-time in a
    parent was not seen by a class which had it cached. */

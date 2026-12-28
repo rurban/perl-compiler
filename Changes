@@ -137,6 +137,8 @@
           was the glob of the stash itself: an assignment to the scalar
           removed the glob of the program, Undefined subroutine &main::5.
           New instructions gv_copyx and gv_newx.
+        * Bytecode: sub utf8::valid :lvalue; the attribute of a declaration
+          for an XSUB. New instruction gp_cv_lvalue.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the
