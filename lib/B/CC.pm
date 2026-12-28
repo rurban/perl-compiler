@@ -7595,6 +7595,12 @@ sub sassign {
   # into the element of a native array, which was not pushed
   return native_store( $op, delete $native_pending{$$op} )
     if %native_pending and $native_pending{$$op};
+  # The assignment to a constant, as to a :const lexical of cperl which is
+  # folded: pp_sassign dies with Modification of a read-only value. The C
+  # code was 5 = 6;
+  return default_pp($op)
+    if @stack >= ( $backwards ? 2 : 1 )
+    and ref $stack[ $backwards ? -2 : -1 ] eq 'B::Stackobj::Const';
   if ( @stack >= 2 ) {
     $dst = pop @stack;
     $src = pop @stack;

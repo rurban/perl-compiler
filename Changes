@@ -179,6 +179,11 @@
         * CC: -O1, -ffreetmps-each-bblock, does not delay FREETMPS to the end
           of the basic block anymore: an object held by a temp was
           destroyed late. It is the same as -ffreetmps-each-loop of -O2.
+        * CC: the init of a :const variable or field of cperl, has Num $x
+          :const = 1.0, is done by pp_sassign: Modification of a read-only
+          value attempted.
+        * CC: the assignment to a constant, as to a folded :const lexical,
+          dies at run-time: the C code 5 = 6; did not compile.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the
