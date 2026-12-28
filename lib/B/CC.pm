@@ -6936,8 +6936,8 @@ sub operand_code {
 sub operand_box {
   my ( $side, $o ) = @_;
   return () if $o->[0] eq 's';
-  return $o->[0] eq 'i' ? "${side}_ = sv_2mortal(newSViv(${side}i_));"
-                        : "${side}_ = sv_2mortal(newSVnv(${side}n_));";
+  return sprintf( "%s_ = sv_2mortal(%s(%s));",
+                  $side, $o->[0] eq 'i' ? "newSViv" : "newSVnv", $o->[1] );
 }
 
 # Both operands of a binop, and the code to load them. Before the perl op
@@ -6957,7 +6957,7 @@ sub checked_operands {
     $l = pop_operand();
   }
   write_back_stack();
-  write_back_lexicals();
+  checked_write_back();
   $curcop->write_back if $curcop and $curcop->[0];
   runtime( "{ IV li_ = 0, ri_ = 0; NV ln_ = 0, rn_ = 0; int lt_, rt_; SV *l_ = NULL, *r_ = NULL;",
            operand_code( 'r', $r ) );
@@ -6973,13 +6973,59 @@ sub checked_operands {
   return ( $l, $r );
 }
 
-# The perl op with both operands as SVs, for the else of the check
+# The lexicals around an inlined op with a perl op as fallback, which may
+# run perl code. The untyped ones are written back before the check, and
+# their C values are not valid after it. The typed ones keep their C
+# values: they are written back and loaded again only in the branch of the
+# perl op, see checked_perl_op. Not the op targets: they are dead, or
+# written back with the shadow stack.
+sub checked_write_back {
+  foreach my $lex (@pad) {
+    next unless ref $lex;
+    next if $lex->{flags} & TEMPORARY or $lex->{type} == T_INT or $lex->{type} == T_NUM;
+    $lex->write_back;
+  }
+}
+
+sub checked_invalidate {
+  foreach my $lex (@pad) {
+    next unless ref $lex;
+    next if $lex->{type} == T_INT or $lex->{type} == T_NUM;
+    $lex->invalidate;
+    $lex->{flags} |= VALID_SV if $lex->{flags} & TEMPORARY;    # dead
+  }
+}
+
+# The result SV of such an op, in a C variable: the target, or the result
+# of the perl op, which may be any SV with overloading.
+sub checked_result {
+  my $reg = shift;
+  my $obj = B::Stackobj::Aelem->element($$reg);
+  $obj->{preg} = $reg;    # keeps the pseudo-register
+  return $obj;
+}
+
+# The perl op with both operands as SVs, for the else of the check. As a
+# sub call it sees the typed lexicals, but no register.
 sub checked_perl_op {
   my ( $op, $l, $r ) = @_;
-  runtime( "} else {",
-           operand_box( 'l', $l ), operand_box( 'r', $r ),
+  runtime("} else {");
+  my @typed = grep { ref $_ and !( $_->{flags} & ( REGISTER | TEMPORARY ) )
+                     and ( $_->{type} == T_INT or $_->{type} == T_NUM ) } @pad;
+  my %flags;
+  for my $lex (@typed) {
+    $flags{$lex} = $lex->{flags};
+    $lex->write_back;
+  }
+  runtime( operand_box( 'l', $l ), operand_box( 'r', $r ),
            "EXTEND(sp, 2); PUSHs(l_); PUSHs(r_);" );
   doop($op);
+  # only in this branch: the state of the lexicals is as before it
+  for my $lex (@typed) {
+    my $flags = $lex->{flags} = $flags{$lex};
+    runtime("$lex->{iv} = SvOK($lex->{sv}) ? SvIV($lex->{sv}) : 0;") if $flags & VALID_INT;
+    runtime("$lex->{nv} = SvOK($lex->{sv}) ? SvNV($lex->{sv}) : 0;") if $flags & VALID_NUM;
+  }
 }
 
 # add, subtract and multiply
@@ -6991,17 +7037,19 @@ sub checked_binop {
   my $t = $assign ? "l_" : $targ->{sv};
   # a tied or typed target: op= and my $x = $a + $b with OPpTARGET_MY
   my $magic = ( $assign or !( $targ->{flags} & TEMPORARY ) ) ? " SvSETMAGIC($t);" : "";
+  my $res   = B::Pseudoreg->new( "SV", "*rsv" );
   runtime( "if (lt_ >= 0 && rt_ >= 0 && bc_$name(aTHX_ $t, lt_, li_, ln_, rt_, ri_, rn_)) {",
            "\t/* " . $op->name . " */",
-           "$magic EXTEND(sp, 1); PUSHs($t);" );
+           "$magic $$res = $t;" );
   checked_perl_op( $op, $l, $r );
-  runtime( "}", "}" );
+  runtime( "$$res = POPs;", "}", "}" );
   $know_op = 0;
-  invalidate_lexicals();
+  checked_invalidate();
   if ($targ) {
     $targ->invalidate;
     $targ->{flags} |= VALID_SV;
   }
+  push @stack, checked_result($res);
   return $op->next;
 }
 
@@ -7021,17 +7069,17 @@ sub bool_result {
 sub checked_cmp {
   my ( $op, $cond ) = @_;
   my $bool = bool_result($op) ? B::Stackobj::Bool->new( B::Pseudoreg->new( "int", "b" ) ) : undef;
+  my $res  = $bool ? undef : B::Pseudoreg->new( "SV", "*rsv" );
   my ( $l, $r ) = checked_operands($op);
   runtime( "if (lt_ >= 0 && rt_ >= 0) {\t/* " . $op->name . " */",
            "const int c_ = bc_ncmp(lt_, li_, ln_, rt_, ri_, rn_);",
            $bool ? "$bool->{iv} = $cond;"
-                 : "EXTEND(sp, 1); PUSHs(($cond) ? &PL_sv_yes : &PL_sv_no);" );
+                 : "$$res = ($cond) ? &PL_sv_yes : &PL_sv_no;" );
   checked_perl_op( $op, $l, $r );
-  runtime("sv = POPs; $bool->{iv} = SvTRUE(sv);") if $bool;
-  runtime( "}", "}" );
+  runtime( $bool ? "sv = POPs; $bool->{iv} = SvTRUE(sv);" : "$$res = POPs;", "}", "}" );
   $know_op = 0;
-  invalidate_lexicals();
-  push @stack, $bool if $bool;
+  checked_invalidate();
+  push @stack, $bool || checked_result($res);
   return $op->next;
 }
 
@@ -7074,8 +7122,9 @@ sub guarded_binop {
   };
   my $r = $pop->( $rconv, 0 );
   my $l = $pop->( $lconv, $assign );
+  my $res = $bool ? undef : B::Pseudoreg->new( "SV", "*rsv" );
   write_back_stack();
-  write_back_lexicals();
+  checked_write_back();
   $curcop->write_back if $curcop and $curcop->[0];
   runtime("{ SV *l_ = NULL, *r_ = NULL;");
   my ( @guard, @expr );
@@ -7095,27 +7144,20 @@ sub guarded_binop {
   my $set  = $rtype eq 'UV' ? "sv_setuv" : "sv_setiv";
   runtime( sprintf( "if (%s) {\t/* %s */", join( " && ", @guard ) || "1", $op->name ),
       $bool             ? "$bool->{iv} = $expr;"
-    : $rtype eq 'bool'  ? "EXTEND(sp, 1); PUSHs(($expr) ? &PL_sv_yes : &PL_sv_no);"
+    : $rtype eq 'bool'  ? "$$res = ($expr) ? &PL_sv_yes : &PL_sv_no;"
     : ( "$set($t, $expr);",
         ( $assign or !( $targ->{flags} & TEMPORARY ) ) ? "SvSETMAGIC($t);" : (),
-        "EXTEND(sp, 1); PUSHs($t);" ) );
-  runtime( "} else {",
-           ( map { my ( $side, $o ) = @$_;
-                   $o->[0] eq 's' || defined $o->[2] ? ()
-                     : sprintf( "%s_ = sv_2mortal(%s(%s));", $side,
-                                $o->[0] eq 'i' ? "newSViv" : "newSVnv", $o->[1] )
-                 } [ 'l', $l ], [ 'r', $r ] ),
-           "EXTEND(sp, 2); PUSHs(l_); PUSHs(r_);" );
-  doop($op);
-  runtime("sv = POPs; $bool->{iv} = SvTRUE(sv);") if $bool;
-  runtime( "}", "}" );
+        "$$res = $t;" ) );
+  # the operands for the perl op: [ kind, C value ] to box, or the SV
+  checked_perl_op( $op, map { $_->[0] eq 's' || defined $_->[2] ? ['s'] : [ @$_[ 0, 1 ] ] } $l, $r );
+  runtime( $bool ? "sv = POPs; $bool->{iv} = SvTRUE(sv);" : "$$res = POPs;", "}", "}" );
   $know_op = 0;
-  invalidate_lexicals();
+  checked_invalidate();
   if ($targ) {
     $targ->invalidate;
     $targ->{flags} |= VALID_SV;
   }
-  push @stack, $bool if $bool;
+  push @stack, $bool || checked_result($res);
   return $op->next;
 }
 
@@ -7280,18 +7322,19 @@ sub pp_ncmp {
     return default_pp($op) if $op->flags & OPf_STACKED;
     # as checked_cmp, with the number in the target or undef for a NaN
     my $targ = $pad[ $op->targ ];
+    my $res  = B::Pseudoreg->new( "SV", "*rsv" );
     my ( $l, $r ) = checked_operands($op);
     runtime( "if (lt_ >= 0 && rt_ >= 0) {\t/* ncmp */",
              "const int c_ = bc_ncmp(lt_, li_, ln_, rt_, ri_, rn_);",
-             "EXTEND(sp, 1);",
-             "if (c_ == 2) PUSHs(&PL_sv_undef);",
-             "else { sv_setiv($targ->{sv}, c_); PUSHs($targ->{sv}); }" );
+             "if (c_ == 2) $$res = &PL_sv_undef;",
+             "else { sv_setiv($targ->{sv}, c_); $$res = $targ->{sv}; }" );
     checked_perl_op( $op, $l, $r );
-    runtime( "}", "}" );
+    runtime( "$$res = POPs;", "}", "}" );
     $know_op = 0;
-    invalidate_lexicals();
+    checked_invalidate();
     $targ->invalidate;
     $targ->{flags} |= VALID_SV;
+    push @stack, checked_result($res);
     return $op->next;
   }
   if ( $op->flags & OPf_STACKED ) {
