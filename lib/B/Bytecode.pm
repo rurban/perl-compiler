@@ -413,6 +413,17 @@ sub B::PADNAMELIST::ix {
   }
 }
 
+# The glob of the name of a glob in its stash, if there is one: the glob
+# itself, or the one it is a copy of.
+sub gv_named {
+  my $gv = shift;
+  no strict 'refs';
+  my $stash = \%{ $gv->STASH->NAME . '::' };
+  my $elem  = $gv->NAME;
+  return unless exists $stash->{$elem} and ref \$stash->{$elem} eq 'GLOB';
+  return B::svref_2object( \$stash->{$elem} );
+}
+
 sub B::GV::ix {
   my ( $gv, $desired ) = @_;
   my $ix = $svtab{$$gv};
@@ -452,16 +463,11 @@ sub B::GV::ix {
       # program, Undefined subroutine &main::5. It is a new SV, which
       # shares the GP of the glob as the assignment of it. Or with its own
       # GP, if the glob got another one since, as with undef *foo.
+      # The copy as stash entry, $main::{x} = *Foo::x, has no SVf_FAKE
+      # anymore when an op takes it as glob.
       my $copy_stashix;
-      if ( $] >= 5.016 and $gv->FLAGS & 0x01000000 and ref( $gv->STASH ) eq 'B::HV' ) {    # SVf_FAKE
-        my $real;
-        {
-          no strict 'refs';
-          my $stash = \%{ $gv->STASH->NAME . '::' };
-          my $elem  = $gv->NAME;
-          $real = B::svref_2object( \$stash->{$elem} )
-            if exists $stash->{$elem} and ref \$stash->{$elem} eq 'GLOB';
-        }
+      if ( $] >= 5.016 and ref( $gv->STASH ) eq 'B::HV' ) {
+        my $real = gv_named($gv);
         if ( $real and $$real != $$gv and $real->isGV_with_GP and $real->GP == $gv->GP ) {
           my $realix = $real->ix;
           nice "[GV $tix]";
@@ -473,7 +479,8 @@ sub B::GV::ix {
           asm "sv_refcnt", $gv->REFCNT;
           return $ix;
         }
-        $copy_stashix = $gv->STASH->ix if !$real or $$real != $$gv;
+        $copy_stashix = $gv->STASH->ix
+          if $gv->FLAGS & 0x01000000 and ( !$real or $$real != $$gv );    # SVf_FAKE
       }
       nice "[GV $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
@@ -1544,6 +1551,16 @@ sub vars_glob {
   return $INC{$file} ? 0 : 1;
 }
 
+# True for a glob copy: with SVf_FAKE, or another glob than the one of its
+# name, with the same GP.
+sub gv_is_copy {
+  my $gv = shift;
+  return 1 if $gv->FLAGS & 0x01000000;
+  return 0 unless $gv->isGV_with_GP and ref( $gv->STASH ) eq 'B::HV';
+  my $real = gv_named($gv);
+  return ( $real and $$real != $$gv and $real->isGV_with_GP and $real->GP == $gv->GP ) ? 1 : 0;
+}
+
 sub B::HV::bwalk {
   my $hv = shift;
   return if $walked{$$hv}++;
@@ -1551,11 +1568,11 @@ sub B::HV::bwalk {
   #while ( my ( $k, $v ) = each %stash )
   foreach my $k (keys %stash) {
     my $v = $stash{$k};
-    # $main::{Q} = *STDOUT; a glob copy as stash entry, not the glob of its
-    # name: stored by its key. Fetched by its name the entry was gone.
-    if ( $PERL522 and $v->SvTYPE == $SVt_PVGV and $v->FLAGS & 0x01000000 # SVf_FAKE
-         and $k !~ /::\z/ and $v->can('NAME') and $v->NAME ne $k
-         and !( $] > 5.013005 and $hv->NAME eq 'B' ) ) {
+    # $main::{Q} = *STDOUT; or $main::{x} = *Foo::x; a glob copy as stash
+    # entry, not the glob of its name: stored by its key. Fetched by its
+    # name the entry was gone.
+    if ( $PERL522 and $v->SvTYPE == $SVt_PVGV and $k !~ /::\z/
+         and !( $] > 5.013005 and $hv->NAME eq 'B' ) and gv_is_copy($v) ) {
       nice "[stash entry $k]";
       my $vix = $v->ix;
       my $hvix = $hv->ix;

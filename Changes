@@ -155,9 +155,9 @@
           &Regexp::DESTROY } removed the sub of the program.
         * Bytecode: Opcodes is loaded with CORE::require, not with a
           CORE::GLOBAL::require of the program (DEBUGGING only).
-        * Bytecode: a glob copy as stash entry, BEGIN { $main::{Q} = *STDOUT },
-          is stored under its key: Can't use an undefined value as a
-          symbol reference.
+        * Bytecode: a glob copy as stash entry, BEGIN { $main::{Q} = *STDOUT }
+          or $main::{x} = *Foo::x, is stored under its key: Can't use an
+          undefined value as a symbol reference.
         * Bytecode: the type of an LV was 0, the assembler took the char as
           number: ref \$h{k} of a tied hash was LVALUE, not SCALAR, with
           Attempt to free unreferenced scalar. And the index of the
