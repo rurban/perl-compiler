@@ -184,6 +184,10 @@
           value attempted.
         * CC: the assignment to a constant, as to a folded :const lexical,
           dies at run-time: the C code 5 = 6; did not compile.
+        * CC: PL_curcop is written before a jump and at the end of a basic
+          block. A block within a statement, as a branch of ?:, ran with
+          the one of a statement before: Carp::longmess and confess had
+          no args, ** Incomplete caller override detected **.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

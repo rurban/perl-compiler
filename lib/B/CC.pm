@@ -960,6 +960,8 @@ hence generating code which doesn't match state of the other execution paths.
 
 sub save_or_restore_lexical_state {
   my $bblock = shift;
+  # before a jump to the block, see compile_bblock
+  $curcop->write_back if $curcop and $curcop->[0];
   unless ( exists $lexstate{$bblock} ) {
     foreach my $lex (@pad) {
       next unless ref($lex);
@@ -1127,6 +1129,7 @@ sub reload_lexicals {
     }
   }
   sub invalidate { $_[0]->[1] = 0 }    # force C variable to be invalid
+  sub validate   { $_[0]->[1] = 1 }    # the C variable is valid
 }
 {
 
@@ -8597,6 +8600,12 @@ sub compile_bblock {
   write_label($op);
   $know_op = 0;
   $tmps_dirty = 1;
+  # PL_curcop is the statement which runs when the block is entered: each
+  # block writes it at its end. The shadow is the one of the block which
+  # was compiled before, not of a predecessor: with it a block within a
+  # statement, as a branch of ?:, did not write PL_curcop, or wrote the
+  # wrong one. caller in package DB of Carp did not set @DB::args then.
+  $curcop->validate;
   do {
     my $name = $op->name;
     $op = compile_op($op);
@@ -8616,6 +8625,7 @@ sub compile_bblock {
   }
   write_back_stack();    # boo hoo: big loss
   reload_lexicals();
+  $curcop->write_back if $curcop->[0];
   return $op;
 }
 
