@@ -3886,12 +3886,16 @@ sub B::PVLV::save {
   my ($pvsym, $cur, $len, $pv, $static, $flags) = save_pv_or_rv ($sv, $fullname);
   my ( $lvtarg, $lvtarg_sym ); # XXX missing
   my $tmp_pvsym = $pvsym;
+  # The element of a tied hash or array: with T its target is a HE, which
+  # is not saved, and which sv_clear gives back to its pool: SEGV when the
+  # reference to it was freed. As t it has no target.
+  my $lvtype = $sv->TYPE eq 'T' ? 't' : $sv->TYPE;
   if ($PERL514) {
     $xpvlvsect->comment('STASH, MAGIC, CUR, LEN, GvNAME, xnv_u, TARGOFF, TARGLEN, TARG, TYPE');
     $xpvlvsect->add(
        sprintf("Nullhv, {0}, %u, %s, 0/*GvNAME later*/, %s, %u, %u, Nullsv, %s",
 	       $cur, $] >= 5.017006 ? "{$len}" : $len, nvx($sv->NVX),
-	       $sv->TARGOFF, $sv->TARGLEN, cchar( $sv->TYPE ) ));
+	       $sv->TARGOFF, $sv->TARGLEN, cchar( $lvtype ) ));
     $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
     $svsect->add(sprintf("&xpvlv_list[%d], $u32fmt, 0x%x, {(char*)%s}",
                          $xpvlvsect->index, $sv->REFCNT, $sv->FLAGS, $tmp_pvsym));

@@ -173,6 +173,9 @@
           sv_bool.
         * Bytecode: the glob alias of a lexical sub, my sub f { } BEGIN {
           *alias = \&f }, has the sub of the pad: Undefined subroutine.
+        * C, CC: the reference to an element of a tied hash or array of a
+          BEGIN block is saved as LV of type t, without its HE: SEGV when
+          it was freed.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the
