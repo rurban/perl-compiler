@@ -8922,8 +8922,9 @@ sub compile_stats {
 # Accessible via use B::CC '-ftype-attr'; in user code, or -MB::CC=-O2 on the cmdline
 sub import {
   my @options = @_;
-  # Allow debugging in CHECK blocks without Od
-  $DB::single = 1 if defined &DB::DB;
+  # Allow debugging in CHECK blocks without Od. With perl -d only: the
+  # program may have loaded DB.pm, which defines DB::DB too.
+  $DB::single = 1 if $^P and defined &DB::DB;
   my ( $option, $opt, $arg );
   # init with -O0
   foreach my $ref ( values %optimise ) {
@@ -9125,7 +9126,10 @@ OPTION:
                O B::Stackobj B::Stackobj::Bool B::Stackobj::Padsv
                B::Stackobj::Const B::Stackobj::Aelem B::Bblock));
   $B::C::all_bc_deps{$_}++ for qw(Opcodes Opcode B::Concise attributes double int num str string subs);
-  mark_skip(qw(DB Term::ReadLine)) if defined &DB::DB;
+  # Not the package DB of a program which uses DB.pm: its globs were
+  # &PL_sv_undef, local $DB::sub = sub { } died with Modification of a
+  # read-only value attempted (lib/DB.t).
+  mark_skip(qw(DB Term::ReadLine)) if $^P and defined &DB::DB;
 
   # Set some B::C optimizations, unless explicitly given with -f.
   # %c_optimise is keyed by the B::C option variable ref.
