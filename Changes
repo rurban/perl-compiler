@@ -168,6 +168,9 @@
           block are saved, use vars qw($x); BEGIN { $x = 5 }.
         * Bytecode: the alias of a core sub, BEGIN { *myabs = \&CORE::abs },
           is saved: a string eval died with Undefined subroutine.
+        * Bytecode: a boolean of a BEGIN block stays one for
+          builtin::is_bool, our $b; BEGIN { $b = (1 == 1) }. New instruction
+          sv_bool.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

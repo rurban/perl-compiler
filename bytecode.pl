@@ -1249,6 +1249,8 @@ __END__
 0   10	xcv_inline	bstate->u.bs_sv				opindex		x
 # cperl: the type of the value of an op, with its origin
 0   10	op_rettype	PL_op					U8		x
+# A boolean of 5.36: the copy of PL_sv_yes (1) or PL_sv_no (2)
+0   10	sv_bool		bstate->u.bs_sv				U8		x
 # A saved @ISA: its set magic enters the class into PL_isarev of its
 # parents, for the method caches.
 0   10	isa_changed	bstate->u.bs_sv				none		x

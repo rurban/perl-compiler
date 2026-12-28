@@ -816,6 +816,8 @@ sub B::RV::bsave($$) {
   asm "rv_weaken" if $weak and $rvix;
 }
 
+my $is_bool = B::SV->can('IsBOOL') ? 1 : 0;
+
 sub B::PV::bsave($$) {
   my ( $sv, $ix ) = @_;
   # a reference in a PV body, as a folded constant with an object: use bigint
@@ -823,6 +825,14 @@ sub B::PV::bsave($$) {
     if $PERL512 and $sv->FLAGS & B::SVf_ROK and ref $sv eq "B::PV";
   $sv->B::NULL::bsave($ix);
   return unless $sv;
+  # A boolean of 5.36, the copy of !!1 or !!0 with the string of
+  # PL_sv_yes or PL_sv_no. With its own string builtin::is_bool was false.
+  if ( $is_bool and $sv->IsBOOL ) {
+    my $flags = $sv->FLAGS;
+    asm "sv_bool", $sv->TRUE ? 1 : 2;    # asm skips an arg of 0
+    asm "sv_flags", $flags, as_hex($flags);
+    return;
+  }
   if ($PERL56) {
     #$sv->B::SV::bsave;
     if ($sv->FLAGS & $POK) {

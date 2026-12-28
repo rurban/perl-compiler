@@ -1223,6 +1223,18 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
 #define BSET_op_rettype(o, arg)		NOOP
 #endif
 
+/* A boolean of 5.36 has the string of PL_sv_yes or PL_sv_no: a copy of
+   them. The flags are set after it. */
+#ifdef SvIsBOOL
+#define BSET_sv_bool(sv, arg)						\
+    STMT_START {							\
+	SvFLAGS(sv) &= SVTYPEMASK;					\
+	sv_setsv(sv, (arg) == 1 ? &PL_sv_yes : &PL_sv_no);		\
+    } STMT_END
+#else
+#define BSET_sv_bool(sv, arg)		NOOP
+#endif
+
 /* A saved @ISA: only its change enters the class into PL_isarev of its
    parents, by its set magic. Without, a method redefined at run-time in a
    parent was not seen by a class which had it cached. */
