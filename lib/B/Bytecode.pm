@@ -1118,6 +1118,62 @@ sub B::IO::bsave($$) {
   }
 }
 
+# A BEGIN block which is run again at load-time found every sub of the
+# program defined, which it references. When it ran at compile-time the
+# ones after it were not yet: BEGIN { require './test.pl'; undef
+# &Regexp::DESTROY } removed the sub Regexp::DESTROY of the program
+# (re/qr_gc.t). Such a sub is loaded before the block as it was, a stub,
+# and with its body after the block ran. The same CV, the block may have
+# taken a reference to it: use overload '+' => \&add;
+my ( $begin_cv, @begin_stubs, %begin_fill );
+
+sub begin_stub {
+  my $cv = shift;
+  return 0 unless ref($cv) eq 'B::CV' and $$cv != $$begin_cv and !$cv->XSUB;
+  return 0 if $begin_fill{$$cv};
+  # not an anon sub, a closure, a lexical sub or another block
+  return 0 if $cv->CvFLAGS & 0x101e0 or !${ $cv->ROOT };
+  # of its file, not of one which the block requires and which is compiled
+  # with it, as test.pl by -H
+  return 0 unless $cv->FILE eq $begin_cv->FILE and $files{ $cv->FILE };
+  return 0 unless $cv->OUTSIDE_SEQ > $begin_cv->OUTSIDE_SEQ;
+  # nor a sub of the block
+  for ( my $out = $cv->OUTSIDE ; ref($out) eq 'B::CV' and $$out ; $out = $out->OUTSIDE ) {
+    return 0 if $$out == $$begin_cv;
+  }
+  return 1;
+}
+
+# Saves a BEGIN block to run again, and returns its index.
+sub begin_ix {
+  my $outer = $begin_cv;
+  $begin_cv = shift;
+  my $ix = $begin_cv->ix;
+  $begin_cv = $outer;
+  return $ix;
+}
+
+# The bodies of the subs defined after the block, when it is run.
+# With a pattern only the ones with such a name, now: a pattern with
+# \p{IsMine} calls its sub when it is loaded.
+sub begin_stubs_fill {
+  my $re = shift;
+  my @later;
+  while ( my $stub = shift @begin_stubs ) {
+    my ( $cv, $ix ) = @$stub;
+    if ($re) {
+      my $name = $] >= 5.018001 ? $cv->NAME_HEK : undef;
+      $name = $cv->GV->NAME if !defined $name and ref( $cv->GV ) eq 'B::GV';
+      push( @later, $stub ), next unless defined $name and $name =~ $re;
+    }
+    local $begin_fill{$$cv} = 1;
+    asm "ldsv", $varix = $ix unless $ix == $varix;
+    asm "sv_flags", $cv->FLAGS, as_hex( $cv->FLAGS );
+    $cv->bsave($ix);
+  }
+  push @begin_stubs, @later;
+}
+
 sub B::CV::bsave($$) {
   my ( $cv, $ix ) = @_;
   $B::Bytecode::curcv = $cv;
@@ -1127,6 +1183,19 @@ sub B::CV::bsave($$) {
   my $name_hek  = $] >= 5.018001 ? $cv->NAME_HEK : undef;
   my $gvix      = (!defined $name_hek and $cv->GV and ref($cv->GV) ne 'B::SPECIAL')
     ? $cv->GV->ix : 0;
+  if ( $begin_cv and $PERL522 and begin_stub($cv) ) {
+    push @begin_stubs, [ $cv, $ix ];
+    asm "ldsv", $varix = $ix unless $ix == $varix;
+    # no prototype yet, nor blessed
+    asm "sv_flags", $cv->FLAGS & 0xff, as_hex( $cv->FLAGS & 0xff );
+    asm "xcv_stash", $stashix if $stashix;
+    if ($gvix) {
+      asm "xcv_gv", $gvix;
+    } elsif ( defined $name_hek ) {
+      asm "xcv_name_hek", pvix $name_hek;
+    }
+    return;
+  }
   my $padlistix = $cv->PADLIST->ix;
   my $outsideix = $cv->OUTSIDE->ix;
   # cperl extern sub: ROOT is its C function CvXFFI, START its ffi_cif.
@@ -1205,7 +1274,10 @@ sub B::CV::bsave($$) {
     push @multi_protos, $ix;
   }
   asm "xcv_flags",       $cvflags;
-  if ($gvix) {
+  if ( $begin_fill{$$cv} ) {
+    # the stub has its glob or name: a second backref of the glob to it
+    # failed an assertion of sv_kill_backrefs
+  } elsif ($gvix) {
     asm "xcv_gv",        $gvix;
   } elsif (defined $name_hek) { # ignore main_cv
     asm "xcv_name_hek",  pvix $name_hek;   # set name_hek for lexsub (#130)
@@ -1785,6 +1857,7 @@ sub B::PMOP::bsave {
     # A user-defined property \p{IsMine} is a sub of the package of the
     # pattern, taken from PL_curstash when it is compiled: main at load-time.
     if ( $] >= 5.014 and defined $pv and $pv =~ /\\[pP]\{/ ) {
+      begin_stubs_fill(qr/^I[ns]/) if @begin_stubs;
       my $cop = op_cop($op);
       my $pkg = $cop ? $cop->stashpv : undef;
       no strict 'refs';
@@ -2389,7 +2462,8 @@ sub save_begin {
       for ( $av->ARRAY ) {
         next unless $mainfile{ $_->FILE };
         begin_packages($_);
-        asm "push_begin", $_->ix;
+        asm "push_begin", begin_ix($_);
+        begin_stubs_fill();
       }
     }
     else {
@@ -2422,7 +2496,8 @@ sub save_begin {
               };
               nice1 '<require in BEGIN>';
               begin_packages($_) if $_;
-              asm "push_begin", $_->ix if $_;
+              asm "push_begin", begin_ix($_) if $_;
+              begin_stubs_fill();
               last;
 	   }
         }
