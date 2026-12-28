@@ -7912,6 +7912,13 @@ sub pp_enter {
 # coverage: ny
 sub pp_enterwrite { pp_entersub(@_) }
 
+# cperl: the entersub of a sub which was an XSUB when it was compiled. Not
+# always at run-time: Cwd::getcwd is the perl sub after require Cwd loaded
+# Cwd.pm again. Then it enters the sub as entersub, with a context of its
+# own: without the run loop its body was skipped and the leavesub of the
+# caller failed an assertion (op/dbm.t).
+sub pp_enterxssub { pp_entersub(@_) }
+
 # coverage: 6,8,9,10,24,26,27,31
 sub pp_leavesub {
   my $op = shift;
