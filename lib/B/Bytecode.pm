@@ -70,7 +70,8 @@ my $PERL520 = ( $] >= 5.019002 );
 my $PERL522 = ( $] >= 5.021005 );
 my $DEBUGGING = ($Config{ccflags} =~ m/-DDEBUGGING/);
 our ($quiet, $includeall, $savebegins, $T_inhinc);
-my ( $varix, $opix, %debug, %walked, %files, %mainfile, @multi_protos, @late_regcomp, @cloop, %oplisted, $fat_ops,
+my ( $varix, $opix, %debug, %walked, %files, %mainfile, @multi_protos, @late_regcomp, @cloop,
+     %oplisted, $fat_ops,
      @readonly_stashes );
 my %strtab  = ( 0, 0 );
 my %svtab   = ( 0, 0 );
@@ -444,13 +445,47 @@ sub B::GV::ix {
       }
       # bless \*G, "Class"
       my $stashix = $PERL510 && $gv->FLAGS & 0x00100000 ? $gv->SvSTASH->ix : 0;
+      # A glob copy in a scalar, my $g = *foo or use constant bar => *foo,
+      # is not the glob of its stash. Fetched by name it was this glob,
+      # with SVf_FAKE: an assignment to the scalar removed the glob of the
+      # program, Undefined subroutine &main::5. It is a new SV, which
+      # shares the GP of the glob as the assignment of it. Or with its own
+      # GP, if the glob got another one since, as with undef *foo.
+      my $copy_stashix;
+      if ( $] >= 5.016 and $gv->FLAGS & 0x01000000 and ref( $gv->STASH ) eq 'B::HV' ) {    # SVf_FAKE
+        my $real;
+        {
+          no strict 'refs';
+          my $stash = \%{ $gv->STASH->NAME . '::' };
+          my $elem  = $gv->NAME;
+          $real = B::svref_2object( \$stash->{$elem} )
+            if exists $stash->{$elem} and ref \$stash->{$elem} eq 'GLOB';
+        }
+        if ( $real and $$real != $$gv and $real->isGV_with_GP and $real->GP == $gv->GP ) {
+          my $realix = $real->ix;
+          nice "[GV $tix]";
+          B::Assembler::maxsvix($tix) if $debug{A};
+          asm "gv_copyx", $realix;
+          $svtab{$$gv} = $varix = $ix = $tix++;
+          asm "sv_flags",  $gv->FLAGS, as_hex( $gv->FLAGS );
+          asm "xmg_stash", $stashix if $stashix;
+          asm "sv_refcnt", $gv->REFCNT;
+          return $ix;
+        }
+        $copy_stashix = $gv->STASH->ix if !$real or $$real != $$gv;
+      }
       nice "[GV $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
       # The tied %!, %+ and %- are made by the fetch of their glob as hash,
       # which loads Errno or Tie::Hash::NamedCapture. Saved as they are
       # their class was not loaded: $!{ENOENT} was false.
       my $tiedhash = ($PERL510 and $name =~ /^main::[!+-]\z/ and ${ $gv->HV }) ? 1 : 0;
-      if ($tiedhash) {
+      if ($copy_stashix) {
+        asm "newpv", pvstring $gv->NAME;
+        asm "gv_newx", $copy_stashix;
+        $desired = 1;    # with its own slots
+      }
+      elsif ($tiedhash) {
         asm "newpv", pvstring $name;
         asm "gv_fetchpvn_flags", ( 1 << 7 ) | B::SVt_PVHV();    # GV_ADD
       } else {

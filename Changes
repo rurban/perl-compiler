@@ -127,6 +127,10 @@
           its parents, not only one with HvAMAGIC: a method redefined at
           run-time in a parent was not seen by a class which had it cached,
           if its objects were tested or compared at compile-time.
+        * C, CC, Bytecode: a glob copy in a scalar, my $g; BEGIN { $g = *foo },
+          was the glob of the stash itself: an assignment to the scalar
+          removed the glob of the program, Undefined subroutine &main::5.
+          New instructions gv_copyx and gv_newx.
         * CC: two pseudo-registers of one kind at the same time were the
           same C variable, when one was used before: ($n != 3) + ($n == 3)
           with a typed $n compared b0 with b0. Without one before, the

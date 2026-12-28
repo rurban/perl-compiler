@@ -6228,6 +6228,30 @@ sub B::GV::save {
   }
   return q/(SV*)&PL_sv_undef/ if skip_pkg($package);
 
+  # A glob copy in a scalar, my $g = *foo, is not the glob of its stash. It
+  # was fetched by name, as the glob of the stash itself with SVf_FAKE: an
+  # assignment to the scalar removed the glob of the program, Undefined
+  # subroutine &main::5. It is a new SV which shares the GP of the glob,
+  # as the assignment of it. The count of the GP is one too high then, it
+  # is not freed. Not if the glob got another GP since, as with
+  # use constant bar => *foo; BEGIN { undef *foo }
+  if ( $PERL510 and $gv->FLAGS & SVf_FAKE and $gv->isGV_with_GP and $package ne '__ANON__' ) {
+    no strict 'refs';
+    my $stash = \%{ $package . "::" };
+    my $real = ( defined $gvname and exists $stash->{$gvname}
+                 and ref \$stash->{$gvname} eq 'GLOB' )
+      ? svref_2object( \$stash->{$gvname} ) : undef;
+    if ( $real and $$real != $$gv and $real->isGV_with_GP and $real->GP == $gv->GP ) {
+      my $realsym = $real->save;
+      warn "  GV $sym is a copy of *$package\::$gvname $realsym\n" if $debug{gv};
+      $init->add( "$sym = (GV*)newSV(0);",
+                  "sv_setsv_flags((SV*)$sym, (SV*)$realsym, 0);",
+                  sprintf( "SvFLAGS(%s) = 0x%x;", $sym, $gv->FLAGS ) );
+      $init->add( sprintf( "SvREFCNT(%s) = $u32fmt;", $sym, $gv->REFCNT ) ) if $gv->REFCNT > 1;
+      return $sym;
+    }
+  }
+
   my $fullname = $package . "::" . $gvname;
   my $fancyname;
   sub Save_HV()   { 1 }

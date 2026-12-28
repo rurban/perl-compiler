@@ -1158,6 +1158,32 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
 /* old reading new + new reading old */
 #define BSET_op_pmflags(r, arg)		r = arg
 
+/* A glob copy in a scalar, my $g = *foo or use constant bar => *foo: a new
+   SV which shares the GP of the glob, as the assignment of it. Fetched by
+   its name it was the glob of the stash itself, with SVf_FAKE: an
+   assignment to the scalar removed the glob of the program. */
+#define BSET_gv_copyx(sv, arg)						\
+    STMT_START {							\
+	sv = newSV(0);							\
+	sv_setsv_flags(sv, (SV*)(arg), 0);				\
+	/* the count of the GP is the saved one, with the copy */	\
+	if (isGV_with_GP(sv) && GvGP((GV*)sv) && GvREFCNT(sv) > 1)	\
+	    GvREFCNT(sv)--;						\
+	BSET_OBJ_STOREX(sv);						\
+    } STMT_END
+/* The copy of a glob which got another GP since, as with undef *foo: a new
+   glob with the name of the preceding newpv in the stash arg, not an entry
+   of it, with a GP of its own. */
+#if PERL_VERSION >= 16
+#define BSET_gv_newx(sv, arg)						\
+    STMT_START {							\
+	sv = newSV(0);							\
+	gv_init_pvn((GV*)sv, (HV*)(arg), bstate->bs_pv.pv, bstate->bs_pv.cur, \
+		    GV_ADDMULTI | bl_name_utf8n(bstate->bs_pv.pv, bstate->bs_pv.cur)); \
+	BSET_OBJ_STOREX(sv);						\
+    } STMT_END
+#endif
+
 /* An in-memory handle to read from, opened in a BEGIN block: opened again
    on the reference to the rest of its text. */
 #define BSET_xio_scalar(sv, arg) STMT_START {				\
