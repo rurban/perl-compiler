@@ -1508,7 +1508,19 @@ sub B::GV::desired {
   no warnings 'uninitialized';
   $files{ $gv->FILE } && $gv->LINE
     || ${ $cv   = $gv->CV }   && $files{ $cv->FILE }
-    || ${ $form = $gv->FORM } && $files{ $form->FILE };
+    || ${ $form = $gv->FORM } && $files{ $form->FILE }
+    || vars_glob($gv);
+}
+
+# use vars qw($x @y); the glob is made by vars.pm, not in a file of the
+# program. But in a package of it, with the values of a BEGIN block.
+sub vars_glob {
+  my $gv = shift;
+  return 0 unless $gv->FILE =~ m{(?:^|/)vars\.pm\z};
+  my $stash = $gv->STASH;
+  return 0 unless ref($stash) eq 'B::HV' and $stash->NAME;
+  ( my $file = $stash->NAME . ".pm" ) =~ s{::}{/}g;
+  return $INC{$file} ? 0 : 1;
 }
 
 sub B::HV::bwalk {
