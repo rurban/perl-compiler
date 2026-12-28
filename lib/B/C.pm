@@ -9203,7 +9203,8 @@ _EOT9
       }
     }
     if ($staticxs) {open( XS, ">", $outfile.".lst" ) or return "$outfile.lst: $!\n"}
-    print "\tdTARG; dSP; dVAR;\n";
+    # targ only for 5.8.7 and older: an unused variable warning of each compile
+    print $] < 5.008008 ? "\tdTARG; dSP; dVAR;\n" : "\tdSP; dVAR;\n";
     print "/* DynaLoader bootstrapping */\n";
     print "\tENTER;\n";
     print "\t++cxstack_ix; cxstack[cxstack_ix].blk_oldcop = PL_curcop;\n" if $xs;
