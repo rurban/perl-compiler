@@ -1236,6 +1236,8 @@ __END__
 # An in-memory handle to read from, BEGIN { open $fh, '<', \$text }: opened
 # again on the reference to its text.
 0   8	xio_scalar	bstate->u.bs_sv				svindex		x
+# $^H at run-time: the hints at the end of the compilation of the program
+0   10	main_hints	PL_hints				U32
 # The %^H for the next pregcomp of this op, with the charnames handler of
 # the statement: for a \N{name} left in the pattern, as with m'\N{name}'.
 # At the end, it replaces the first pattern of the op.

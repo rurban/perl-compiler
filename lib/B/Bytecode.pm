@@ -2620,6 +2620,9 @@ use ByteLoader '$ByteLoader::VERSION';
       asm "sv_flags", $flags, as_hex($flags);
     }
     asm "dowarn", dowarn unless $PERL56;
+    # $^H at run-time is the one at the end of the compilation, 0x100
+    # without a pragma in the file scope: it was 0
+    asm "main_hints", $^H & 0xffffffff if $PERL510 and !$module;
 
     {
       no strict 'refs';
