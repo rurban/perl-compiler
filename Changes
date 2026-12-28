@@ -94,6 +94,10 @@
           resolved at load-time with the charnames handler of its
           statement, after all modules are loaded. New instruction
           pregcomp_hh.
+        * Bytecode: a pattern with a user-defined property \p{IsMine} is
+          compiled in the package of its statement, not in main: Unknown
+          user-defined property name \p{main::IsProperty}. New instruction
+          pregcomp_stash.
         * CC: two pseudo-registers of one kind at the same time were the
           same C variable, when one was used before: ($n != 3) + ($n == 3)
           with a typed $n compared b0 with b0. Without one before, the

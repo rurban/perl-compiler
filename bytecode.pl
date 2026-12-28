@@ -1230,6 +1230,9 @@ __END__
 # The stash with the name of the preceding newpv: a name with a NUL is no
 # strconst. Its globs are fetched with newpv and gv_fetchpvn_flags.
 0   8	gv_stashpvn	bstate->u.bs_sv				none		x
+# The package of the next pregcomp, if not main: a user-defined property
+# \p{IsMine} is a sub of the package of the pattern.
+0   14	pregcomp_stash	PL_op					svindex		x
 # The %^H for the next pregcomp of this op, with the charnames handler of
 # the statement: for a \N{name} left in the pattern, as with m'\N{name}'.
 # At the end, it replaces the first pattern of the op.

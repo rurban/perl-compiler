@@ -1657,10 +1657,19 @@ sub B::PMOP::bsave {
     $rtcodeix = $code_list->ix if $code_list and $$code_list;
   }
   # the cop with the charnames handler for a \N{name} left in the pattern
-  my $late_cop;
+  my ( $late_cop, $pkgix );
   if ( $PERL510 ) {
     my $pv = $op->precomp;
     $late_cop = charnames_cop($op) if defined $pv and $pv =~ /\\N\{(?!U\+)/;
+    # A user-defined property \p{IsMine} is a sub of the package of the
+    # pattern, taken from PL_curstash when it is compiled: main at load-time.
+    if ( $] >= 5.014 and defined $pv and $pv =~ /\\[pP]\{/ ) {
+      my $cop = op_cop($op);
+      my $pkg = $cop ? $cop->stashpv : undef;
+      no strict 'refs';
+      $pkgix = B::svref_2object( \%{ $pkg . '::' } )->ix
+        if defined $pkg and length $pkg and $pkg ne 'main';
+    }
   }
   if ( $] >= 5.018 and $op->can('code_list') and defined $op->precomp
        and defined &B::RXf_EVAL_SEEN and $op->reflags & B::RXf_EVAL_SEEN() )
@@ -1776,9 +1785,10 @@ sub B::PMOP::bsave {
       # until late_regcomp a pattern which never matches
       asm "newpv", pvstring "(?!)";
       asm "pregcomp";
-      push @late_regcomp, [ $ix, $late_cop, $pv, $op->reflags ];
+      push @late_regcomp, [ $ix, $late_cop, $pv, $op->reflags, $pkgix ];
       return;
     }
+    asm "pregcomp_stash", $pkgix if $pkgix;
     asm "newpv", pvstring $pv;
     asm( ( defined $pv and utf8::is_utf8($pv) ) ? "pregcomp_utf8" : "pregcomp" );
     # pregcomp does not set the extflags correctly, just the pmflags
@@ -1821,10 +1831,11 @@ sub charnames_cop {
 # its use loads, for a pattern in a sub after the ops of the sub.
 sub late_regcomp {
   while ( my $late = shift @late_regcomp ) {
-    my ( $ix, $cop, $pv, $reflags ) = @$late;
+    my ( $ix, $cop, $pv, $reflags, $pkgix ) = @$late;
     my $hhix = charnames_hints($cop) || 0;
     asm "ldop", $opix = $ix unless $ix == $opix;
     asm "pregcomp_hh", $hhix;
+    asm "pregcomp_stash", $pkgix if $pkgix;
     asm "newpv", pvstring $pv;
     asm( utf8::is_utf8($pv) ? "pregcomp_utf8" : "pregcomp" );
     asm "op_reflags", $reflags;

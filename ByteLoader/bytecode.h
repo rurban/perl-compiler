@@ -618,6 +618,11 @@ bl_pm_once(pTHX_ PMOP *pm)
    then the op has a pattern which never matches, freed here. The handler
    of a module is given by its name. */
 static HV *bl_pat_hh = NULL;
+/* A user-defined property \p{IsMine} is a sub of the package of the
+   pattern, PL_curstash when it is compiled: pregcomp_stash gives it for
+   the next pattern. */
+static HV *bl_pat_stash = NULL;
+#define BSET_pregcomp_stash(o, arg)	bl_pat_stash = (HV*)(arg)
 static void
 bl_pregcomp_hh(pTHX_ PMOP *pm, HV *hh)
 {
@@ -639,13 +644,24 @@ bl_pregcomp_hh(pTHX_ PMOP *pm, HV *hh)
 # define BL_REGCOMP(pat, flags, rx) STMT_START {		\
 	const U32 bl_hints = PL_hints;				\
 	HV * const bl_hh = GvHV(PL_hintgv);			\
+	HV * const bl_curstash = PL_curstash;			\
+	HV * const bl_copstash = bl_pat_stash ? CopSTASH(&PL_compiling) : NULL; \
 	PL_hints |= HINT_RE_EVAL;				\
 	if (bl_pat_hh) {					\
 	    GvHV(PL_hintgv) = bl_pat_hh;			\
 	    PL_hints |= HINT_LOCALIZE_HH;			\
 	    bl_pat_hh = NULL;					\
 	}							\
+	if (bl_pat_stash) {					\
+	    PL_curstash = bl_pat_stash;				\
+	    CopSTASH_set(&PL_compiling, bl_pat_stash);		\
+	    bl_pat_stash = NULL;				\
+	}							\
 	rx = CALLREGCOMP(pat, flags);				\
+	if (PL_curstash != bl_curstash) {			\
+	    PL_curstash = bl_curstash;				\
+	    CopSTASH_set(&PL_compiling, bl_copstash);		\
+	}							\
 	GvHV(PL_hintgv) = bl_hh;				\
 	PL_hints = bl_hints;					\
     } STMT_END
