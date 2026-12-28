@@ -247,35 +247,46 @@ bc_ncmp(int lt, IV li, NV ln, int rt, IV ri, NV rn)
 #else
 # define BC_EVAL_NO_RETOP(cxix)	PL_retstack[PL_retstack_ix - 1] = Nullop
 #endif
+/* A function of its own: the setjmp is not in the function of the eval.
+   With one in a function every call of it gets an abnormal edge to it. gcc
+   -O2 did not finish a main program with 500 evals within an hour
+   (op/signatures.t). */
+static void
+bc_pp_eval(pTHX_ OP *(*ppaddr)(pTHX), OP *nxt) PERL_UNUSED_DECL;
+static void
+bc_pp_eval(pTHX_ OP *(*ppaddr)(pTHX), OP *nxt)
+{
+    dJMPENV;
+    int ret;
+    const I32 cxix_eval = cxstack_ix;
+    JMPENV_PUSH(ret);
+    switch (ret) {
+    case 0:
+	PL_op = ppaddr(aTHX);
+	BC_EVAL_NO_RETOP(cxix_eval);
+	if (PL_op != nxt) CALLRUNOPS(aTHX);
+	JMPENV_POP;
+	break;
+    case 1: JMPENV_POP; JMPENV_JUMP(1);
+    case 2: JMPENV_POP; JMPENV_JUMP(2);
+    case 3:
+	if (BC_EVAL_RESTART && PL_restartop != nxt) {
+	    BC_EVAL_RESTARTED;
+	    PL_op = PL_restartop;
+	    PL_restartop = 0;
+	    CALLRUNOPS(aTHX);
+	    JMPENV_POP;
+	    break;
+	}
+	JMPENV_POP;
+	if (PL_restartop && PL_restartop != nxt)
+	    JMPENV_JUMP(3);
+    }
+    PL_op = nxt;
+}
 #define PP_EVAL(ppaddr, nxt) do {		\
-	dJMPENV;				\
-	int ret;				\
-	const I32 cxix_eval = cxstack_ix;	\
 	PUTBACK;				\
-	JMPENV_PUSH(ret);			\
-	switch (ret) {				\
-	case 0:					\
-	    PL_op = ppaddr(aTHX);		\
-	    BC_EVAL_NO_RETOP(cxix_eval);	\
-	    if (PL_op != nxt) CALLRUNOPS(aTHX);	\
-	    JMPENV_POP;				\
-	    break;				\
-	case 1: JMPENV_POP; JMPENV_JUMP(1);	\
-	case 2: JMPENV_POP; JMPENV_JUMP(2);	\
-	case 3:					\
-	    if (BC_EVAL_RESTART && PL_restartop != nxt) { \
-		BC_EVAL_RESTARTED;		\
-		PL_op = PL_restartop;		\
-		PL_restartop = 0;		\
-		CALLRUNOPS(aTHX);		\
-		JMPENV_POP;			\
-		break;				\
-	    }					\
-	    JMPENV_POP;				\
-	    if (PL_restartop && PL_restartop != nxt) \
-		JMPENV_JUMP(3);			\
-	}					\
-	PL_op = nxt;				\
+	bc_pp_eval(aTHX_ ppaddr, nxt);		\
 	SPAGAIN;				\
     } while (0)
 

@@ -205,6 +205,10 @@
         * CC: the whole optree of each sub is saved, not only with a goto
           LABEL: caller, warn and die find the line within a statement by
           the nulled nextstate of an inner block, as in "\n${ f() }".
+        * CC: the setjmp of an eval "" and a require is in a function of
+          cc_runtime.h, not in the compiled function. gcc -O2 did not
+          compile the main program of op/signatures.t of cperl with 500
+          evals within 50 minutes, now in 4.
         * CC: a lexical which other code sees, captured by a closure, a
           named sub or a format, or with a reference to it, has no pending
           store and no cached C value. my $n; sub FETCH { $n++ } ... $n = 0;
