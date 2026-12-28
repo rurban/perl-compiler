@@ -908,6 +908,11 @@ sub B::PVMG::domagic($$) {
       asm "mg_len",   $length    if $length;
       asm "mg_flags", $_->FLAGS  if $_->FLAGS;
     }
+    elsif ( $_->TYPE eq 't' and !$PERL56 ) {
+      # taint: its length is the tainted flag, no name. mg_name without a
+      # pv set it to 0, the value of BEGIN { $p = $ENV{PATH} } was clean.
+      asm "mg_len", $length if $length;
+    }
     elsif ( $length == B::HEf_SVKEY and !$PERL56) {
       asm "mg_namex", shift @namix;
     }
