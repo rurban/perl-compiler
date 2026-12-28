@@ -11148,7 +11148,15 @@ sub save_isa_packages {
       # A class inherits the overloading of its parents with HvAMAGIC, which
       # a change of @ISA sets: at compile-time with use parent. Its stash is
       # not saved as such, if only its name or its GVs are used.
-      if ( $PERL518 and svref_2object( \%{ $p . '::' } )->FLAGS & SVf_AMAGIC ) {
+      # And only a change of @ISA enters the class into PL_isarev of its
+      # parents: without, a method redefined at run-time in a parent was not
+      # seen by the class which had it cached. HvAMAGIC is off again for a
+      # class whose objects were tested or compared at compile-time, as the
+      # B classes by the compiler: local *B::OP::name = sub { } was called
+      # only for a B::OP (op/coresubs.t).
+      if ( $PERL518 and ( svref_2object( \%{ $p . '::' } )->FLAGS & SVf_AMAGIC
+                          or @{ $p . '::ISA' } ) )
+      {
         my ( $cstring, $cur, $utf8 ) = strlen_flags($p);
         $init2->add( sprintf( "mro_%s_changed_in(gv_stashpvn(%s, %d, GV_ADD%s));  /* %s */",
                               ( $HIDDEN_SYMS or defined $module ) ? "method" : "isa",

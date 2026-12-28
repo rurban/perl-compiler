@@ -123,6 +123,10 @@
         * ByteLoader: the name of a lexical sub with a unicode name is utf8.
         * Bytecode: $^H at run-time is the one of the end of the
           compilation, it was 0. New instruction main_hints.
+        * C, CC: every class with a saved @ISA is entered into PL_isarev of
+          its parents, not only one with HvAMAGIC: a method redefined at
+          run-time in a parent was not seen by a class which had it cached,
+          if its objects were tested or compared at compile-time.
         * CC: two pseudo-registers of one kind at the same time were the
           same C variable, when one was used before: ($n != 3) + ($n == 3)
           with a typed $n compared b0 with b0. Without one before, the
