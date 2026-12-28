@@ -191,6 +191,8 @@
         * C: the references of the ops to the globs of a perlcc -m compiled
           module are counted, after the module is loaded: Attempt to free
           unreferenced scalar at the exit of the program.
+        * C, CC: a qr object of a BEGIN block is a copy of a regexp, with its
+          mother_re: $$qr = "plain" failed an assertion with DEBUGGING.
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

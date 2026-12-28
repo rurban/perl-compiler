@@ -4392,6 +4392,12 @@ sub B::REGEXP::save {
                  sprintf("  SV* sv = newSVpvn_flags(%s, %d, %d);", $cstr, $cur, $is_utf8),
                  # need pv and extflags
                  sprintf("  REGEXP *re = CALLREGCOMP(sv, 0x%x);", $pmflags),
+                 # A qr object is a copy of the regexp of its op, SVf_FAKE
+                 # with a mother_re. Without one $$qr = "plain" failed an
+                 # assertion of sv_force_normal.
+                 ( $PERL518 and $sv->FLAGS & 0x01000000
+                   ? "  { REGEXP *cp = reg_temp_copy(NULL, re); SvREFCNT_dec(re); re = cp; }"
+                   : () ),
                  # replace sv_any->XPV with struct regexp or pv.
                  # With the head of the new regexp, but with the flags and
                  # the refcount of ours: a qr object is blessed, ref($qr)
