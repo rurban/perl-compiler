@@ -193,6 +193,9 @@
           unreferenced scalar at the exit of the program.
         * C, CC: a qr object of a BEGIN block is a copy of a regexp, with its
           mother_re: $$qr = "plain" failed an assertion with DEBUGGING.
+        * C, CC: Cwd is booted for the XSUBs of File::Spec::Unix, also when
+          File::Spec is only loaded while the program is saved, as by
+          dbmopen for DB_File: Can't locate object method "canonpath".
         * CC: the constant of use constant FOO => 1 in a package block stays
           a reference in its stash, no glob with a constant sub.
         * CC: two pseudo-registers of one kind at the same time were the

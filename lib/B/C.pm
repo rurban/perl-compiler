@@ -5350,6 +5350,15 @@ sub B::CV::save {
 	#  mark_package($_, 1);
 	#}
       }
+      # The XSUBs of File::Spec::Unix, as canonpath, are defined in Cwd.xs.
+      # Loaded while the program is saved, as by the dbmopen op for
+      # DB_File, Cwd was not booted: Can't locate object method "canonpath"
+      # via package "File::Spec" (op/dbm.t)
+      elsif ($stashname =~ /^File::Spec\b/ and $cv->FILE =~ /\bCwd\.c\z/
+             and defined &Cwd::bootstrap and $INC{'Cwd.pm'}) {
+        $curINC{'Cwd.pm'} = $INC{'Cwd.pm'};
+        svref_2object( \&Cwd::bootstrap )->save;
+      }
     }
     warn $fullname."\n" if $debug{sub};
     if (my $acc = class_accessor($xstash, $cvname, $cv)) {
