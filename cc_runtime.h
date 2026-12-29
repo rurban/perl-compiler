@@ -282,11 +282,17 @@ bc_pp_eval(pTHX_ OP *(*ppaddr)(pTHX), OP *nxt)
 	if (PL_restartop && PL_restartop != nxt)
 	    JMPENV_JUMP(3);
     }
-    PL_op = nxt;
+    /* A goto or a last out of the eval and of its sub unwound their
+       contexts, and the run-loop above ran the rest of the program to its
+       end: sub bar { eval "goto $label" }. Nothing is next, the op after
+       the eval asserted or popped a context of another sub at its
+       leavesub (op/goto.t). */
+    PL_op = cxstack_ix < cxix_eval ? NULL : nxt;
 }
 #define PP_EVAL(ppaddr, nxt) do {		\
 	PUTBACK;				\
 	bc_pp_eval(aTHX_ ppaddr, nxt);		\
+	if (!PL_op) return NULL;		\
 	SPAGAIN;				\
     } while (0)
 
