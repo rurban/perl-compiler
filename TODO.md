@@ -63,6 +63,16 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
   `RRS` as `rr.sh`.
 - `todolist.pl <log>...`, `todosplit.pl <log perl5> <log cperl>`: the TODO
   lists of the blocks above 108 from the logs of `tx.sh`.
+  `blocks.pl N... > file`: some blocks of `t/TESTS` with their numbers,
+  as the argument of `t/c.t`, `t/c_o3.t` or `t/bytecode.t`.
+- `ccfull2.sh`: the full `CC-COMPILED` runs with the last commit, cperl
+  first, into `/var/tmp/bcc/coreCC9` and `coreCC544g`. Started at
+  `ca71d691` as unit `bcc-ccfull2`: compare its failures with the lists.
+  `ctc2.sh`, `cc7.sh`, `cc8.sh`: reruns of single tests and of failures.
+  A dir with `.git` (`az544`, `az544b`, `azc532`, `azc532x`) runs the
+  blocks 109-395 with `t/c.t` and `t/c_o3.t`, the others need
+  `BC_CORPUS=1`. Never two `ctc.sh` of the same test at once: both write
+  `/tmp/ctc_<test>.c`.
   `azcls*.sh`, `cls*.sh`, `clstodo.pl`: older corpus runs.
 - `bench.sh`, `ccrun.sh`, `ct.sh`, `mk.sh`, `reg1.sh`: older variants.
 - `dev/core/`: `allCC2.txt` the ordered list of the 546 core tests,
