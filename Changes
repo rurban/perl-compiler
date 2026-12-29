@@ -205,6 +205,15 @@
         * CC: the whole optree of each sub is saved, not only with a goto
           LABEL: caller, warn and die find the line within a statement by
           the nulled nextstate of an inner block, as in "\n${ f() }".
+        * CC: goto $sub, next $label, last $label and redo $label with
+          Opcodes installed: the op took its argument from below the
+          stack, "Can't find label 1", "Label not found for next 1".
+        * CC: -O2: no C iteration for a loop in a sub with a next, last or
+          redo with a label of run-time: "panic: pp_iter, type=8".
+        * CC: a goto or a last out of an eval "" and of its sub, sub bar {
+          eval "goto $label" }: the sub ends when the run-loop of the eval
+          has run the rest of the program. Its leavesub asserted with a
+          DEBUGGING perl (op/goto.t on cperl).
         * CC: -O1, -O2: FREETMPS also after a statement which stores into
           an SV with sv_setsv or sv_setiv. They mortalize the referent of a
           reference: $obj = "foo"; $string = ""; called DESTROY after the

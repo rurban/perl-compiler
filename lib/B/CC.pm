@@ -1696,8 +1696,12 @@ sub flow_annotate {
       $unsafe{$ix} = 1 if $unsafe;
     }
     $unsafe ||= $name eq 'sort' || $name eq 'entergiven';
+    # next $label continues in the run-loop, as a goto: at the iter op of
+    # its loop, which panics with the plain loop context of a C iteration
+    $flow_goto = 1
+      if $name eq 'goto'
+      or ( $name =~ /^(?:next|last|redo)$/ and $op->flags & OPf_STACKED );
     # a string eval may access all lexicals by name
-    $flow_goto = 1 if $name eq 'goto';
     $flow_unknown = 1
       if $name eq 'entereval'
       or ( ref $op eq 'B::UNOP_AUX' and !$flow_unop_aux{$name} )
@@ -5514,14 +5518,18 @@ sub doop {
     $know_op = 1;
     return $sym;
   }
+  # An op without args by Opcodes takes one from the stack when it is
+  # stacked: goto $sub, last $label. Without PUTBACK pp_goto took the SV
+  # below it, "Can't find label 1" (op/goto.t 98, with Opcodes installed).
+  my $no_stack = $no_stack{$ppname} && !( $op->flags & OPf_STACKED );
   if ($inline_ops) {
     # inlining direct calls is safe, just CALLRUNOPS for macros not
     $ppaddr = $pp_hidden ? pp_offset_sym($op) : "Perl_".$ppname;
-    $no_stack{$ppname}
+    $no_stack
       ? runtime("PL_op = $ppaddr(aTHX);")
       : runtime("PUTBACK; PL_op = $ppaddr(aTHX); SPAGAIN;");
   } else {
-    $no_stack{$ppname}
+    $no_stack
       ? runtime("PL_op = $ppaddr(aTHX);")
       : runtime("DOOP($ppaddr);");
   }
