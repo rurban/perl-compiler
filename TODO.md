@@ -1,7 +1,9 @@
 # TODO
 
 Open items of the `agentzh-port` branch, for 1.58_04. The older wishlist is
-in `Todo`, the hostile blocks of the agentzh corpus in `t/agentzh/TODO`.
+in `Todo`. The blocks of the agentzh corpus are `t/TESTS` 109-395, the
+hostile ones are the TODO lists of `t/bytecode.t` and of
+`todo_tests_default` in `t/TestBC.pm`.
 
 Tests run only with the perls without LTO: `perl5.44.0-nt-nolto` and
 `cperl5.32.0d-nt-nolto@fe455e15` here (`perl5.44.0-nt` and
@@ -45,13 +47,13 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
   `COREPERL` too.
 - `azx.sh <544x|c532x>`: as `azb.sh` for the light dirs `az544x` and
   `azc532x`, whose `t/CORE` is a link to the one of the b dir: rsync
-  without it, and make. `bcchk.sh [blocks]`: both, `t/bytecode.t` and the
-  given agentzh blocks with both perls. `azwhy.pl [blocks]`: why the TODO
-  blocks of `t/agentzh` fail with Bytecode, run in a build dir.
+  without it, and make. `bcchk.sh`: both, and `t/bytecode.t` with both
+  perls.
 - `ccfull.sh`, `bcfull.sh`: the full `CC-COMPILED` and `BC-COMPILED` runs
   of both perls with `core.sh`, 2 jobs; `bcz.sh`: all core tests but
   `re/uniprops` with `corebc.pl` in the x dirs, 12 minutes per perl;
-  `aztx.sh`, `aztxc.sh`: `t/agentzh/bytecode.t` and `c.t` with both perls.
+  `corpus.sh [tests]`: `t/bytecode.t`, `t/c.t` and `t/c_o3.t` with
+  `BC_CORPUS=1` and both perls in the x dirs, 20 minutes per C test.
   Start them as `systemd-run --user --unit=NAME --collect`, a job of the
   shell is killed with it.
 - `corebc.pl <builddir> <perl> <vdir> <list> <summary>`: the core tests
@@ -59,8 +61,9 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
   "(perl too)" if it fails the same way uncompiled. Resumable. Run it with
   a perl which has TAP::Parser, as `perl5.44.0-nt-nolto`. `rb.sh` reads
   `RRS` as `rr.sh`.
-- `aztodo.pl <log> <tag>`, `azt.sh`, `azcls*.sh`, `cls*.sh`, `clstodo.pl`:
-  the agentzh corpus runs and their TODO list.
+- `todolist.pl <log>...`, `todosplit.pl <log perl5> <log cperl>`: the TODO
+  lists of the blocks above 108 from the logs of `tx.sh`.
+  `azcls*.sh`, `cls*.sh`, `clstodo.pl`: older corpus runs.
 - `bench.sh`, `ccrun.sh`, `ct.sh`, `mk.sh`, `reg1.sh`: older variants.
 - `dev/core/`: `allCC2.txt` the ordered list of the 546 core tests,
   `sumCC.txt` the first full CC run, `failCC.txt` its 160 failures,
@@ -71,36 +74,31 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
 
 ### B::CC -O2 (`CC-COMPILED`)
 
-`known_errors_cperl.txt` has 57 entries, 13 of them COMPAT: 489 of 546 pass.
-Full run with 7f37c5c0 and the DEBUGGING cperl, the 37 crash and plan
-entries again with e4d39490. The first full run, 386, was with a cperl
-without DEBUGGING on the first machine: it did not see the assertions.
+`known_errors_cperl.txt` has 19 entries, 17 of them COMPAT: 527 of 546
+pass, `re/overload` 86 and `re/pat_advanced` 800, 801 fail. Full run with
+e407189d and the DEBUGGING cperl: 18 failed. They were run again with the
+harness at 00dbb788 and 9c4e46b1. The tests which passed in the full run
+were not: a full run with the last commit is due before the release.
+The first full run, 386, was with a cperl without DEBUGGING on the first
+machine: it did not see the assertions.
 
 - [x] Rerun of the failures, `CC-COMPILED/known_errors_cperl.txt` written
       from it: 12 SIG, 12 PLAN, 16 TESTS, 3 EXIT, 1 BC. 3 jobs in 5G killed
       16 compiles: 2 jobs with 8G and `TMO=2400` for `re/pat`, `uni/stash`.
-- [ ] A reason for each entry. Still without: the SIG `lib/locale`,
-      `op/eval`, `op/switch`, `op/taint`, `op/utftaint`,
-      `re/pat_advanced`, `uni/class`; the PLAN `lib/DB`, `lib/dumpvar`,
-      `lib/fields`, `lib/overload64`, `lib/utf8`, `op/coreamp`,
-      `op/native-str`, `op/pack`, `op/range`, `op/ref`,
-      `op/type-origin`; the TESTS `lib/inline`, `lib/unroll`,
-      `comp/parser`, `op/infnan`, `op/my`, `op/native-array`,
-      `op/native`, `re/qr_gc`; EXIT `lib/integer`, `lib/overloading`,
-      `lib/Symbol`; BC `lib/overload`.
+- [x] A reason for each entry: all 19 have one.
 - [x] One full run with all commits: 9 tests failed which were not listed.
       Fixed: `op/while`, `re/regexp_unicode_prop` (redo entered the loop
       body again), `op/sigdispatch` (`1 while 1` did not end the
       compiler), `re/pat_rt_report` (charnames handler called in init).
 - [x] `comp/form_scope`: passes with both perls. A format returns the op
       after its write, and the root of a cloned format has no kids.
-- [ ] `op/write`: SEGV in `pp_rv2gv` of pp_main after 388 tests, also with
-      666725a3.
-- [ ] `op/vec` 44, 46 "large offset: bytes=2 biglog2=63", also with
-      f5d89147.
+- [x] `op/write`: SEGV in `pp_rv2gv` of pp_main after 388 tests, also with
+      666725a3. Passes but the leak test 578: COMPAT.
+- [x] `op/vec` 44, 46 "large offset: bytes=2 biglog2=63", also with
+      f5d89147. Passes in the full run.
 - [x] `op/loopctl`: `eval { last $label }` left the first loop of the
       function, `pp_last` did not know the UNOP.
-- [ ] `re/pat` 39 "yz matches /y/o (or not)".
+- [x] `re/pat` 39 "yz matches /y/o (or not)". Passes in the full run.
 - [x] `t/cc.t`, `t/cc_o2.t` (108 each) and `t/cc_infer.t` (19) pass with
       cperl fe455e15 and with 5.44. cperl needed a fix: its native ops
       (`int_multiply`, ..., in unrolled loops) were called as stackless ops.
@@ -135,10 +133,13 @@ without DEBUGGING on the first machine: it did not see the assertions.
       `comp/decl`, `op/lvref`, `op/rt119311`, `op/sort`, `uni/fold` pass.
 - [x] `op/goto` 12: `goto NOWHERE` recursed endlessly in `S_dofindlabel`:
       rv2gv was its own kid, a hack for 5.6.
-- [ ] `op/goto` with cperl: 98 "tied arg returning sub ref" (Can't find
-      label 1), and an abort at the end in the `leavesub` of the lexical
-      sub `bar`, which is run by the main run loop. Before it a warning
-      of the DEBUGGING run loop: previous op null failed to extend arg
+- [x] `op/goto` with cperl: 98 "tied arg returning sub ref" (Can't find
+      label 1): `goto $sub` was called without PUTBACK, Opcodes flags
+      goto as an op without args. The same for `next $label`, which also
+      needs a sub without C iterations. And an abort at the end in the
+      `leavesub` of the sub `bar`, after its `eval "goto $x"` had run the
+      rest of the program: `PP_EVAL` returns NULL then. Left: a warning
+      of the DEBUGGING run loop, previous op null failed to extend arg
       stack, at line 546.
 - [x] `op/dbm`, `op/coreamp`: an assertion of `pp_leavesub`. `require` in
       a sub called via `call_sv` (TIEHASH of DB_File) ran the rest of
@@ -146,12 +147,21 @@ without DEBUGGING on the first machine: it did not see the assertions.
       And Cwd was not booted for the XSUBs of File::Spec::Unix (C too).
 - [x] `lib/fields`: the init of a `:const` field. `lib/inline` 73:
       `PL_curcop` in a branch of `?:`, see B::CC below. `op/sort` passes.
-- [ ] `lib/unroll`: 22 tests count the `enteriter` ops of a sub with B. A
+- [x] `lib/unroll`: 22 tests count the `enteriter` ops of a sub with B. A
       CC sub has only its fake op: COMPAT.
 - [x] `lib/DB`: the package DB was skipped as the one of the debugger,
       DB.pm defines `&DB::DB` too. Only the COMPAT tests 13, 24 fail.
-      `op/ref` passes. `op/write` 578 is the leak test of a static
-      format: COMPAT as with 5.44.
+      `op/write` 578 is the leak test of a static format: COMPAT as with
+      5.44.
+- [x] `op/ref` ran 252 of 254 tests: the DESTROY of `$obj = "foo";
+      $string = "";` came a statement late with -O1 and -O2, no FREETMPS
+      after a statement which only stores. sv_setsv mortalizes the
+      referent.
+- [x] `op/signatures` timed out after 50 minutes: gcc -O2 with 508
+      setjmps of `PP_EVAL` in pp_main. A function now, 4 minutes.
+- [x] `re/pat_advanced`, `uni/class` crashed at startup: the string of a
+      constant with a static hek was set after the regexes were compiled,
+      which call a user-defined property sub (C.pm).
 - [x] `op/alarm`: passes 5 of 5 since 6c6736e1, signals are checked after
       the inlined `and`, `or` and `unstack`. Now also after `nextstate`
       and `cond_expr`, for `op/sigsystem`.
@@ -160,16 +170,18 @@ without DEBUGGING on the first machine: it did not see the assertions.
       all packages is saved), `mro/pkg_gen` (GvREFCNT), `op/repeat` and
       `op/sub_lval` (set magic of an inlined op-assign),
       `op/tie_fetch_count` (`PP_PREINC`), `op/sigsystem`, `uni/normalize`
-      compiles (ASCII function names; 12078 `NAME_HEK` of a sub stays),
+      compiles (ASCII function names; 12078 `NAME_HEK` of a sub: the
+      analyses made the glob of a CvNAMED sub, fixed),
       `op/hash` (a package `Class` was taken for one of the compiler).
-- [ ] `op/universal` 78-80: `UNIVERSAL::can(*STDOUT, "turn")` with `sub
+- [x] `op/universal` 78-80: `UNIVERSAL::can(*STDOUT, "turn")` with `sub
       IO::Handle::turn {}` fails after `ok UNIVERSAL::can(23, "can")` of
-      test.pl, lines 116-121. Not reproduced without test.pl.
+      test.pl, lines 116-121. Not reproduced without test.pl. Passes in
+      the full run.
 - [x] `op/gv` 280, 282 "gv_downgrade": a proxy constant of a package
       which CC includes late was upgraded to a glob.
-- [ ] `op/method` 175, 198: cperl static XS method call with `local
+- [x] `op/method` 175, 198: cperl static XS method call with `local
       *name` and after `delete $Class::{name}` (the other 9 are fixed:
-      the class of a method call was created).
+      the class of a method call was created). Passes with 00dbb788.
 - [x] A lexical kept in a C variable is written back only before a call.
       Magic runs perl code without one: `my $n; sub FETCH { $n++ }`,
       `$n = 0; ++$tied; print $n` printed 0. At all levels. Now an untyped
@@ -193,8 +205,8 @@ without DEBUGGING on the first machine: it did not see the assertions.
       `last $label`, the leaveloop compiled twice, `-T` (the taint macro),
       a comparison assigned as 0, the main file for subs in packages of
       the compiler (`sub IO::Handle::self`).
-- [ ] `uni/class`: crash in `sv_setsv_flags`, a user-defined property sub
-      called from the regex compiler.
+- [x] `uni/class`: crash in `sv_setsv_flags`, a user-defined property sub
+      called from the regex compiler. See `re/pat_advanced` above.
 - [ ] `op/method-combinations`: "disallowed key 'overlay' in the restricted
       hash %B::" while compiling. COMPAT with B::C.
 - [x] Overloaded operands: the inlined arithmetic and comparisons call
@@ -375,14 +387,24 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 ## agentzh port
 
 - [ ] Continue the port topic by topic, Bytecode first, then C.
+- [x] `t/agentzh/` is merged into `t/`: its 287 blocks are `t/TESTS`
+      109-395, with his block number in the separator line, which the
+      numbers below are. `t/bytecode.t` runs them, `t/c.t` and
+      `t/c_o3.t` with `.git` or `BC_CORPUS=1`, 25 minutes each. The other
+      drivers of `t/TESTS` run 1-50 (and 101-108 with CC) as before. The
+      TODO lists are in `t/bytecode.t` and `todo_tests_default`.
+      At `9c4e46b1`, of 287: C -O0 fails 156 with perl 5.44 and 135 with
+      cperl, -O3 159 and 138, Bytecode 83 and 78. cperl skips 39 blocks
+      which need a newer perl.
+- [ ] Run the blocks with CC and with C -O1, -O2, -O4 too: never done.
 - [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
       At `2dee3188`: perl 5.44 125 pass, 161 TODO blocks fail; cperl 146
       pass, 138 fail; 39 of the TODO blocks pass now with each. 252
       crashed, a tied element reference of type T, 275 and 280 failed an
       assertion of cperl, a qr object without mother_re: fixed, with 244.
-- [ ] `t/agentzh/bytecode.t`: 83 TODO blocks fail with 5.44, 78 with
-      cperl at `b12ea035` (before 144 and 133). `dev/azwhy.pl` prints
-      why. Fixed from it: glob copies as stash entries (322, 328-336,
+- [ ] Bytecode: 83 TODO blocks fail with 5.44, 78 with
+      cperl at `b12ea035` (before 144 and 133).
+      Fixed: glob copies as stash entries (322, 328-336,
       347), tied element references (244, 246, 250, 252), the utf8 cache
       (258, 259), `use vars` (264), `:method` of an XSUB (204), aliases of
       core subs (208, 218), booleans (89), the alias of a lexical sub
@@ -428,7 +450,7 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 
 ## Before the release
 
-- [ ] Rerun `t/programs.t`, `t/bytecode.t` and `t/agentzh/bytecode.t` with
+- [ ] Rerun `t/programs.t` and `t/bytecode.t` with
       both perls after the last batches. All 143 `t/*.t` with perl 5.44
       at `b12ea035` (`dev/txrel.sh 544`): 3144 pass, 4 files failed.
       Fixed: `t/perlcc_m.t` 13 (the globs of a compiled module were
