@@ -205,6 +205,11 @@
         * CC: the whole optree of each sub is saved, not only with a goto
           LABEL: caller, warn and die find the line within a statement by
           the nulled nextstate of an inner block, as in "\n${ f() }".
+        * C: cperl: the string of a constant with a static hek is set in
+          the initializer of its SV, not in the init section. A sub called
+          from there, as a user-defined property by the regex compiler,
+          returned such a constant without a string: re/pat_advanced.t
+          crashed in sv_setsv_flags with CC.
         * CC: the setjmp of an eval "" and a require is in a function of
           cc_runtime.h, not in the compiled function. gcc -O2 did not
           compile the main program of op/signatures.t of cperl with 500

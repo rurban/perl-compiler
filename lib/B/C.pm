@@ -3911,7 +3911,7 @@ sub B::PVLV::save {
        sprintf("Nullhv, {0}, %u, %s, 0/*GvNAME later*/, %s, %u, %u, Nullsv, %s",
 	       $cur, $] >= 5.017006 ? "{$len}" : $len, nvx($sv->NVX),
 	       $sv->TARGOFF, $sv->TARGLEN, cchar( $lvtype ) ));
-    $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
+    $tmp_pvsym = "$pvsym.hek_key" if $tmp_pvsym =~ /^hek/ and $static;
     $svsect->add(sprintf("&xpvlv_list[%d], $u32fmt, 0x%x, {(char*)%s}",
                          $xpvlvsect->index, $sv->REFCNT, $sv->FLAGS, $tmp_pvsym));
   } elsif ($PERL510) {
@@ -3941,8 +3941,6 @@ sub B::PVLV::save {
     else {
       $init->add( savepvn( sprintf( "xpvlv_list[%d].xpv_pv", $xpvlvsect->index ), $pv, $cur ) );
     }
-  } elsif ($tmp_pvsym eq 'NULL' and $pvsym =~ /^hek/) {
-    $init->add( sprintf("%s.sv_u.svu_pv = %s.hek_key;", $s, $pvsym ));
   }
   # The target of \substr, \vec or \pos made at compile-time. Not with the
   # element of a tied aggregate, whose target is no SV.
@@ -3973,7 +3971,7 @@ sub B::PVIV::save {
     $xpvivsect->comment('STASH, MAGIC, cur, len, IVX');
     $xpvivsect->add( sprintf( "Nullhv, {0}, %u, %s, {%s}",
                               $cur, $] >= 5.017006 ? "{$len}" : $len, ivx($sv->IVX) ) ); # IVTYPE long
-    $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
+    $tmp_pvsym = "$pvsym.hek_key" if $tmp_pvsym =~ /^hek/ and $static;
   } elsif ($PERL510) {
     $xpvivsect->comment('xnv_u, cur, len, IVX');
     $xpvivsect->add( sprintf( "{0}, %u, %u, {%s}", $cur, $len, ivx($sv->IVX) ) ); # IVTYPE long
@@ -3996,8 +3994,6 @@ sub B::PVIV::save {
       } else {
 	$init->add( savepvn( sprintf( "xpviv_list[%d].xpv_pv", $xpvivsect->index ), $pv, $cur ) );
       }
-    } elsif ($tmp_pvsym eq 'NULL' and $pvsym =~ /^hek/) {
-      $init->add( sprintf("%s.sv_u.svu_pv = %s.hek_key;", $s, $pvsym ));
     }
   }
   savesym( $sv, "&".$s );
@@ -4032,7 +4028,7 @@ sub B::PVNV::save {
   if ($PERL510) {
     # For some time the stringification works of NVX double to two ints worked ok.
     if ($PERL514) {
-      $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
+      $tmp_pvsym = "$pvsym.hek_key" if $tmp_pvsym =~ /^hek/ and $static;
       $xpvnvsect->comment('STASH, MAGIC, cur, len, IVX, NVX');
       $xpvnvsect->add(sprintf( "Nullhv, {0}, %u, %s, {%s}, {%s}",
 			       $cur, $] >= 5.017006 ? "{$len}" : $len, $ivx, $nvx) );
@@ -4068,8 +4064,6 @@ sub B::PVNV::save {
       else {
         $init->add( savepvn( sprintf( "xpvnv_list[%d].xpv_pv", $xpvnvsect->index ), $pv, $cur ) );
       }
-    } elsif ($tmp_pvsym eq 'NULL' and $pvsym =~ /^hek/) {
-      $init->add( sprintf("%s.sv_u.svu_pv = %s.hek_key;", $s, $pvsym ));
     }
   }
   push @B::C::static_free, "&".$s if $PERL518 and $sv->FLAGS & SVs_OBJECT;
@@ -4168,7 +4162,11 @@ sub B::PV::save {
       warn sprintf("constpv turn off SVf_FAKE %s %s %s\n", $sym, cstring($pv), $fullname)
         if $debug{pv};
     }
-    $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
+    # The key of a static hek is an address constant. Set in the init
+    # section it was NULL for code which is run from there: a user-defined
+    # property sub called by an earlier CALLREGCOMP returned such a constant
+    # (re/pat_advanced.t with CC on cperl, SEGV in sv_setsv_flags).
+    $tmp_pvsym = "$pvsym.hek_key" if $tmp_pvsym =~ /^hek/ and $static;
     $xpvsect->comment( $PERL514 ? "stash, magic, cur, len" :  "xnv_u, cur, len");
     # since 5.17.6 xpv_len is the union xpv_len_u
     $xpvsect->add( sprintf( "%s{0}, %u, %s",
@@ -4178,7 +4176,7 @@ sub B::PV::save {
     $svsect->add( sprintf( "&xpv_list[%d], $u32fmt, 0x%x, {%s}",
                            $xpvsect->index, $refcnt, $flags,
 			   $tmp_pvsym eq 'NULL' ? '0' :
-                           ($C99?".svu_pv=(char*)":"(char*)").$pvsym ));
+                           ($C99?".svu_pv=(char*)":"(char*)").$tmp_pvsym ));
     $svix = $svsect->index;
     if ( defined($pv) and !$static ) {
       if ($shared_hek) {
@@ -4188,8 +4186,6 @@ sub B::PV::save {
       } else {
         $init->add( savepvn( sprintf( "sv_list[%d].sv_u.svu_pv", $svix ), $pv, $sv, $cur ) );
       }
-    } elsif ($shared_hek and $static and $pvsym =~ /^hek/) {
-      $init->add( sprintf( "sv_list[%d].sv_u.svu_pv = %s.hek_key;", $svix, $pvsym ));
     }
     if ($debug{flags} and (!$ITHREADS or $PERL514) and $DEBUG_LEAKING_SCALARS) { # add sv_debug_file
       $init->add(sprintf(qq(sv_list[%d].sv_debug_file = %s" sv_list[%d] 0x%x";),
@@ -4593,7 +4589,7 @@ sub B::PVMG::save {
       $static = 1;
     }
     if ($PERL514) {
-      $tmp_pvsym = 'NULL' if $tmp_pvsym =~ /^hek/ and $static; # cannot init static
+      $tmp_pvsym = "$pvsym.hek_key" if $tmp_pvsym =~ /^hek/ and $static;
       $xpvmgsect->comment("STASH, MAGIC, cur, len, xiv_u, xnv_u");
       $xpvmgsect->add(sprintf("Nullhv, {0}, %u, %s, {%s}, {%s}",
 			      $cur, $] >= 5.017006 ? "{$len}" : $len, $ivx, $nvx));
@@ -4626,8 +4622,6 @@ sub B::PVMG::save {
       $init->add( savepvn( sprintf( "xpvmg_list[%d].xpv_pv", $xpvmgsect->index ),
                           $pv, $sv, $cur ) );
     }
-  } elsif ($tmp_pvsym eq 'NULL' and $pvsym =~ /^hek/) {
-    $init->add( sprintf("%s.sv_u.svu_pv = %s.hek_key;", $s, $pvsym ));
   }
   $sym = savesym( $sv, "&".$s );
   $sv->save_magic($fullname);
