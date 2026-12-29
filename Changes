@@ -205,6 +205,9 @@
         * CC: the whole optree of each sub is saved, not only with a goto
           LABEL: caller, warn and die find the line within a statement by
           the nulled nextstate of an inner block, as in "\n${ f() }".
+        * CC: a sub which has only its name, CvNAMED, keeps it: the
+          analyses of -O2 asked for its glob, which makes one.
+          B::svref_2object(\&foo)->NAME_HEK was undef (uni/normalize.t).
         * CC: goto $sub, next $label, last $label and redo $label with
           Opcodes installed: the op took its argument from below the
           stack, "Can't find label 1", "Label not found for next 1".

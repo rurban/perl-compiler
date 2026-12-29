@@ -2663,8 +2663,8 @@ sub native_functions {
     return unless ref $cv and $$cv and $cv->isa('B::CV');
     return if $seen{$$cv}++;
     # compile-time only blocks
-    my $gv = $cv->GV;
-    $runs = 0 if ref $gv eq 'B::GV' and $gv->NAME =~ /^(?:BEGIN|CHECK|UNITCHECK)\z/;
+    my ($subname) = cv_name($cv);
+    $runs = 0 if defined $subname and $subname =~ /^(?:BEGIN|CHECK|UNITCHECK)\z/;
     $padlist ||= $cv->PADLIST;
     return unless ref $padlist and $$padlist and $padlist->can('ARRAY');
     my ( $names, @pads ) = $padlist->ARRAY;
@@ -3178,15 +3178,30 @@ sub ipo_args {
   return ( $callee && ipo_leaf( $callee, $kids ), @args );
 }
 
+# The name of a sub and its package, without its glob. CvGV makes the glob
+# of a sub which has only its name, CvNAMED: its B::CV::NAME_HEK was undef
+# in the compiled program (uni/normalize.t).
+sub cv_name {
+  my $cv = shift;
+  my ( $name, $stash );
+  if ( $name = $cv->is_named ) {
+    $stash = $cv->STASH;
+  }
+  else {
+    my $gv = $cv->GV;
+    return unless ref $gv eq 'B::GV' and $$gv;
+    ( $name, $stash ) = ( $gv->NAME, $gv->STASH );
+  }
+  return ( $name, ref $stash eq 'B::HV' && $$stash ? $stash->NAME : undef );
+}
+
 # The name of a named sub with a body, and its package
 sub ipo_name {
   my $cv = shift;
   return if $cv->CvFLAGS & ( B::CVf_ANON() | 0x10000 );    # CVf_LEXICAL
-  my $gv = $cv->GV;
-  return unless ref $gv eq 'B::GV' and $$gv;
-  my $stash = $gv->STASH;
-  return unless ref $stash eq 'B::HV' and $$stash;
-  return ( $gv->NAME, $stash->NAME );
+  my ( $name, $package ) = cv_name($cv);
+  return unless defined $name and defined $package;
+  return ( $name, $package );
 }
 
 # Scans a function for its direct calls, the subs and names it references,
