@@ -792,9 +792,12 @@ PP(pp_aelem_nolval)
 # are written lazily, so an inlined op under no warnings warned with the
 # cop of an earlier statement, "in next statement".
 sub runtime {
-  # only the inlined ops, on C variables or with the sv macros, leave no temps
+  # Only the inlined ops, on C variables or with the sv macros, leave no
+  # temps. But a store into an SV which holds a reference does: sv_setsv
+  # and sv_setiv mortalize the referent. $obj = "foo"; $string = "";
+  # called DESTROY after the second statement, or never (op/ref.t).
   $tmps_dirty ||= grep {
-    /\b(?!cc_)[A-Za-z_]\w*\(aTHX|op_ppaddr|mortal|\bPP_|\bDOOP\b|call_/
+    /\b(?!cc_)[A-Za-z_]\w*\(aTHX|op_ppaddr|mortal|\bPP_|\bDOOP\b|call_|\bSvSet\w*SV\w*\(|\bsv_set[a-z]+(?:_mg)?\(/
   } @_;
   if ( $compile_op and $curcop and grep { /\bSv[INU]Vx?\(/ } @_ ) {
     my $op = $compile_op;

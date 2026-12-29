@@ -205,6 +205,10 @@
         * CC: the whole optree of each sub is saved, not only with a goto
           LABEL: caller, warn and die find the line within a statement by
           the nulled nextstate of an inner block, as in "\n${ f() }".
+        * CC: -O1, -O2: FREETMPS also after a statement which stores into
+          an SV with sv_setsv or sv_setiv. They mortalize the referent of a
+          reference: $obj = "foo"; $string = ""; called DESTROY after the
+          second statement (op/ref.t ran 252 of 254 tests on cperl).
         * C: cperl: the string of a constant with a static hek is set in
           the initializer of its SV, not in the init section. A sub called
           from there, as a user-defined property by the regex compiler,
@@ -298,11 +302,14 @@
           class field accessors, xcv_mu_xsub: pp_enterxssub asserted
           CvXSUB. A PV with SvOOK is loaded without it, e.g. the "labs" of
           :symbol("labs"): sv_clear asserted.
-        * t/agentzh: the test programs of agentzh's B-C-1.57_01-20261221
-          fork which fail with 1.58_03 on perl 5.44 or cperl 5.32, 287 of
-          his 489 blocks, with the still failing backends as TODO.
-          t/agentzh/bytecode.t runs them with B::Bytecode.
-          The new author test t/agentzh/c.t runs them with B::C -O0 and -O3.
+        * t/TESTS 109-395: the test programs of agentzh's
+          B-C-1.57_01-20261221 fork which fail with 1.58_03 on perl 5.44
+          or cperl 5.32, 287 of his 489 blocks, with his block number in
+          the separator and the still failing ones as TODO. 51-108 are
+          holes, 101-108 the CC tests. t/bytecode.t runs them with
+          B::Bytecode, t/c.t and t/c_o3.t with B::C -O0 and -O3 as author
+          tests, with .git or BC_CORPUS=1. A block which fails with the
+          perl itself is skipped.
         * C, Bytecode: support the perl5 class feature, use feature 'class'
           since 5.38: classes with their constructor, fields, :param, :isa,
           ADJUST blocks, methods, and objects, also created in BEGIN.
