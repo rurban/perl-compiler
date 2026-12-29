@@ -68,6 +68,18 @@ push @todo, (46) if $] >= 5.012 and $] < 5.018;
 #push @todo, (41..43) if $] >= 5.010; #freebsd
 #push @todo, (7, 17..18, 21, 30, 35) if $] >= 5.018 and $ITHREADS;
 push @todo, (9,10,12,42,43) if $] >= 5.018 and $] < 5.022; # fixed with cperl #438
+# The blocks of agentzh's fork, 109-395, which still fail. With perl 5.44
+# and cperl 5.32. Mostly single cases: deleted stashes, XSUBs installed by
+# hand, %ENV of a BEGIN block, $~ and $= of STDOUT.
+push @todo, (157,161,189,190,236,245,251,275,276,279,280,285,289,291..293,
+             297,298,300,302,303,305,308,310..314,321,324,326,327,329,330,
+             333..336,345..347,350..352,355..358,360,361,363,367,369,370,
+             373..381,383,385,387..390,393..395);
+push @todo, $Config{usecperl} ? (186,253,281,284,317,386)
+                              : (269,286,287,294..296,299,306,309,315,319);
+# The each warning of a hash of BEGIN. They depend on the hash seed, and
+# are skipped when perl itself does not warn.
+push @todo, (382,384);
 
 my @skip = ();
 #push @skip, (27,32,42..43) if !$ITHREADS;
@@ -90,6 +102,10 @@ else {
 for (@tests) {
   my $todo = $todo{$cnt} ? "#TODO " : "#";
   my ($got, @insn);
+  unless (defined $_) { # 51-108, see TestBC::tests
+    print "ok $cnt # skip hole\n";
+    next;
+  }
   if ($todo{$cnt} and $skip{$cnt} and !$AUTHOR) {
     print sprintf("ok %d # skip\n", $cnt);
     next;
@@ -99,15 +115,27 @@ for (@tests) {
   if ($cnt == 4 and $] >= 5.018) {
     $expect = "zz" . $expect;
   }
+  # The blocks of agentzh's fork: some are bigger, some print to stderr
+  my $corpus = $cnt > 108;
   $test = "bytecode$cnt.pl";
   open T, ">", $test; print T $script; print T "\n"; close T;
   unlink "${test}c" if -e "${test}c";
+  if ($corpus) { # and some need another perl
+    $got = run_perl(nolib    => $ENV{PERL_CORE} ? 0 : 1,
+                    stderr   => 1,
+                    timeout  => 30,
+                    progfile => $test);
+    unless (! $? and $got =~ /^$expect$/) {
+      print "ok $cnt # skip not with perl $]\n";
+      next;
+    }
+  }
   $? = 0;
   $got = run_perl(switches => [ "$Mblib -MO=$backend,-o${test}c" ],
 		  verbose  => $verbose, # for DEBUGGING
 		  nolib    => $ENV{PERL_CORE} ? 0 : 1, # include ../lib only in CORE
 		  stderr   => $PERL56 ? 1 : 0, # capture "bytecode.pl syntax ok"
-		  timeout  => 10,
+		  timeout  => $corpus ? 120 : 10,
 		  progfile => $test);
   my $Byteloader = $PERL56 ? " -MByteLoader" : "";
   unless ($?) {
@@ -127,8 +155,8 @@ for (@tests) {
     $got = run_perl(progfile => "${test}c", # run the .plc
                     verbose  => $ENV{TEST_VERBOSE}, # for debugging
 		    nolib    => $ENV{PERL_CORE} ? 0 : 1,
-		    stderr   => $PERL56 ? 1 : 0,
-		    timeout  => 5,
+		    stderr   => ($PERL56 or $corpus) ? 1 : 0,
+		    timeout  => $corpus ? 60 : 5,
                     switches => [ "$Mblib $Byteloader" ]);
     unless ($?) {
       if ($got =~ /^$expect$/) {
@@ -136,14 +164,14 @@ for (@tests) {
 	next;
       } else {
         # test failed, double check uncompiled
-        $got = run_perl(verbose  => $ENV{TEST_VERBOSE}, # for debugging
+        my $plain = run_perl(verbose  => $ENV{TEST_VERBOSE}, # for debugging
                         nolib    => $ENV{PERL_CORE} ? 0 : 1, # include ../lib only in CORE
                         stderr   => 1, # to capture the "ccode.pl syntax ok"
-                        timeout  => 5,
+                        timeout  => $corpus ? 30 : 5,
                         progfile => $test);
-        if (! $? and $got =~ /^$expect$/) {
+        if (! $? and $plain =~ /^$expect$/) {
           $keep_plc = $keep_plc_fail unless $keep_plc;
-          print "not ok $cnt $todo wanted: $expect, got: $got\n";
+          print "not ok $cnt $todo wanted: ", oneline($expect), ", got: ", oneline($got), "\n";
           next;
         } else {
           print "ok $cnt # skip also fails uncompiled\n";
@@ -152,10 +180,19 @@ for (@tests) {
       }
     }
   }
-  print "not ok $cnt $todo wanted: $expect, \$\? = $?, got: $got\n";
+  print "not ok $cnt $todo wanted: ", oneline($expect), ", \$\? = $?, got: ", oneline($got), "\n";
 } continue {
-  1 while unlink($keep_pl ? () : $test, $keep_plc ? () : "${test}c");
+  1 while unlink($keep_pl ? () : $test,
+                 ($keep_plc and $cnt <= 108) ? () : "${test}c");
   $cnt++;
+}
+
+# The output of a block may have lines as "ok 1": not as lines of this test
+sub oneline {
+  my $s = shift;
+  $s = '' unless defined $s;
+  $s =~ s/\n/\\n/g;
+  return length $s > 300 ? substr($s, 0, 300) . "..." : $s;
 }
 
 # DEBUGGING coverage test, see STATUS for the missing test ops.

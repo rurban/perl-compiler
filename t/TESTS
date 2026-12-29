@@ -220,3 +220,2173 @@ print Next->top();
 >>>>
 ok
 #### 50 @ISA issue 64 #####
+# newlib: 0x200, glibc: 0x100
+use Fcntl (); print "ok" if ( Fcntl::O_CREAT() >= 64 && &Fcntl::O_CREAT >= 64 ); 
+>>>>
+ok
+######### 109 - agentzh 27 #########
+use feature "try"; no warnings "experimental::try";
+my @r;
+my $ok = eval q{ my $x = "0"; try { die "s\n" } catch ($e) { $x = "1" } $x };
+my $bad = (!defined $ok or $ok ne "1" or $@ ne q{});
+push @r, (defined $ok ? $ok : "undef"), ($@ eq q{} ? "noerr" : "err");
+print join(q{,}, @r), ",ok";
+exit 1 if $bad;
+>>>>
+1,noerr,ok
+######### 110 - agentzh 63 #########
+use feature "signatures"; no warnings "experimental::signatures"; sub a2 ($x, $y = 1) { $x + $y } sub sl ($x, @r) { $x } eval { a2() }; print q{few} if $@ =~ /Too few arguments/; eval { a2(1,2,3) }; print q{many} if $@ =~ /Too many arguments/; eval { sl() }; print q{fews} if $@ =~ /Too few arguments/; print a2(20,21);
+>>>>
+fewmanyfews41
+######### 111 - agentzh 69 #########
+use feature "signatures"; no warnings "experimental::signatures"; sub f ($x) { eval q{ use warnings FATAL => "experimental::args_array_with_signatures"; my @c = @_; 1 } ? q{lost} : q{sigflag} } sub g { eval q{ use warnings FATAL => "experimental::args_array_with_signatures"; my @c = @_; 1 } ? q{plain} : q{oops} } print f(7), g(7);
+>>>>
+sigflagplain
+######### 112 - agentzh 72 #########
+use builtin qw(is_bool); no warnings "experimental::builtin";
+our $sb; BEGIN { $sb = (1 == 1) }
+my $one = 1;
+my $empty = "";
+print is_bool($one == 1) ? "t" : "f";
+print is_bool($one == 2) ? "t" : "f";
+print is_bool($one) ? "t" : "f";
+print is_bool($empty) ? "t" : "f";
+print is_bool($sb) ? "t" : "f";
+print "ok";
+>>>>
+ttfftok
+######### 113 - agentzh 89 #########
+use feature "class"; no warnings "experimental::class";
+class Pt { field $x :param = 5; method x { $x } }
+my $p = Pt->new(x => 7);
+print $p->x;
+print Pt->new->x;
+print "ok";
+>>>>
+75ok
+######### 114 - agentzh 93 #########
+use strict;use feature "say";my $r=eval q{say q() if 0;1};print "fon:",($r?"ok":"no");{no feature "say";$r=eval q{say q() if 0;1};print " foff:",($r?"no":"ok")}$r=eval q{$nope=1;1};print " son:",($r?"no":"ok");{no strict "vars";$r=eval q{$nope2=2;1};print " soff:",($r?"ok":"no")}
+>>>>
+fon:ok foff:ok son:ok soff:ok
+######### 115 - agentzh 101 #########
+use feature 'class'; no warnings 'experimental::class';
+class Foo { field $x :param; field @l }
+my $o; BEGIN { $o = Foo->new(x=>42) } print q(ok), ref $o;
+>>>>
+okFoo
+######### 116 - agentzh 102 #########
+use feature 'class'; no warnings 'experimental::class';
+class Foo { field $x :param; method get { $x } method double { $x * 2 } }
+my $o; BEGIN { $o = Foo->new(x=>21) } print $o->get, q(,), $o->double;
+>>>>
+21,42
+######### 117 - agentzh 103 #########
+use feature 'class'; no warnings 'experimental::class';
+class Foo { method cls { __CLASS__ } method seven { 7 } }
+my $o; BEGIN { $o = Foo->new } print $o->cls, $o->seven;
+>>>>
+Foo7
+######### 118 - agentzh 104 #########
+use feature 'class'; no warnings 'experimental::class';
+class Foo { field $x; method get { $x } }
+eval { Foo->can('get')->(42) }; print q(ok) if $@ =~ /non-instance/;
+>>>>
+ok
+######### 119 - agentzh 105 #########
+use feature 'class'; no warnings 'experimental::class';
+class Foo { field $x :param; method get { $x } }
+my $o = Foo->new(x=>7); print q(ok) if ref $o eq q(Foo) and $o->get == 7;
+>>>>
+ok
+######### 120 - agentzh 106 #########
+use feature 'class'; no warnings 'experimental::class';
+class Foo { field $a :param = 5; field $d = 40 + 2; method t { join q(,), $a, $d } }
+print Foo->new->t, q(,), Foo->new(a => 1)->t;
+>>>>
+5,42,1,42
+######### 121 - agentzh 107 #########
+use feature 'class'; no warnings 'experimental::class';
+class Foo { field $b :param //= 9; method b { $b } }
+print Foo->new(b => undef)->b, Foo->new(b => 2)->b, Foo->new->b;
+>>>>
+929
+######### 122 - agentzh 108 #########
+use feature 'class'; no warnings 'experimental::class';
+our @ord;
+class P { ADJUST { push @main::ord, q(P) } }
+class K :isa(P) { ADJUST { push @main::ord, q(K1) } ADJUST { push @main::ord, q(K2) } }
+K->new; print @main::ord;
+>>>>
+PK1K2
+######### 123 - agentzh 109 #########
+use feature 'class'; no warnings 'experimental::class';
+class P { field $a :param; method a { $a } }
+class K :isa(P) { field $b :param; method b { $b } }
+my $k = K->new(a=>1, b=>2);
+print q(ok) if $k->a == 1 and $k->b == 2 and $k->isa(q(P)) and ref $k eq q(K);
+>>>>
+ok
+######### 124 - agentzh 110 #########
+$x = $#[0]; $y = $#x;
+print q(ok);
+>>>>
+ok
+######### 125 - agentzh 111 5.30 @#/@* globs: GV re-fetch must not croak ($#/$* removed) #########
+#!perl -w
+BEGIN { $SIG{__WARN__} = sub { die qq(Dying on warning: ), @_ } }
+sub f { "abc" =~ /(?<foo>.)./; return %+ }
+f();
+print q(ok);
+>>>>
+ok
+######### 126 - agentzh 112 #########
+use feature "try"; no warnings "experimental::try";
+my @r;
+eval q{sub g { my $x = eval { die "in\n" }; return "s" . ($@ eq "in\n" ? "1" : "0") }};
+try { push @r, g() } catch ($e) { push @r, "X" }
+try { my $y = eval { die "in2\n" }; push @r, ($@ eq "in2\n" ? "E" : "B") } catch ($e) { push @r, "Y" }
+try { require less; push @r, "rq" } catch ($e) { push @r, "RX" }
+print join(q{,}, @r), ",ok";
+>>>>
+s1,E,rq,ok
+######### 127 - agentzh 115 #########
+use feature "try"; no warnings;
+package T;
+eval q{sub TIESCALAR { bless {}, shift } sub FETCH { my $x = eval { die "m\n" }; return (($@ eq "m\n") ? "F" : "B") }};
+package main;
+tie my $t, "T";
+my @r;
+try { push @r, $t } catch ($e) { push @r, "X" }
+try { push @r, $t . "" } catch ($e) { push @r, "Y" }
+print join(q{,}, @r), ",ok";
+>>>>
+F,F,ok
+######### 128 - agentzh 120 #########
+use utf8;
+package 텟ţ::ᴼ; sub ᴼ_or_Ḋ { "o" }
+package main;
+ＬＯＯＰ: { last ＬＯＯＰ }
+my $re = qr/ñ/;
+print 텟ţ::ᴼ::ᴼ_or_Ḋ(), "ñ" =~ $re ? "k" : "-no";
+>>>>
+ok
+######### 129 - agentzh 121 #########
+package Foo;
+use constant CREF => \"somestring";
+package main;
+print "ok" if ${Foo->CREF} eq "somestring";
+>>>>
+ok
+######### 130 - agentzh 123 #########
+package T;
+sub TIEARRAY { my $c = shift; bless [10,20,30], $c }
+sub FETCH { $_[0]->[$_[1]] }
+sub FETCHSIZE { scalar @{$_[0]} }
+package main;
+our @a;
+BEGIN { tie @a, 'T' }
+print "ok" if $a[2] == 30;
+>>>>
+ok
+######### 131 - agentzh 125 #########
+use Math::BigInt::FastCalc;
+use Math::BigInt;
+my $x = Math::BigInt->new(2) ** 100;
+print "ok" if "$x" eq "1267650600228229401496703205376";
+>>>>
+ok
+######### 132 - agentzh 126 #########
+use feature "lexical_subs"; no warnings;
+my sub c () { 42 }
+my sub f { 1 + $_[0] }
+BEGIN { *main::aliased = \&f; }
+my sub outer;
+sub outer { my $x = 3; my sub inner { eval q($x) } inner() }
+my sub stub;
+my sub stub { 45 }
+use constant K => 7;
+print "c",c(),"f",f(1),"a",aliased(2),"o",outer(),"s",stub(),"k",K, exists &main::c ? "-leak" : "";
+>>>>
+c42f2a3o3s45k7
+######### 133 - agentzh 141 #########
+sub greet { "hi" . $_[0] }
+my $d = greet(1);
+my $e = eval 'greet(2)';
+my $x = exists $main::{greet} ? 1 : 0;
+print "$d/$e/$x";
+>>>>
+hi1/hi2/1
+######### 134 - agentzh 144 #########
+use utf8;
+my $s = "ぁあぃ";
+$s =~ tr/ぁ-ん/ァ-ン/;
+my $n = "abc";
+$n =~ tr/a-c/A-C/;
+print (($s eq "ァアィ" and $n eq "ABC") ? "ok" : "bad-$s-$n");
+>>>>
+ok
+######### 135 - agentzh 146 #########
+sub func ($) { print "got $_[0];" }
+func "direct";
+$_ = "x"; /x(?{func "in regexp"})/;
+print "done";
+>>>>
+got direct;got in regexp;done
+######### 136 - agentzh 147 #########
+sub rdef { my $x = shift; return "b" . $x }
+sub gdef { "b" . $_[0] }
+eval q(sub rdef { q(r) . $_[0] });
+eval q(*gdef = sub { q(g) . $_[0] });
+print rdef(9), gdef(9);
+>>>>
+r9g9
+######### 137 - agentzh 148 #########
+use feature "lexical_subs", "state"; no warnings;
+my ($x, $y);
+{ our sub cn() { 42 }
+  $x = cn;
+  package bar;
+  $y = cn;
+}
+sub mk { sub { state sub s1; state sub s2 { \&s1 } sub s1 { \&s2 }
+    return \&s1 if @_;
+    print "q", (s1() == \&s2 && s2() == \&s1) ? 1 : 0; return; } }
+my $s = mk(); &$s;
+print "r", (mk()->(0) != &$s(0) && &$s(0) == &$s(0)) ? 1 : 0;
+my sub z;
+BEGIN { eval q(sub z {4}) }
+print "z", z(), "-$x$y";
+>>>>
+q1r1z4-4242
+######### 138 - agentzh 149 #########
+no warnings;
+my $g1 = sub { sub () { 0; 8 } };
+my $g2 = sub { sub ():method { 3 } };
+my $w = "";
+local $SIG{__WARN__} = sub { $w .= $_[0] };
+{ use warnings "ambiguous";
+  local *main::time = $g2->();
+  my $t = eval q(()=time; 1);
+  print "m", ($w eq "" && $t) ? 1 : 0;
+}
+print "a", $g1->()->(), "b", $g2->()->();
+print "-ok" if !defined &main::__ANON__;
+>>>>
+m1a8b3-ok
+######### 139 - agentzh 150 #########
+sub rt_129916 { 42 }
+print "r", (ref($main::{rt_129916}) eq "CODE") ? 1 : 0, "-", rt_129916();
+>>>>
+r1-42
+######### 140 - agentzh 151 #########
+use feature "lexical_subs", "state"; no warnings;
+sub combo { my $n = shift; "c" . $n }
+my sub lx { combo(0) }
+my $r0 = ref($main::{combo});
+my $d = lx();
+my $e = eval 'combo(1)';
+eval q(sub combo { "r" . $_[0] });
+my $f = combo(2);
+my $x = 9223372036854775806; ++$x; ++$x;
+print "$r0-$d-$e-$f-", ($x > 0 ? "ok" : "wrap");
+>>>>
+CODE-c0-c1-r2-ok
+######### 141 - agentzh 153 #########
+sub removed2 { 24 }
+sub bound2 { removed2() }
+{ no strict; undef *{"removed2"} }
+eval { bound2() };
+print $@ =~ /Undefined subroutine/ ? "ok-unbound" : "NOT-unbound";
+>>>>
+ok-unbound
+######### 142 - agentzh 154 #########
+"hello world" =~ /wor(l)d/;
+print "m$-[0]:$-[1] p$+[0]:$+[1] a$&";
+>>>>
+m6:9 p11:10 aworld
+######### 143 - agentzh 155 #########
+BEGIN { $^H{bc_test_a} = "va"; $^H{bc_test_b} = "vb"; $^H{bc_test_c} = 42; }
+sub h { my $hr = (caller(0))[10]; print join(",", map { $_ . "=" . $hr->{$_} } sort grep { /^bc_test/ } keys %$hr); }
+h();
+>>>>
+bc_test_a=va,bc_test_b=vb,bc_test_c=42
+######### 144 - agentzh 156 #########
+use charnames ":full";
+my $c = charnames::string_vianame("WHITE SMILING FACE");
+printf "v%04X", charnames::vianame("GREEK SMALL LETTER ALPHA");
+printf "s%04X", ord $c;
+my $n = charnames::viacode(0x263A);
+print "n", ($n eq "WHITE SMILING FACE" ? 1 : 0);
+my $pat = "\\N{WHITE SMILING FACE}";
+print "m", ("\x{263A}" =~ /$pat/ ? 1 : 0);
+>>>>
+v03B1s263An1m1
+######### 145 - agentzh 157 #########
+use charnames ":full", ":alias" => { EVIL => 0x263B };
+my $qr = qr/(?i:\N{KELVIN SIGN})/;
+print "k", ("k" =~ $qr ? 1 : 0);
+print "a", ("\x{263B}" =~ m'^\N{EVIL}$' ? 1 : 0);
+{ package CnT; sub tr2 { $_[0] eq "MYCHAR" ? "\x{263A}" : $_[0] } }
+BEGIN { $^H{charnames} = \&CnT::tr2 }
+print "c", ("\x{263A}" =~ m'^\N{MYCHAR}$' ? 1 : 0);
+>>>>
+k1a1c1
+######### 146 - agentzh 158 #########
+"hello world" =~ /(w)(o)r/;
+print "c0:", ${^CAPTURE}[0], " c1:", ${^CAPTURE}[1], " n:", scalar(@{^CAPTURE});
+>>>>
+c0:w c1:o n:2
+######### 147 - agentzh 159 #########
+sub sstr { "S" . ref($_[0]) }
+package Base { use overload q("") => \&main::sstr, fallback => 1 }
+package Kid { BEGIN { our @ISA = (q(Base)) } }
+my $k = bless [], Kid::;
+print "$k";
+>>>>
+SKid
+######### 148 - agentzh 163 #########
+use feature "lexical_subs", "state"; no warnings;
+{
+  state sub q1 { qr "aa" }
+  package o1 { use overload qr => \&q1 }
+  print "aa" =~ bless([], o1::) ? "ok" : "nok";
+}
+{
+  my sub q2 { qr "bb" }
+  package o2 { use overload qr => \&q2 }
+  print "bb" =~ bless([], o2::) ? "-ok" : "-nok";
+}
+>>>>
+ok-ok
+######### 149 - agentzh 164 #########
+use feature "lexical_subs"; no warnings;
+package LM;
+my sub quire { qr "cc" }
+use overload qr => \&quire;
+package main;
+print "cc" =~ bless([], LM::) ? "ok" : "nok";
+>>>>
+ok
+######### 150 - agentzh 165 #########
+package Base2 { use overload q("") => "sstr2", fallback => 1; sub sstr2 { "N" . ref($_[0]) } }
+package Kid2 { BEGIN { our @ISA = (q(Base2)) } }
+my $k = bless [], Kid2::;
+print "$k";
+>>>>
+NKid2
+######### 151 - agentzh 166 #########
+use utf8;
+sub ustr { "ok" . substr(ref($_[0]), 0, 0) }
+package Bäse { use overload q("") => \&main::ustr, fallback => 1 }
+package Kïd { BEGIN { our @ISA = (q(Bäse)) } }
+my $b = bless [], "Bäse";
+my $k = bless [], "Kïd";
+print "$b-$k";
+>>>>
+ok-ok
+######### 152 - agentzh 167 #########
+BEGIN { $^H{bc_m7} = "v7" }
+sub by { $b <=> $a }
+sub h { my $hr = (caller(0))[10]; $hr->{bc_m7} }
+sub sstr { "OM" . scalar @{$_[0]} }
+package OM { use overload q("") => \&main::sstr, fallback => 1 }
+package main;
+my @s = sort by (2,9,4);
+my $o = bless [1,2], OM::;
+print "@s $o ", h();
+>>>>
+9 4 2 OM2 v7
+######### 153 - agentzh 168 #########
+use utf8;
+sub 原 () { 1 }
+print 0+grep({ $_ eq "\x{539f}" } keys %::), 0+grep({ $_ eq "\345\216\237" } keys %::);
+>>>>
+10
+######### 154 - agentzh 170 #########
+our ($fh, $first);
+BEGIN { my $s = "l1\nl2\n"; open $fh, '<', \$s or die; $first = <$fh> }
+my $all = $first . <$fh> . "z"; $all =~ s/\n/-/g; print $all;
+>>>>
+l1-l2-z
+######### 155 - agentzh 171 #########
+my $x = "vv";
+our $code;
+format STDOUT =
+@<<<<<
+do { $code = sub { $x }; $code->() }
+.
+write STDOUT;
+print $code->(), "-end";
+>>>>
+vv
+vv-end
+######### 156 - agentzh 173 #########
+our $fh;
+BEGIN { my $s = "aa\nbb\n"; open $fh, '+<', \$s or die; my $x = <$fh> }
+my $l = <$fh>; $l =~ s/\n//;
+print $fh "cc\n";
+seek($fh, 0, 0);
+my $all = join "", <$fh>; $all =~ s/\n/-/g;
+print $l, ":", $all;
+>>>>
+bb:aa-bb-cc-
+######### 157 - agentzh 175 #########
+my $s = "y";
+print "y" =~ /^(??{$s})$/ ? "ok" : "nok";
+>>>>
+ok
+######### 158 - agentzh 176 #########
+package aa;
+use re "eval";
+our $c = 0;
+"x" =~ /x(?{ $c++ })/;
+print "aa=$aa::c main=$main::c";
+>>>>
+aa=1 main=
+######### 159 - agentzh 177 #########
+my $qr = qr/(??{ "x" })/;
+print "x" =~ /^$qr$/ ? "ok" : "nok";
+>>>>
+ok
+######### 160 - agentzh 178 #########
+my $qr; BEGIN { $qr = qr/(??{ "x" })/ }
+print "x" =~ /^$qr$/ ? "ok" : "nok";
+>>>>
+ok
+######### 161 - agentzh 179 #########
+use re 'eval';
+my $n = 1;
+print "A1" =~ m{^A(??{ "0123" =~ /((??{$n}))/; $1 })$} ? "ok" : "nok";
+>>>>
+ok
+######### 162 - agentzh 180 #########
+use utf8;
+binmode(STDOUT, ":utf8");
+my $s = "ü";
+my $ä = "x";
+print "ü" =~ /^(??{$s})$/ ? "ok" : "nok";
+print ";", "x" =~ /^(??{$ä})$/ ? "ok" : "nok";
+>>>>
+ok;ok
+######### 163 - agentzh 181 #########
+my $v = "x";
+my $n = 1;
+print "xa1" =~ /$v.(??{$n})/ ? "ok" : "nok";
+>>>>
+ok
+######### 164 - agentzh 182 #########
+package Real; sub hi { "hi" }
+package main;
+BEGIN { *Alias:: = \%Real::; }
+no strict "refs";
+print "not " unless Alias->can("hi") and exists ${"Alias::"}{hi};
+print Alias->hi;
+>>>>
+hi
+######### 165 - agentzh 183 #########
+{ package Zilch::Empty; }
+print scalar(keys %Zilch::);
+>>>>
+1
+######### 166 - agentzh 184 #########
+use Test::More tests => 2;
+ok(1, "one");
+is(1+1, 2, "two");
+>>>>
+1..2
+ok 1 - one
+ok 2 - two
+######### 167 - agentzh 185 #########
+package Real8; sub hi { "H" }
+package main;
+use Scalar::Util qw(weaken isweak);
+use constant roref => \7;
+our ($fh, $strong, $weak);
+BEGIN { *Ali8:: = \%Real8::; my $s = "m1\nm2\n"; open $fh, '<', \$s or die; $strong = { k => 5 }; $weak = $strong; weaken($weak); }
+my $pat = "zz";
+print Ali8->hi;
+print "zz" =~ /^(??{$pat})$/ ? "R" : "r";
+eval { ${\ roref} = 1 }; print $@ =~ /read-only/ ? "C" : "c";
+print isweak($weak) ? "W" : "w", $weak->{k};
+my $l = <$fh>; $l =~ s/\n//; print "-", $l;
+>>>>
+HRCW5-m1
+######### 168 - agentzh 187 #########
+my $regex; { package Some; sub Is_q { sprintf '%x', ord 'q' }
+$regex = qr/\p{Is_q}/; } print 'q' =~ $regex ? "ok" : "nok"
+>>>>
+ok
+######### 169 - agentzh 188 #########
+{ package Some;
+  sub Is_q { sprintf '%x', ord 'q' }
+  use charnames ":alias" => { EVIL => 0x61 };
+  our $r = qr'\N{EVIL}\p{Is_q}';
+}
+print "aq" =~ $Some::r ? "nest-ok" : "nest-no"
+>>>>
+nest-ok
+######### 170 - agentzh 190 #########
+BEGIN { $^I = ".copy"; }
+print defined $^I ? $^I : "undef";
+>>>>
+.copy
+######### 171 - agentzh 191 #########
+BEGIN { $_ = 'foo'; }
+print defined $_ ? $_ : "undef";
+>>>>
+foo
+######### 172 - agentzh 192 #########
+use Tie::Array;
+tie my @a, 'Tie::StdArray';
+@a = (1,2,3);
+push @a, scalar(@a);
+print "@a";
+>>>>
+1 2 3 3
+######### 173 - agentzh 194 #########
+our ($n, $f);
+BEGIN { $^I = ".bak"; $_ = 'seed'; $n = 7; my $s = "$n"; }
+use Tie::Array;
+my $regex; { package Some; sub Is_q { sprintf '%x', ord 'q' } $regex = qr/\p{Is_q}/; }
+tie my @a, 'Tie::StdArray'; @a = (1,2); push @a, scalar(@a);
+print 'q' =~ $regex ? "P" : "p", "-$_-$^I-<$n>", $n+0, "-@a"
+>>>>
+P-seed-.bak-<7>7-1 2 2
+######### 174 - agentzh 195 #########
+package SBase;
+sub greet { my $s = shift; "base".$s->{tag} }
+package SKid;
+our @ISA = ('SBase');
+sub greet { my $s = shift; "kid" . $s->SUPER::greet() }
+package main;
+BEGIN { $_ = 'flow' }
+no strict 'refs';
+*{"main::indirect_greet"} = \&{"SKid::greet"};
+my $o = bless { tag => 'T' }, 'SKid';
+print main::indirect_greet($o), "-$_"
+>>>>
+kidbaseT-flow
+######### 175 - agentzh 198 #########
+my $f = "X\n\x{100}" . ("\x80" x 8);
+my $e = $f;
+utf8::encode($e);
+{ use bytes; formline($f); }
+print length($^A) == length($e) ? "blen-ok" : "blen-bad", "\n";
+>>>>
+blen-ok
+######### 176 - agentzh 200 #########
+my $TAG = "foo:bar";
+use overload '""' => sub {$TAG};
+my $o = bless [];
+my ($one) = $o =~ /(.*)/g;
+print "$one/$o\n";
+>>>>
+foo:bar/foo:bar
+######### 177 - agentzh 202 #########
+sub utf8::valid :lvalue :method;
+require attributes;
+print join(",", sort(&attributes::get(\&utf8::valid))), "\n";
+>>>>
+lvalue,method
+######### 178 - agentzh 204 #########
+BEGIN { undef &Regexp::DESTROY }
+my $d;
+sub Regexp::DESTROY { $d++ }
+use Time::HiRes qw(gettimeofday);
+my $x = gettimeofday();
+print "d=", (defined $d ? $d : 0), "\n";
+>>>>
+d=0
+######### 179 - agentzh 205 #########
+use Cwd ();
+sub Cwd::getcwd :lvalue;
+require attributes;
+print join(",", sort(&attributes::get(\&Cwd::getcwd))), "\n";
+>>>>
+lvalue
+######### 180 - agentzh 207 #########
+BEGIN { *myabs = \&CORE::abs; *mylc = \&CORE::lc }
+print eval 'myabs(-7)', " ", eval 'mylc("ABC")', " ", myabs(-3), " done";
+>>>>
+7 abc 3 done
+######### 181 - agentzh 208 #########
+sub cs_never { 42 }
+print "a", (ref($main::{cs_never}) eq "CODE") ? 1 : 0;
+print "b", (ref(\$main::{cs_never}) eq "REF") ? 1 : 0;
+print "c", main->can("cs_never")->();
+>>>>
+a1b1c42
+######### 182 - agentzh 209 #########
+sub cs_fop() { 7 }
+package CS_DOWN; use constant CS_FOO => 1;
+package main;
+print "a", (ref($main::{cs_fop}) eq "SCALAR") ? 1 : 0;
+print "b", ("$CS_DOWN::{CS_FOO}" =~ /SCALAR/) ? 1 : 0;
+print "c", CS_DOWN::CS_FOO(), cs_fop();
+>>>>
+a1b1c17
+######### 183 - agentzh 210 #########
+sub cs_thump;
+sub cs_proto($);
+print "a$main::{cs_thump}";
+print "b", ($main::{cs_proto} eq chr(36)) ? 1 : 0;
+local $SIG{__WARN__} = sub {};
+print "c", (eval 'sub cs_thump {}; 1') ? 1 : 0;
+no strict "refs";
+print "d", (defined &{"main::cs_thump"}) ? 1 : 0;
+>>>>
+a-1b1c1d1
+######### 184 - agentzh 211 #########
+BEGIN { package Carp; use constant CS_UNITCONST => 42; }
+print eval q{ defined(&Carp::CS_UNITCONST) ? Carp::CS_UNITCONST() : "gone" };
+>>>>
+42
+######### 185 - agentzh 212 #########
+use B ();
+BEGIN { package CS_EXP; use constant CS_K => 5; our @EXPORT_OK = ("CS_K"); require Exporter; our @ISA=("Exporter"); }
+BEGIN { CS_EXP->import("CS_K") }
+my $sv = B::svref_2object(\$main::{CS_K});
+my $pcs = $] >= 5.043008 ? 0x02000000 : 0x8000;
+print "a", (ref($main::{CS_K}) eq "SCALAR") ? 1 : 0;
+print "b", ($sv->FLAGS & $pcs) ? 1 : 0;
+print "c", CS_K();
+>>>>
+a1b1c5
+######### 186 - agentzh 213 #########
+my @flag = (0, 0); sub X::DESTROY { $flag[$_[0]{i}] = 1 }
+{ my $x; BEGIN { $x = 1 } $x = bless {i=>0}, 'X'; }
+{ my $y; BEGIN { $y = \&newsub } sub newsub {}; $y = bless {i=>1}, 'X'; }
+print "flags=@flag";
+>>>>
+flags=1 1
+######### 187 - agentzh 214 #########
+use open OUT => ':encoding(cp1252)';
+open my $fh, ">", \my $buf or die "open: $!";
+print $fh "\x{e9}";
+close $fh;
+printf "len=%d ord=%d", length($buf), ord($buf);
+>>>>
+len=1 ord=233
+######### 188 - agentzh 215 #########
+{ package OL_MOD;
+  use overload q{""} => sub { $_[0][0] },
+    q{.} => sub { my ($a1, $a2) = @_;
+                  $a1 = $a1->[0] if ref $a1; $a2 = $a2->[0] if ref $a2;
+                  my $s = "$a1$a2"; $s =~ s/x_var/y_var/; bless [ $s ] };
+}
+BEGIN { overload::constant qr => sub { bless [ $_[0] ], 'OL_MOD' } }
+$::y_var =
+$::y_var = "XYZ";
+my $x_var = "abc";
+my $y_var = "xyz";
+use re 'eval';
+print "xyz" =~ m{^(??{ $x_var })$} ? "ok" : "nok";
+>>>>
+ok
+######### 189 - agentzh 216 #########
+use Hash::Util::FieldHash qw(fieldhash);
+BEGIN { fieldhash our %h; }
+my $k = []; $h{$k} = "v"; print "fh=", $h{$k}, "\n";
+>>>>
+fh=v
+######### 190 - agentzh 217 #########
+BEGIN { *IO::Handle::myabs = \&CORE::abs }
+print eval 'IO::Handle::myabs(-7)', " ", IO::Handle::myabs(-3), " done";
+>>>>
+7 3 done
+######### 191 - agentzh 218 #########
+use feature "class"; no warnings "experimental::class";
+class P { field $x :param; field @l; field %h;
+  method fill { push @l, $x, $x*2; $h{k} = $x+1; $self }
+  method show { $x . "/@l/" . join(",", map { "$_=$h{$_}" } sort keys %h) } }
+my $o; BEGIN { $o = P->new(x => 5)->fill }
+print $o->show;
+>>>>
+5/5 10/k=6
+######### 192 - agentzh 220 #########
+use B ();
+BEGIN { package CS_EXP2; use constant CS_K2 => 5; our @EXPORT_OK = ("CS_K2"); require Exporter; our @ISA=("Exporter"); }
+BEGIN { CS_EXP2->import("CS_K2") }
+use feature "class"; no warnings "experimental::class";
+class MP { field $x :param; field @l; field %h;
+  method fill { push @l, $x, $x*2; $h{k} = $x+1; $self }
+  method show { $x . "/@l/" . join(",", map { "$_=$h{$_}" } sort keys %h) } }
+my $o; BEGIN { $o = MP->new(x => 5)->fill }
+my $sv = B::svref_2object(\$main::{CS_K2});
+my $pcs = $] >= 5.043008 ? 0x02000000 : 0x8000;
+print "a", (ref($main::{CS_K2}) eq "SCALAR") ? 1 : 0;
+print "b", ($sv->FLAGS & $pcs) ? 1 : 0;
+print "c", CS_K2();
+print "d", $o->show;
+>>>>
+a1b1c5d5/5 10/k=6
+######### 193 - agentzh 221 #########
+use feature "class"; no warnings "experimental::class";
+class F2 { field $x :param; field @l; field %h;
+  method fill { push @l, $x, $x+1; $h{k} = $x+2; $self }
+  method show { "a" . $x . " b@l" . " c" . join("", map { $_ . $h{$_} } sort keys %h) } }
+my $o; BEGIN { $o = F2->new(x => 4)->fill }
+print $o->show;
+undef $o;
+print " d", defined($o) ? "no" : "gone";
+my $n = F2->new(x => 7)->fill;
+print " e", $n->show, " ok";
+>>>>
+a4 b4 5 ck6 dgone ea7 b7 8 ck9 ok
+######### 194 - agentzh 222 #########
+no warnings "experimental::builtin";
+use builtin "weaken";
+sub Potshriggley {
+format Potshriggley =
+.
+}
+weaken(my $x = *Potshriggley{FORMAT});
+undef *Potshriggley;
+print defined($x) ? "leak" : "ok";
+>>>>
+ok
+######### 195 - agentzh 223 #########
+use re "eval";
+my $s = "a{";
+print(($s =~ q(^a(??{"{"})$)) ? "ok1" : "no1");
+print(("b" =~ /^b(?{ 1 })$/) ? " ok2\n" : " no2\n");
+>>>>
+ok1 ok2
+######### 196 - agentzh 225 #########
+package HD; sub new { bless {}, shift } sub DESTROY { print "x" }
+package main;
+our @hd = (HD->new, HD->new);
+our %hd = (k => HD->new);
+$main::hdg = HD->new;
+print "ok";
+>>>>
+okxxxx
+######### 197 - agentzh 227 #########
+use feature "class"; no warnings "experimental::class";
+require Errno; Errno->import("ENOENT");
+class F3 { field $x :param; field @l;
+  method fill { push @l, $x; $self }
+  method show { "a$x b@l" } }
+package HD3; sub new { bless {}, shift } sub DESTROY { print "x" }
+package main;
+my $o; BEGIN { $o = F3->new(x => 3)->fill }
+print $o->show;
+undef $o;
+our @hd3 = (HD3->new, HD3->new);
+$main::hd3g = HD3->new;
+my $n = F3->new(x => 5)->fill;
+print " ", $n->show;
+print " ", ((eval { &ENOENT() } || 0) > 0 ? "e1" : "e0");
+print " ok";
+>>>>
+a3 b3 a5 b5 e1 okxxx
+######### 198 - agentzh 228 #########
+use vars;
+use Errno;
+my $carp = 0 + defined $Carp::VERSION;
+my $errno = 0 + defined $Errno::VERSION;
+print "carp=", $carp, " errno=", $errno, " ok";
+>>>>
+carp=0 errno=1 ok
+######### 199 - agentzh 229 #########
+use vars;
+my $c = 0 + defined $Carp::VERSION;
+my $v = 0 + defined $IO::Handle::VERSION;
+print "c=", $c, " v=", $v, " ok";
+>>>>
+c=0 v=0 ok
+######### 200 - agentzh 232 #########
+my @flag = (0, 0, 0); sub X::DESTROY { $flag[$_[0]{i}] = 1 }
+{ my $a; BEGIN { $a = \1 }     $a = bless {i=>0}, "X"; }
+{ my $b; BEGIN { $b = \"str" } $b = bless {i=>1}, "X"; }
+{ my $c; BEGIN { $c = \3.5 }   $c = bless {i=>2}, "X"; }
+print "@flag";
+>>>>
+1 1 1
+######### 201 - agentzh 233 #########
+use feature "lexical_subs"; no warnings;
+my sub z { 4 }
+print "z", z();
+>>>>
+z4
+######### 202 - agentzh 234 #########
+sub Holder {
+format Potshriggley =
+.
+}
+undef *Potshriggley;
+print "ok";
+>>>>
+ok
+######### 203 - agentzh 235 #########
+use Scalar::Util ();
+my ($obj, $weak);
+BEGIN { $obj = {}; $weak = $obj; Scalar::Util::weaken($weak); }
+print defined $weak ? 1 : 0;
+undef $obj;
+print defined $weak ? 1 : 0;
+print "\n";
+>>>>
+10
+######### 204 - agentzh 237 #########
+use Scalar::Util ();
+my ($r, $w);
+{ my $x; BEGIN { my $s = "abcdef"; $x = \substr($s,1,2); $w = $x; Scalar::Util::weaken($w); }
+  $r = defined($x) ? 1 : 0; $x = 5; }
+print "r=$r after=", (defined $w ? 1 : 0), "\n";
+>>>>
+r=1 after=0
+######### 205 - agentzh 238 #########
+use Scalar::Util ();
+my ($obj, $w);
+BEGIN { $obj = {}; $w = $obj; Scalar::Util::weaken($w); }
+sub h { goto &utf8::is_utf8; print "BAD\n"; }
+local $SIG{__WARN__} = \&h;
+warn "x"; print "w1:", (defined $w ? 1 : 0), "\n";
+undef $obj; warn "y"; print "w2:", (defined $w ? 1 : 0), "\n";
+>>>>
+w1:1
+w2:0
+######### 206 - agentzh 239 #########
+my $r = 0;
+{ my $x; BEGIN { my $s = "abcdef"; $x = \substr($s,1,2); my $f = "$$x"; }
+  $r = defined($x) ? length($$x) : 0; $x = 5; }
+print "r=$r\n";
+>>>>
+r=2
+######### 207 - agentzh 243 #########
+package T; sub TIEHASH { bless {} } sub FETCH { "fetched-$_[1]" } sub STORE { }
+package main;
+my ($r, $rf, $d) = (0, "", "");
+{ my $x; BEGIN { tie my %h, "T"; $x = \$h{k}; my $f = "$$x"; }
+  $rf = ref($x); $d = "$$x"; $r = length($$x); $x = 5; }
+print "r=$r ref=$rf d=$d\n";
+>>>>
+r=9 ref=SCALAR d=fetched-k
+######### 208 - agentzh 244 #########
+my $r = "";
+{ my $x; BEGIN { my $s = "abcdef"; $x = \substr($s,1,2); my $f = "$$x"; }
+  $r .= "a"; goto SKIP; $r .= "N"; SKIP: $r .= defined($x) ? length($$x) : 0; $x = 5; }
+print "$r\n";
+>>>>
+a2
+######### 209 - agentzh 245 #########
+package T; sub TIEHASH { bless {} } sub FETCH { "v-$_[1]" } sub STORE { }
+package main;
+sub t { return "T-" . join("-", @_) }
+my $x; BEGIN { tie my %h, "T"; $x = \$h{k}; my $f = "$$x"; }
+sub h { my $c = \&t; @_ = ("$$x", ref($x)); goto &$c; print "BAD"; }
+print h(), "\n";
+>>>>
+T-v-k-SCALAR
+######### 210 - agentzh 246 #########
+our $obj; BEGIN { $obj = qr/x/; }
+print "ok ", ("xx" =~ $obj ? 1 : 0), "\n";
+>>>>
+ok 1
+######### 211 - agentzh 247 #########
+our $obj; sub nn {1} BEGIN { $obj = \&nn; }
+print "ok ", $obj->(), "\n";
+>>>>
+ok 1
+######### 212 - agentzh 248 #########
+package TA; sub TIEARRAY { bless {} } sub FETCH { "a-$_[1]" } sub STORE { } sub FETCHSIZE { 3 }
+package main;
+my ($r, $rf, $d) = (0, "", "");
+{ my $x; BEGIN { tie my @a, "TA"; $x = \$a[1]; my $f = "$$x"; }
+  $rf = ref($x); $d = "$$x"; $r = length($$x); $x = 5; }
+print "r=$r ref=$rf d=$d\n";
+>>>>
+r=3 ref=SCALAR d=a-1
+######### 213 - agentzh 250 #########
+our ($re, $cb); sub nn { "n$_[0]" } BEGIN { $re = qr/^b/; $cb = \&nn; }
+sub mk { my $n = shift; return sub { $n . $_[0] } }
+sub g { my $r = ""; my $l = "LOOP";
+  LOOP: for my $w (qw(a b c d)) {
+    if ($w =~ $re) { next $l }
+    $r .= mk($w)->("-");
+    goto OUT if $w eq "c";
+  }
+  $r .= "never";
+  OUT: return $r . $cb->(1);
+}
+print g(), "\n";
+>>>>
+a-c-n1
+######### 214 - agentzh 251 #########
+package T; sub TIEHASH { bless {} } sub FETCH { "v-$_[1]" } sub STORE { }
+package main;
+our $re; my $x; BEGIN { tie my %h, "T"; $x = \$h{k2}; my $f = "$$x"; $re = qr/2$/; }
+my $r = ""; my $l = "L";
+L: for my $i (0 .. 3) { if ("e$i" =~ $re) { $r .= "<" . $$x . ">"; last $l } $r .= $i; }
+print "$r ", ref($x), "\n";
+>>>>
+01<v-k2> SCALAR
+######### 215 - agentzh 252 #########
+package Ref; sub new { bless {}, shift } sub hi { print "hi\n" }
+package Holder; sub new { bless { r => $_[1] }, $_[0] } sub DESTROY { $_[0]{r}->hi }
+package main;
+our $r = Ref->new; our $h = Holder->new($r);
+print "ok\n";
+>>>>
+ok
+hi
+######### 216 - agentzh 254 #########
+my $r = "";
+{ my ($v, $p);
+BEGIN { my $s = "\x01\x02"; $v = \vec($s, 1, 8); my $f = "$$v";
+my $t = "hello"; $t =~ /ll/g; $p = \pos($t); my $g = "$$p"; }
+$r = "v=" . $$v . " p=" . $$p; }
+print "$r\n";
+>>>>
+v=2 p=4
+######### 217 - agentzh 256 #########
+our $p;
+BEGIN { my $t = "\x{263A}\x{263A}xyz"; $t =~ /xy/g;
+        $p = \pos($t); my $g = "$$p"; }
+print "p=$$p\n";
+>>>>
+p=4
+######### 218 - agentzh 258 #########
+our $s; BEGIN { $s = "\x{263A}abc"; my $l = length($s); }
+print "len=", length($s), " sub=", (substr($s, 1, 2) eq "ab" ? 1 : 0), "\n";
+>>>>
+len=4 sub=1
+######### 219 - agentzh 259 #########
+use POSIX;
+package Ref; sub new { bless {}, shift } sub hi { print "hi\n" }
+package Holder; sub new { bless { r => $_[1] }, $_[0] } sub DESTROY { $_[0]{r}->hi }
+package main;
+our $r = Ref->new; our $h = Holder->new($r);
+print "ok\n";
+>>>>
+ok
+hi
+######### 220 - agentzh 260 #########
+my $p = $$;
+print +($p =~ /^[1-9][0-9]*$/ and kill(0, $p)) ? "ok" : "no", "\n";
+>>>>
+ok
+######### 221 - agentzh 262 #########
+use vars qw($x @y); BEGIN { $x = 5; @y = (1, 2) }
+print "x=", $x, " y=", scalar(@y), "\n";
+>>>>
+x=5 y=2
+######### 222 - agentzh 264 #########
+our ($m, $o, $i, $n, $u, $s, $r, %h);
+BEGIN { %h = (Moose_Meta_Attribute => 1, Blessed_key => 1, 42 => 1, 7 => 1, "\x{263a}k" => 1, Substr_key => 1);
+  for (keys %h) {
+    if ($_ eq "Moose_Meta_Attribute") { $m = $_; $m =~ /M/g }
+    elsif ($_ eq "Blessed_key") { $o = $_; bless \$o, "Foo" }
+    elsif ($_ eq "42") { $i = $_; my $x = $i + 0 }
+    elsif ($_ eq "7") { $n = $_; my $x = $n * 1.5 }
+    elsif ($_ eq "Substr_key") { $s = "abcdef"; $r = \substr($s, 0, 2); $$r = $_ }
+    else { $u = $_; $u =~ /k/g } } }
+my %t = (Moose_Meta_Attribute => "m", Blessed_key => "o", 42 => "i", 7 => "n", "\x{263a}k" => "u", Substr_key => "r");
+print join(",", map { exists $t{$_} ? $t{$_} : "MISSING" } $m, $o, $i, $n, $u, $$r), "\n";
+my $k = "42" x 20; $m = "x" . $k; $i = "y" . $k; $u .= "z";
+print length($m), ",", length($i), ",", length($u), "\n";
+>>>>
+m,o,i,n,u,r
+41,41,3
+######### 223 - agentzh 267 #########
+use List::Util ();
+package Ob; sub new { bless { c => $_[1] }, $_[0] }
+package main;
+our ($p, $n, $i, $m, $o);
+BEGIN { $p = "s"; $p = \&List::Util::sum;
+        $n = 1.5; $n = "$n"; $n = \&List::Util::sum;
+        $i = 7; $i = "$i"; $i = \&List::Util::max;
+        $m = "x"; $m =~ /x/g; $m = \&List::Util::min;
+        $o = Ob->new(2.5); my $s = "$o->{c}"; $o->{c} = \&List::Util::sum; }
+print join(",", $p->(1, 1), $n->(1, 2, 3), $i->(4, 9, 2), $m->(4, 9, 2), $o->{c}->(5, 5)), "\n";
+>>>>
+2,6,9,2,10
+######### 224 - agentzh 268 #########
+use Scalar::Util ();
+our ($k, $wp, $wi, $wn, $wm);
+BEGIN { $k = bless { n => "k" }, "Ob";
+  $wp = "s"; $wp = $k; Scalar::Util::weaken($wp);
+  $wi = 7; $wi = "$wi"; $wi = $k; Scalar::Util::weaken($wi);
+  $wn = 1.5; $wn = "$wn"; $wn = $k; Scalar::Util::weaken($wn);
+  $wm = "x"; $wm =~ /x/g; $wm = $k; Scalar::Util::weaken($wm); }
+print join(",", map { Scalar::Util::isweak($_) ? $_->{n} : "strong" } $wp, $wi, $wn, $wm), "\n";
+undef $k;
+print join(",", map { defined($_) ? "live" : "gone" } $wp, $wi, $wn, $wm), "\n";
+>>>>
+k,k,k,k
+gone,gone,gone,gone
+######### 225 - agentzh 269 #########
+use List::Util ();
+use Scalar::Util ();
+our ($f, $g, $h, $w);
+BEGIN { $f = 7; $f = "$f"; $f = \&List::Util::sum;
+        $g = 8; $g = "$g"; $g = \&List::Util::sum;
+        $h = "x"; $h =~ /x/g; $h = \&List::Util::sum;
+        $w = 9; $w = "$w"; $w = \&List::Util::max; Scalar::Util::weaken($w); }
+my $r = $f->(1, 2) . "," . $g->(3, 4) . "," . $h->(5, 6);
+undef $f; undef $g; undef $h;
+print "$r,", List::Util::sum(7, 8), ",", (Scalar::Util::isweak($w) ? "weak" : "strong"), ",", $w->(2, 9), "\n";
+>>>>
+3,7,11,15,weak,9
+######### 226 - agentzh 270 #########
+use Scalar::Util ();
+our (@ct, %ch, $cs);
+BEGIN { @ct = (qr/^a/i); %ch = (k => qr/^b/); $cs = qr/^c/ }
+for my $r ($ct[0], $ch{k}, $cs) {
+  print ref($r), " ", Scalar::Util::blessed($r) // "undef", " ",
+    (UNIVERSAL::isa($r, "Regexp") ? 1 : 0), "\n";
+}
+>>>>
+Regexp Regexp 1
+Regexp Regexp 1
+Regexp Regexp 1
+######### 227 - agentzh 271 #########
+our ($r1, $r2);
+BEGIN { my $q = qr/^x(\d+)/; $r1 = $q; $r2 = $q }
+undef $r1;
+print "x42" =~ $r2 ? "matched:$1\n" : "NO MATCH\n";
+>>>>
+matched:42
+######### 228 - agentzh 272 #########
+our ($t, $u, $n);
+BEGIN { $t = "\x{263A}\x{263A}xyz\x{263A}z"; $t =~ /xy/g;
+        $u = "\x{263A}ab"; $u =~ /\G/g; }
+my @r; while ($t =~ /(z)/g) { push @r, pos($t) }
+while ($u =~ /\G/g) { last if ++$n > 3 }
+print "p=@r n=", $n || 0, " q=", defined pos($u) ? pos($u) : "u", "\n";
+>>>>
+p=5 7 n=0 q=u
+######### 229 - agentzh 273 #########
+use strict; use warnings;
+our @w;
+BEGIN { $SIG{__WARN__} = sub { push @w, @_ } }
+{
+    no warnings;
+    use warnings qw(uninitialized);
+    my $u;
+    my $x = "a" . $u;
+}
+print scalar(@w), " ", ($w[0] =~ /^Use of uninitialized value/ ? "match" : "nomatch"), "\n";
+>>>>
+1 match
+######### 230 - agentzh 274 #########
+our ($m, $w);
+BEGIN { $m = qr/^a/m; $w = qr/^w/ }
+print ref($m), " ", ("xa\na" =~ $m ? 1 : 0), "\n";
+$$w = "plain";
+print "w:$$w ", ref($w), "\n";
+>>>>
+Regexp 1
+w:plain Regexp
+######### 231 - agentzh 275 #########
+our ($n, $r1, $r2);
+BEGIN { my $q = qr/a(?{ $n++ })b/; $r1 = $q; $r2 = $q }
+my $same = $r1 == $r2 ? 1 : 0;
+undef $r1;
+print ref($r2), " ", $same, " ", ("xab" =~ $r2 ? 1 : 0), " n=", $n || 0, "\n";
+>>>>
+Regexp 1 1 n=1
+######### 232 - agentzh 276 #########
+use Scalar::Util ();
+our ($m, $w, $p);
+BEGIN { $m = qr/^a/m; $w = $m; Scalar::Util::weaken($w); $p = qr/^p/m; pos($$p) = 1 }
+print ref($m), " ", (Scalar::Util::isweak($w) ? 1 : 0), " ", ("xa\na" =~ $m ? 1 : 0), " ", (defined pos($$p) ? pos($$p) : "u"), "\n";
+>>>>
+Regexp 1 1 1
+######### 233 - agentzh 277 #########
+my $ok = open(my $fh, "<", "/nonexistent/bc279/x") ? 0 : $!{ENOENT} ? 1 : 0;
+print $ok ? "ok\n" : "no\n";
+>>>>
+ok
+######### 234 - agentzh 279 #########
+our $q; BEGIN { $q = qr/^\P{L}/ }
+print ref($q), " ", ("1" =~ $q ? 1 : 0), "\n";
+$$q = "plain";
+print "q:", ($$q eq "plain" ? 1 : 0), " ", ref($q), "\n";
+>>>>
+Regexp 1
+q:1 Regexp
+######### 235 - agentzh 280 #########
+use List::Util; use Scalar::Util ();
+our ($f, $g, $c, $d, $w, $v);
+BEGIN { $f = \&List::Util::sum; $g = \&List::Util::sum; *main::lmax = \&List::Util::max;
+        $c = \&UNIVERSAL::can; $d = \&UNIVERSAL::can;
+        $w = \&List::Util::min; Scalar::Util::weaken($w);
+        $v = 1.5; $v = "$v"; $v = \&List::Util::maxstr; Scalar::Util::weaken($v) }
+undef $f; undef $g; undef $c; undef $d;
+print List::Util::sum(3, 4), " ", &Internals::SvREFCNT(\&List::Util::sum), " ",
+  lmax(3, 4), " ", &Internals::SvREFCNT(\&List::Util::max), " ",
+  (UNIVERSAL::can("main", "nope") ? "x" : "u"), &Internals::SvREFCNT(\&UNIVERSAL::can), " ",
+  (Scalar::Util::isweak($w) ? "w" : "s"), &Internals::SvREFCNT(\&List::Util::min), " ",
+  (Scalar::Util::isweak($v) ? "w" : "s"), &Internals::SvREFCNT(\&List::Util::maxstr), "\n";
+>>>>
+7 1 4 2 u1 w1 w1
+######### 236 - agentzh 281 #########
+our $r; BEGIN { $r = \*UNIVERSAL::can }
+my @x = (UNIVERSAL::can("main", "nope"), \&UNIVERSAL::can, \&UNIVERSAL::can);
+undef $r;
+print defined &UNIVERSAL::can ? "can" : "-", " ", ref(\*UNIVERSAL::can), "\n";
+>>>>
+can GLOB
+######### 237 - agentzh 282 #########
+our $x; BEGIN { $x = 1; *Foo::K = $x ? sub () { !!1 } : sub () { !!0 }; *Foo::Z = $x ? sub () { !!0 } : sub () { !!1 } }
+sub Foo::N () { !!1 }
+my @r = map { my $v = eval "Foo::$_()"; defined $v ? ($v ? "T" : "F") : "E" } qw(K Z N);
+print @r, " ", defined &Foo::K ? 1 : 0, defined &Foo::Z ? 1 : 0, defined &Foo::N ? 1 : 0, "\n";
+>>>>
+TFT 111
+######### 238 - agentzh 285 #########
+package Foo; sub hi { "hi" } sub DESTROY { print "d\n" unless $^C }
+package main;
+our $g; BEGIN { $g = bless \*main::G, "Foo" }
+print ref($g), " ", $g->hi, "\n";
+>>>>
+Foo hi
+d
+######### 239 - agentzh 294 #########
+use B;
+print "keys:", join(",", sort keys %Exporter::FailCache), "\n";
+>>>>
+keys:
+######### 240 - agentzh 296 #########
+use utf8; my $l = <DATA>; chomp $l; print length($l), "\n";
+__DATA__
+été
+>>>>
+3
+######### 241 - agentzh 298 #########
+use IO::File; print exists $INC{"Carp.pm"} ? 1 : 0, defined &Carp::croak ? 1 : 0, "\n";
+>>>>
+11
+######### 242 - agentzh 299 #########
+our ($p, $q, $r, $s, $t, $u); BEGIN { $p = "1_0"; $q = "2_0"; $r = "abc"; $s = "abcdef"; $t = "e_"; $t .= "f"; $u = "g_h" }
+$p =~ s/_//; $q =~ tr/_//d; chop $r; substr($s, 1, 2) = "X"; $t =~ s/_//;
+my @c = ($u); my %h = (k => $u); $c[0] =~ s/_//; $h{k} =~ tr/_//d;
+print "$p $q $r $s $t $c[0] $h{k} ", length($u), "\n";
+>>>>
+10 20 ab aXdef ef gh gh 3
+######### 243 - agentzh 302 #########
+BEGIN { package SPW; our $s = "1_0"; our @a = ("2_0", "x"); our %h = (k => "3_0") }
+$SPW::s =~ s/_//; $SPW::a[0] =~ s/_//; $SPW::h{k} =~ tr/_//d;
+print "$SPW::s $SPW::a[0] $SPW::h{k}\n";
+>>>>
+10 20 30
+######### 244 - agentzh 303 #########
+BEGIN { $ENV{BC_ENV304} = "set"; $ENV{BC_ENV304T} = 1; delete $ENV{BC_ENV304T} } print exists $ENV{BC_ENV304} ? $ENV{BC_ENV304} : "unset", " ", exists $ENV{BC_ENV304T} ? "kept" : "deleted", "\n";
+>>>>
+set deleted
+######### 245 - agentzh 304 #########
+sub T305::TIESCALAR { bless {} } our ($p, $q, $r, $s); BEGIN { $p = "s"; bless \$p, "P305"; $p = \undef; $q = "x"; $q = \!!1; tie $r, "T305"; untie $r; $r = \*STDOUT; $s = "y"; $s = \*STDERR } print ref($p), " ", ref($q), " ", ref($r), " ", ref($s), " ", ${$q} ? 1 : 0, " ", defined(${$p}) ? 1 : 0, "\n";
+>>>>
+SCALAR SCALAR GLOB GLOB 1 0
+######### 246 - agentzh 305 #########
+our $s; BEGIN { $s = "x" x 40; substr($s, 0, 20, "") }
+$s .= "z"; print length($s), " ", substr($s, -2), "\n";
+>>>>
+21 xz
+######### 247 - agentzh 307 #########
+use Scalar::Util "weaken"; our $g; sub foo {1} BEGIN { $g = \*{"foo"}; weaken $g } my $w = \&{"foo"}; weaken $w; for my $i (1) { } { no warnings; *{"foo"} = sub {2}; } print defined $w ? "kept" : "freed", " ", foo(), "\n";
+>>>>
+freed 2
+######### 248 - agentzh 308 #########
+sub foo {1} BEGIN { () = *{"foo"} } my $c = \&{"foo"}; for my $i (1) { } print &Internals::SvREFCNT(\&$c), " ", foo(), "\n";
+>>>>
+2 1
+######### 249 - agentzh 309 #########
+my @k; for my $v (1,2) { my $x = $v; push @k, sub () { $x } } my @r; for my $v (3,4) { my $y = $v; push @r, \$y; push @k, sub () { $y } } ${$r[0]} = 7; print join(",", map { $_->() } @k), "\n";
+>>>>
+1,2,7,4
+######### 250 - agentzh 313 #########
+use List::Util (); BEGIN { $main::{u} = \&List::Util::max } print ref($main::{u}) || "none", " ", ref(\$main::{u}), " ", main->can("u") ? main::u(3, 7, 5) : "nocan", "\n";
+>>>>
+CODE REF 7
+######### 251 - agentzh 317 #########
+use constant K => 5; use Scalar::Util (); our ($r, $w, $s, $t);
+BEGIN { $r = \&K; $w = \&K; Scalar::Util::weaken($w); $t = "str"; $t = \&K; Scalar::Util::weaken($t) }
+package P; use constant K => 7; package main;
+BEGIN { $s = "str"; $s = \&P::K }
+{ no warnings; *main::K = sub () { 6 }; *P::K = sub () { 8 } }
+print defined $w ? "kept" : "gone", " ", $r->(), " ", $s->(), " ";
+undef $r; for my $i (1) { }
+print defined $w ? "kept" : "gone", " ", defined $t ? "kept" : "gone", "\n";
+>>>>
+kept 5 7 gone gone
+######### 252 - agentzh 320 #########
+BEGIN { require POSIX; my $o = \&POSIX::floor; no warnings; *POSIX::floor = sub { 1 + $o->(@_) }; *POSIX::SigSet::ismember = sub { "im" } }
+package POSIX; no warnings; sub ceil { "pc" } package main;
+print POSIX::floor(1.5), " ", POSIX::ceil(1.5), " ", POSIX::SigSet->new->ismember(1), " ", POSIX::fmod(7, 4), "\n";
+>>>>
+2 pc im 3
+######### 253 - agentzh 321 #########
+BEGIN { $main::{Q} = *STDOUT; $main::{R} = *DATA } sub rd { my $fh = $main::{R}; scalar <$fh> }
+print exists $main::{Q} ? "e " : "ne ", ref(\$main::{Q}), "\n"; print { $main::{Q} } "via Q\n";
+my $a = rd(); print defined $a ? $a : "undef\n"; print scalar <DATA>;
+__DATA__
+one
+two
+>>>>
+e GLOB
+via Q
+one
+two
+######### 254 - agentzh 322 #########
+package T; sub TIEHANDLE { bless [], shift } sub READLINE { "t\n" }
+package main; tie *DATA, "T"; print scalar <DATA>; print "end\n";
+__DATA__
+x
+>>>>
+t
+end
+######### 255 - agentzh 323 #########
+use utf8; package T; sub TIEHANDLE { bless [], shift } sub READLINE { "t\n" } sub CLOSE { print "CLOSE\n" }
+package ʑ; sub rd { scalar <DATA> }
+package main; tie *{"\x{291}::DATA"}, "T"; print ʑ::rd(); print "end\n";
+package ʑ;
+__DATA__
+x
+>>>>
+t
+end
+######### 256 - agentzh 325 #########
+BEGIN { require POSIX; require List::Util; no warnings; no strict "refs"; for my $n (qw(new addset delset emptyset fillset ismember)) { *{"POSIX::SigSet::$n"} = sub { "my$n" } } *Scalar::Util::looks_like_number = sub { "lln" } }
+print POSIX::SigSet::new(), " ", POSIX::SigSet::ismember(), " ", Scalar::Util::looks_like_number(), " ", Scalar::Util::dualvar(5, "d"), " ", POSIX::floor(2.5), "\n";
+>>>>
+mynew myismember lln d 2
+######### 257 - agentzh 326 #########
+BEGIN { require List::Util; require POSIX; no strict "refs"; no warnings; for my $n (grep { defined &{"Scalar::Util::$_"} } sort keys %Scalar::Util::) { *{"Scalar::Util::$n"} = sub { "my$n" } } *Sub::Util::subname = sub { "mysubname" } }
+print Scalar::Util::looks_like_number(), " ", Scalar::Util::readonly(), " ", Sub::Util::subname(), " ", defined(&Sub::Util::set_subname) ? 1 : 0, "\n";
+>>>>
+mylooks_like_number myreadonly mysubname 1
+######### 258 - agentzh 327 #########
+BEGIN { $main::{Q} = *ENV } $ENV{BCQ} = "e"; print ref(\$main::{Q}), " ", ${*{$main::{Q}}{HASH}}{BCQ}, "\n";
+>>>>
+GLOB e
+######### 259 - agentzh 328 #########
+BEGIN { $main::{Q} = *_ } $_ = "u"; print ref(\$main::{Q}), " ", ${*{$main::{Q}}{SCALAR}}, "\n";
+>>>>
+GLOB u
+######### 260 - agentzh 329 #########
+BEGIN { $main::{Q} = *STDIN } print ref(\$main::{Q}), " ", (*{$main::{Q}}{IO} == *STDIN{IO} ? 1 : 0), "\n";
+>>>>
+GLOB 1
+######### 261 - agentzh 330 #########
+BEGIN { $main::{Q} = *STDERR } print ref(\$main::{Q}), " ", (*{$main::{Q}}{IO} == *STDERR{IO} ? 1 : 0), "\n";
+>>>>
+GLOB 1
+######### 262 - agentzh 331 #########
+BEGIN { $main::{Q} = *ARGV } @ARGV = ("a", "b"); print ref(\$main::{Q}), " ", "@{*{$main::{Q}}{ARRAY}}", "\n";
+>>>>
+GLOB a b
+######### 263 - agentzh 332 #########
+BEGIN { $main::{Q} = *INC } $INC{"Bcq.pm"} = "q"; print ref(\$main::{Q}), " ", ${*{$main::{Q}}{HASH}}{"Bcq.pm"}, "\n";
+>>>>
+GLOB q
+######### 264 - agentzh 333 #########
+BEGIN { $main::{Q} = *@ } eval { die "x\n" }; print ref(\$main::{Q}), " ", ${*{$main::{Q}}{SCALAR}};
+>>>>
+GLOB x
+######### 265 - agentzh 334 #########
+BEGIN { $main::{Q} = *{^H} } $^H = 85; print ref(\$main::{Q}), " ", ${*{$main::{Q}}{SCALAR}}, "\n";
+>>>>
+GLOB 85
+######### 266 - agentzh 335 #########
+BEGIN { $main::{Q} = *{^R} } $^R = "r"; print ref(\$main::{Q}), " ", ${*{$main::{Q}}{SCALAR}}, "\n";
+>>>>
+GLOB r
+######### 267 - agentzh 336 #########
+package O; sub hi { "hi" } package main; print O->hi, "\n";
+>>>>
+hi
+######### 268 - agentzh 337 #########
+package O::Foo; sub hi { "of" } package Internals::Foo; sub hi { "if" } package B::C; sub bcpkgprobe { "bc" } package B::C::Foo; sub hi { "bf" } package B::CC; sub bcpkgprobe { "cc" } package __ANON__; sub hi { "an" }
+package main; print join(" ", O::Foo->hi, Internals::Foo->hi, B::C->bcpkgprobe, B::C::Foo->hi, B::CC->bcpkgprobe, __ANON__->hi, O::Foo::hi()), "\n";
+>>>>
+of if bc bf cc an of
+######### 269 - agentzh 338 #########
+our @r; sub f { for my $i (1..3) { push @r, $i; goto DONE if $i == 2 } DONE: push @r, "d"; "ok" } BEGIN { push @r, f() } print "@r\n";
+>>>>
+1 2 d ok
+######### 270 - agentzh 339 #########
+use feature "say";
+sub rq_f { require Carp; 1 }
+print join(",", map { exists $INC{$_} ? 1 : 0 } qw(Carp.pm Exporter.pm overloading.pm)), ";";
+my $c = "Carp::croak"; print rq_f(), exists $INC{"Carp.pm"} ? 1 : 0, defined &$c ? 1 : 0, "\n";
+>>>>
+0,0,0;111
+######### 271 - agentzh 341 #########
+print scalar(<DATA>), exists $INC{"PerlIO.pm"} ? 1 : 0, exists $INC{"PerlIO/scalar.pm"} ? 1 : 0, "\n";
+__DATA__
+d
+>>>>
+d
+00
+######### 272 - agentzh 342 #########
+our $fh; BEGIN { open $fh, "<", \"m\n" or die }
+my $xs = defined &{"PerlIO::scalar::bootstrap"} ? 1 : 0;
+print scalar(<$fh>), (exists $INC{"PerlIO.pm"} ? 1 : 0) == $xs ? 1 : 0, (exists $INC{"PerlIO/scalar.pm"} ? 1 : 0) == $xs ? 1 : 0, "\n";
+>>>>
+m
+11
+######### 273 - agentzh 343 #########
+sub IO::Handle::turn { "spun" }
+print IO::Handle->turn, " ", IO::Handle->can("autoflush") ? 1 : 0, exists $INC{"IO/Handle.pm"} ? 1 : 0, UNIVERSAL::can(*STDOUT, "turn") ? 1 : 0, "\n";
+>>>>
+spun 001
+######### 274 - agentzh 344 #########
+package Foo; sub f { "f" } my $v = "c";
+package main; our $r = \&Foo::f; our ($b, $c);
+BEGIN { $b = \&Foo::f; *Bar::x = \&Foo::f; *O::x = \&Foo::f; $c = do { package Foo; sub { $v } }; delete $main::{"Foo::"} }
+print $r->(), $b->(), Bar::x(), O::x(), $c->(), exists $main::{"Foo::"} ? 1 : 0, exists $__ANON__::{f} ? 1 : 0, "\n";
+>>>>
+ffffc00
+######### 275 - agentzh 345 #########
+BEGIN { $Foo::x = 5; $main::{x} = *Foo::x; $Qux::z = 3; $main::{z} = *Qux::z; $Bar::v = 7; $main::{Q} = *Bar::v; $Baz::y = 9; $main::{y} = *Baz::y; delete $main::{"Baz::"} }
+print "$main::x ${ $main::{z} } $main::Q ${ $main::{y} } ", join("", map { ref(\$main::{$_}) eq "GLOB" ? 1 : 0 } qw(x z Q y)), "\n";
+>>>>
+5 3 7 9 1111
+######### 276 - agentzh 346 #########
+BEGIN { $main::{Qs} = *{"main::SIG"}; $main::{Qb} = *{"main::!"}; $main::{Qr} = *{"main::/"}; $main::{Qg} = *{"main::BEGIN"} }
+my @n = map { *{$main::{$_}}{NAME} } qw(Qs Qb Qr Qg);
+print join("", map { $n[$_] eq (qw(SIG ! / BEGIN))[$_] ? 1 : 0 } 0 .. 3), \%{*{$main::{Qs}}{HASH}} == \%SIG ? 1 : 0, ${*{$main::{Qr}}{SCALAR}} eq "\n" ? 1 : 0, exists $INC{"Errno.pm"} ? 1 : 0, "\n";
+>>>>
+1111111
+######### 277 - agentzh 347 #########
+BEGIN { *CORE::GLOBAL::require = sub { CORE::require($_[0]) } } use XSLoader (); BEGIN { my $f = "DynaLoader.pm"; require $f }
+print join("", map { exists $INC{$_} ? 1 : 0 } qw(XSLoader.pm DynaLoader.pm)), defined &XSLoader::load ? 1 : 0, defined &DynaLoader::bootstrap ? 1 : 0, "\n";
+>>>>
+1111
+######### 278 - agentzh 348 #########
+BEGIN { require strict; our $x = 5; delete $main::{x} } our $x = 6; print "$x ", (exists $main::{x} ? 1 : 0), "\n";
+>>>>
+6 1
+######### 279 - agentzh 349 #########
+BEGIN { $Foo::x = 5; $main::{x} = *Foo::x; delete $main::{"Foo::"} } print "$main::x ", ref(\$main::{x}), "\n";
+>>>>
+5 GLOB
+######### 280 - agentzh 350 #########
+sub z { POSIX::ceil(1.5) } BEGIN { require POSIX } package POSIX; sub ceil { "pc" } package main; print z(), " ", POSIX::ceil(1.5), "\n";
+>>>>
+pc pc
+######### 281 - agentzh 351 #########
+format STDOUT_TOP =
+TOP
+.
+format STDOUT =
+body
+.
+write;
+print "end\n";
+>>>>
+TOP
+body
+end
+######### 282 - agentzh 353 #########
+use open qw(:std :encoding(UTF-8));
+print join(" ", map { my $h = $_; scalar grep { /^encoding|^utf8$/ } PerlIO::get_layers($h) } *STDOUT, *STDERR), "\n";
+>>>>
+2 2
+######### 283 - agentzh 355 #########
+use List::Util (); BEGIN { *Bar::m = \&List::Util::max; delete $main::{"List::"} } print Bar::m(1, 3, 2), "\n";
+>>>>
+3
+######### 284 - agentzh 357 #########
+package Foo; sub g { "g" } package main; our $r; BEGIN { *Foo::al = \&Foo::g; $r = \&Foo::al; delete $main::{"Foo::"} } print $r->(), (exists $main::{"__ANON__::"} ? 1 : 0), "\n";
+>>>>
+g1
+######### 285 - agentzh 358 #########
+package Foo; sub g { (caller(0))[3] } package main; our $r; BEGIN { *Foo::al = \&Foo::g; $r = \&Foo::al; delete $main::{"Foo::"} } print $r->(), "\n";
+>>>>
+__ANON__::__ANON__
+######### 286 - agentzh 359 #########
+package Foo; sub f { (caller(0))[3] } package main; our $r; BEGIN { $r = \&Foo::f; delete $Foo::{f} } print $r->(), "\n";
+>>>>
+Foo::__ANON__
+######### 287 - agentzh 360 #########
+package Foo; sub f { (caller(0))[3] } package main; sub m1 { (caller(0))[3] } our ($r, $s); my $g; BEGIN { $g = \*Foo::f; $r = \&Foo::f; delete $Foo::{f}; $s = \&m1; delete $main::{m1} } print $r->(), " ", $s->(), "\n";
+>>>>
+Foo::f main::m1
+######### 288 - agentzh 361 #########
+my $n; sub MODIFY_CODE_ATTRIBUTES { $n++; return } sub g :Fast { 1 } print "$n\n";
+>>>>
+1
+######### 289 - agentzh 362 #########
+format STDOUT_TOP =
+TOP
+.
+format OTHER =
+other
+.
+format STDOUT =
+body
+.
+print $~, ":", $^, ":", $=, "\n"; $~ = "OTHER"; write; print $~, ":", $-, ":", $%, "\n";
+>>>>
+STDOUT:STDOUT_TOP:60
+TOP
+other
+OTHER:58:1
+######### 290 - agentzh 363 #########
+BEGIN { binmode STDOUT, ":utf8"; binmode STDERR, ":perlio" } print join(",", PerlIO::get_layers(STDOUT)), " ", join(",", PerlIO::get_layers(STDERR)), "\n";
+>>>>
+unix,perlio,utf8 unix,perlio,perlio
+######### 291 - agentzh 364 #########
+BEGIN { no warnings; $ENV{"k\x{100}"} = "v" } no warnings; print join(":", map { defined $_ ? $_ : "undef" } $ENV{"k\x{100}"}, $ENV{"k\xc4\x80"}), "\n";
+>>>>
+v:undef
+######### 292 - agentzh 365 #########
+format STDOUT =
+body
+.
+format OTHER =
+other
+.
+BEGIN { $~ = "OTHER"; $= = 7 }
+write;
+print $~, ":", $=, "\n";
+>>>>
+other
+OTHER:7
+######### 293 - agentzh 366 #########
+use Sub::Util (); use B ();
+package Foo; sub g { "g" } sub f { "f" } package main;
+our ($r, $s);
+BEGIN { $r = \&Foo::g; $s = \&Foo::f; delete $Foo::{f}; delete $main::{"Foo::"} }
+my $anon = sub { B::svref_2object($_[0])->CvFLAGS & B::CVf_ANON() ? 1 : 0 };
+print Sub::Util::subname($r), " ", Sub::Util::subname($s), " ", $anon->($r), $anon->($s), "\n";
+>>>>
+__ANON__::__ANON__ __ANON__::__ANON__ 11
+######### 294 - agentzh 367 #########
+package Foo; sub f { (caller(0))[3] } package main; use B (); our ($r, $h); BEGIN { *Alias:: = \%Foo::; $r = \&Foo::f; $h = \%Foo::; delete $main::{"Foo::"} } BEGIN { delete $h->{f} }
+my $st = B::svref_2object($r)->GV->STASH;
+print $r->(), " ", (${$st} == ${B::svref_2object(\%Alias::)} ? 1 : 0), (\%Alias:: == $h ? 1 : 0), (exists $main::{"Foo::"} ? 1 : 0), " ", join(",", sort keys %Alias::), "\n";
+>>>>
+Foo::__ANON__ 110 __ANON__
+######### 295 - agentzh 368 #########
+use Fcntl (); use Sub::Util (); use B ();
+our $r; BEGIN { $r = \&Fcntl::S_ISDIR; *Bar::m = \&Fcntl::S_ISREG; delete $main::{"Fcntl::"} }
+print Sub::Util::subname($r), " ", ($r->(0040000) ? 1 : 0), " ", (B::svref_2object($r)->CvFLAGS & B::CVf_ANON() ? 1 : 0), " ", Sub::Util::subname(\&Bar::m), " ", (Bar::m(0100000) ? 1 : 0), "\n";
+>>>>
+__ANON__::__ANON__ 1 1 __ANON__::__ANON__ 1
+######### 296 - agentzh 369 #########
+use List::Util (); use Sub::Util (); BEGIN { *Bar::m = Sub::Util::set_subname("List::Util::min", \&List::Util::max); delete $main::{"List::"} } print Bar::m(1, 3, 2), "\n";
+>>>>
+3
+######### 297 - agentzh 370 #########
+use List::Util (); use Sub::Util (); BEGIN { *main::mx = Sub::Util::set_subname("CcodeRen::mx", \&List::Util::max) } print join(" ", mx(3, 9, 4), Sub::Util::subname(\&mx)), "\n";
+>>>>
+9 CcodeRen::mx
+######### 298 - agentzh 371 #########
+use List::Util (); use Sub::Util ();
+our ($k, $r);
+BEGIN {
+  *main::mx = Sub::Util::set_subname("CcodeRen::mx", \&List::Util::max);
+  $r = Sub::Util::set_subname("CcodeRen::rv", \&List::Util::minstr);
+  *Baz::s = Sub::Util::set_subname("Gone::mx", \&List::Util::sum); delete $Gone::{x}; delete $main::{"Gone::"};
+  *Baz::t = Sub::Util::set_subname("Gone2::mx", \&List::Util::min); delete $main::{"Gone2::"};
+  *Baz::u = Sub::Util::set_subname("Kept::mx", \&List::Util::first); $k = \%Kept::; delete $main::{"Kept::"};
+}
+print join(" ", mx(3, 9, 4), $r->("b", "a"), Baz::s(1, 2), Baz::t(4, 2), Sub::Util::subname(\&mx), Sub::Util::subname($r), Sub::Util::subname(\&Baz::s), Sub::Util::subname(\&Baz::t), Sub::Util::subname(\&Baz::u)), "\n";
+>>>>
+9 a 3 2 CcodeRen::mx CcodeRen::rv __ANON__::mx __ANON__::mx Kept::mx
+######### 299 - agentzh 372 #########
+use List::Util (); use Sub::Util (); BEGIN { *Bar::m = Sub::Util::set_subname("List::Util::min", \&List::Util::max); delete $main::{"List::"} } print join(" ", Bar::m(1, 3, 2), Sub::Util::subname(\&Bar::m)), "\n";
+>>>>
+3 List::Util::min
+######### 300 - agentzh 373 #########
+sub foo { 1 } my $r = \*foo; for my $i (1) { } print &Internals::SvREFCNT($r), "\n";
+>>>>
+2
+######### 301 - agentzh 374 #########
+BEGIN { our $c = defined &foo ? 1 : 0 } sub foo { 1 } BEGIN { our $d = defined &foo ? 1 : 0 } my $r = \*foo; for my $i (1) { } print &Internals::SvREFCNT($r), "\n";
+>>>>
+2
+######### 302 - agentzh 375 #########
+use Fcntl (); use Scalar::Util ();
+our $h;
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  *Bar::m = \&Gone::f;
+  $h = \%Gone::;
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+my $w = \&Bar::m; Scalar::Util::weaken($w);
+print defined &Bar::m ? 1 : 0, (\&Bar::m == *{$h->{f}}{CODE} ? 1 : 0), Fcntl::S_ISREG(0100000) ? 1 : 0;
+undef *Bar::m; undef *{$h->{f}};
+for my $i (1) { }
+print defined $w ? 1 : 0, "\n";
+>>>>
+1110
+######### 303 - agentzh 376 #########
+use Fcntl (); our $r; BEGIN { $r = \&Fcntl::S_ISDIR; delete $main::{"Fcntl::"} } print(($r->(0040000) ? 1 : 0), "\n");
+>>>>
+1
+######### 304 - agentzh 377 #########
+our $r;
+use Fcntl ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  $r = \&Gone::f;
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+print defined &$r ? 1 : 0, exists $main::{"Gone::"} ? 1 : 0, Fcntl::S_ISREG(0100000) ? 1 : 0, "\n";
+$r->();
+>>>>
+101
+######### 305 - agentzh 378 #########
+use List::Util (); use Sub::Util (); BEGIN { *Baz::s = Sub::Util::set_subname("Gone::mx", \&List::Util::sum); delete $main::{"Gone::"}; delete $main::{"List::"} } print Baz::s(1, 2), " ", Sub::Util::subname(\&Baz::s), "\n";
+>>>>
+3 __ANON__::mx
+######### 306 - agentzh 379 #########
+use Sub::Util ();
+use Fcntl ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  *{"Bar::m"} = \&{"Gone::f"};
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+my $c = \&Bar::m; print defined &$c ? 1 : 0, Fcntl::S_ISREG(0100000) ? 1 : 0, " ", Sub::Util::subname($c), "\n";
+>>>>
+11 __ANON__::__ANON__
+######### 307 - agentzh 380 #########
+package Gone; our $x = 1; sub g { $x }
+package main;
+use Sub::Util (); use B ();
+our $h;
+use Fcntl ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  *Bar::m = \&Gone::f;
+  $h = \%Gone::;
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+print Sub::Util::subname(\&Bar::m), " ", (\&Bar::m == *{$h->{f}}{CODE} ? 1 : 0), Fcntl::S_ISREG(0100000) ? 1 : 0, (B::svref_2object(\&Bar::m)->CvFLAGS & B::CVf_ANON() ? 1 : 0), "\n";
+>>>>
+Gone::f 110
+######### 308 - agentzh 381 #########
+use Sub::Util ();
+use Fcntl ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  *Bar::m = \&Gone::f;
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+print Sub::Util::subname(\&Bar::m), " ", defined &Bar::m ? 1 : 0, Fcntl::S_ISREG(0100000) ? 1 : 0, "\n";
+>>>>
+__ANON__::__ANON__ 11
+######### 309 - agentzh 382 #########
+END { print "z\n" }
+our $h;
+use Fcntl ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::END", $sym);
+  $h = \%Gone::;
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+END { print "y" }
+print Fcntl::S_ISREG(0100000) ? 1 : 0;
+>>>>
+1yz
+######### 310 - agentzh 383 #########
+INIT { print "a" }
+our $h;
+use Fcntl ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::INIT", $sym);
+  $h = \%Gone::;
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+INIT { print "b" }
+print Fcntl::S_ISREG(0100000) ? 1 : 0, "\n";
+>>>>
+ab1
+######### 311 - agentzh 384 #########
+use List::Util (); our $o; BEGIN { $o = bless \&List::Util::max, "Obj" } sub Obj::hi { "hi" } print ref $o, " ", $o->(1, 3, 2), " ", $o->hi, " ", ref \&List::Util::max, "\n";
+>>>>
+Obj 3 hi Obj
+######### 312 - agentzh 385 #########
+use Fcntl ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  *utf8::zz = \&Gone::f;
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+print defined &utf8::zz ? 1 : 0, "\n";
+>>>>
+1
+######### 313 - agentzh 386 #########
+use List::Util (); BEGIN { *utf8::zz = \&List::Util::max } print defined &utf8::zz ? 1 : 0, defined &B::OP::name ? 1 : 0, defined &FileHandle::flush ? 1 : 0, "\n";
+>>>>
+100
+######### 314 - agentzh 387 #########
+package Foo; sub f { (caller(0))[3] } sub g { (caller(0))[3] } package main; our ($gh, $r, $rf); BEGIN { $gh = \*Foo::g; $r = \&Foo::g; $rf = \&Foo::f; delete $Foo::{f}; delete $main::{"Foo::"} } print $r->(), " ", $rf->(), " ", *{$gh}{PACKAGE}, " ", *{$gh}{NAME}, "\n";
+>>>>
+__ANON__::g __ANON__::__ANON__ __ANON__ g
+######### 315 - agentzh 388 #########
+use Fcntl (); use Sub::Util ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  *{"Bar::m"} = \&{"Gone::f"};
+  delete $main::{"Gone::"};
+}
+my $c = \&Bar::m; print defined &$c ? 1 : 0, Fcntl::S_ISREG(0100000) ? 1 : 0, " ", Sub::Util::subname(\&Fcntl::bootstrap), "\n";
+>>>>
+11 Fcntl::bootstrap
+######### 316 - agentzh 389 #########
+use List::Util (); BEGIN { *Bar::m = \&List::Util::max; bless \&Bar::m, "Obj"; delete $main::{"List::"} } sub Obj::hi { "hi" } print ref \&Bar::m, " ", Bar::m(1, 3, 2), " ", (\&Bar::m)->hi, "\n";
+>>>>
+Obj 3 hi
+######### 317 - agentzh 390 #########
+use List::Util (); BEGIN { @Kid::ISA = ("Par"); *Par::m = \&List::Util::max; my $x = Kid->m(1, 2) } print defined &Kid::m ? 1 : 0, Kid->m(1, 5), "\n";
+>>>>
+05
+######### 318 - agentzh 391 #########
+use Fcntl (); use Sub::Util (); BEGIN { *Baz::s = Sub::Util::set_subname("Gone::mx", \&Fcntl::S_ISREG); delete $main::{"Gone::"}; delete $main::{"Fcntl::"} } print Baz::s(0100000) ? 1 : 0, " ", Sub::Util::subname(\&Baz::s), "\n";
+>>>>
+1 __ANON__::mx
+######### 319 - agentzh 392 #########
+use Fcntl (); our $r; BEGIN { $r = \&Fcntl::S_ISDIR; delete $Fcntl::{bootstrap}; delete $main::{"Fcntl::"} } print(($r->(0040000) ? 1 : 0), "\n");
+>>>>
+1
+######### 320 - agentzh 393 #########
+use Carp (); BEGIN { *utf8::zz = \&Carp::croak; *utf8::yy = \&IO::Handle::flush } print defined &utf8::zz ? 1 : 0, defined &utf8::yy ? 1 : 0, "\n";
+>>>>
+10
+######### 321 - agentzh 394 #########
+use List::Util (); BEGIN { eval qq{#line 1 "CcodeMod.pm"\n*utf8::zz = \\&List::Util::max; 1} or die $@ } print defined &utf8::zz ? 1 : 0, "\n";
+>>>>
+1
+######### 322 - agentzh 395 #########
+our $o;
+use Fcntl (); use Sub::Util ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  *{"Bar::m"} = \&{"Gone::f"};
+  $o = bless \&{"Bar::m"}, "Obj";
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+sub Obj::hi { "hi" }
+print ref $o, " ", $o->hi, " ", Fcntl::S_ISREG(0100000) ? 1 : 0, "\n";
+>>>>
+Obj hi 1
+######### 323 - agentzh 396 #########
+use Fcntl (); use B ();
+our $g;
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+  *Bar::m = \&Gone::f;
+  $g = \*Gone::f;
+  delete $main::{"Gone::"};
+  delete $Fcntl::{bootstrap};
+}
+my $cg = B::svref_2object(\&Bar::m)->GV;
+print $cg->NAME, " ", (ref $cg->STASH eq "B::SPECIAL" ? 1 : 0), " ", *{$g}{PACKAGE}, " ", (\&Bar::m == *{$g}{CODE} ? 1 : 0), Fcntl::S_ISREG(0100000) ? 1 : 0, "\n";
+>>>>
+f 1 __ANON__ 11
+######### 324 - agentzh 397 #########
+use constant K => 5; sub L () { 6 } use POSIX (); BEGIN { *utf8::zz = \&K; *utf8::zy = \&L; *utf8::zx = \&POSIX::EINTR } print defined &utf8::zz ? 1 : 0, defined &utf8::zy ? 1 : 0, defined &utf8::zx ? 1 : 0, "\n";
+>>>>
+111
+######### 325 - agentzh 399 #########
+use POSIX (); use IO::Handle (); BEGIN { *FileHandle::zz = \&POSIX::floor } print defined &FileHandle::zz ? 1 : 0, defined &FileHandle::autoflush ? 1 : 0, defined &FileHandle::flush ? 1 : 0, "\n";
+>>>>
+100
+######### 326 - agentzh 400 #########
+BEGIN { $0 = "renamed" } use POSIX (); BEGIN { *FileHandle::zz = \&POSIX::floor } print defined &FileHandle::zz ? 1 : 0, "\n";
+>>>>
+1
+######### 327 - agentzh 401 #########
+use Carp ();
+sub Carp::mine { "mine" }
+sub O::mine2 { "o" }
+{ package Carp; our $cv = 7; }
+#line 100 "virtual.pl"
+my @n = ("Carp::mine", "O::mine2");
+print join(" ", (map { defined &$_ ? &$_() : "undef" } @n), (defined ${"Carp::cv"} ? ${"Carp::cv"} : "undef"), __FILE__), "\n";
+>>>>
+mine o 7 virtual.pl
+######### 328 - agentzh 402 #########
+BEGIN { umask 027 } printf "umask %03o\n", umask;
+>>>>
+umask 027
+######### 329 - agentzh 403 #########
+use Attribute::Handlers; our @log;
+sub Loud :ATTR(SCALAR) { push @log, "S" . (ref $_[1] ? *{$_[1]}{NAME} : $_[1]) }
+sub LoudA :ATTR(ARRAY) { push @log, "A" }
+sub LoudH :ATTR(HASH) { push @log, "H" }
+sub LoudR :ATTR(SCALAR,RAWDATA) { push @log, "R" . (ref $_[4] ? "ref" : $_[4]) }
+our $g :Loud;
+for my $i (1, 2) { my $x :Loud; my @a :LoudA; my %h :LoudH; my $r :LoudR(1,2); }
+print join(",", @log), "\n";
+>>>>
+Sg,SLEXICAL,A,H,R1,2,SLEXICAL,A,H,R1,2
+######### 330 - agentzh 404 #########
+use warnings;
+my $w = 0; $SIG{__WARN__} = sub { $w++ };
+my ($u, $y, $q, @r);
+sub f { 1 }
+{ no warnings; $y = "a" . $u; }
+push @r, $w; $w = 0;
+sub mid { my $z; { no warnings; $y = "a" . $z; } $q = "b" . $z; 1 }
+mid(); push @r, $w; $w = 0;
+sub lp { my $z; for my $i (1, 2) { $q = "c" . $z; no warnings; $y = "d" . $z; } 1 }
+lp(); push @r, $w; $w = 0;
+sub dob { my $z; $q = do { no warnings; $y = 1; 2 } . f() . $z; 1 }
+dob(); push @r, $w; $w = 0;
+print join("", @r), "\n";
+>>>>
+0121
+######### 331 - agentzh 407 #########
+use Fcntl ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("Gone::f", $sym);
+}
+my $c = \&Gone::f; print defined &$c ? 1 : 0, defined &Gone::f ? 1 : 0, ($c == \&Fcntl::bootstrap ? 1 : 0), "\n";
+>>>>
+110
+######### 332 - agentzh 408 #########
+use List::Util (); BEGIN { *Bar::m = \&List::Util::max; delete $main::{"List::"} } package List::Util; sub mine { "m" } package main; print Bar::m(1, 3, 2), " ", List::Util->mine, " ", (defined &List::Util::max ? 1 : 0), (List::Util->can("sum") ? 1 : 0), (defined &List::Util::bootstrap ? 1 : 0), "\n";
+>>>>
+3 m 000
+######### 333 - agentzh 409 #########
+use List::Util (); use Sub::Util ();
+BEGIN { no warnings; *List::Util::first = \&List::Util::max; Sub::Util::set_subname("List::Util::first", \&List::Util::max); *Bar::m = \&List::Util::max; delete $main::{"List::"} }
+print Bar::m(1, 3, 2), "\n";
+>>>>
+3
+######### 334 - agentzh 410 #########
+sub z { List::Util::max(@_) } use List::Util (); BEGIN { *Bar::m = \&List::Util::max; delete $List::Util::{max} } print Bar::m(1, 3, 2), " ", (defined &List::Util::max ? 1 : 0), "\n";
+>>>>
+3 0
+######### 335 - agentzh 411 #########
+use List::Util (); BEGIN { *Bar::m = \&List::Util::max; delete $List::Util::{max} } print Bar::m(1, 3, 2), " ", (defined &List::Util::max ? 1 : 0), " ", (List::Util->can("max") ? 1 : 0), (List::Util->can("min") ? 1 : 0), "\n";
+>>>>
+3 0 01
+######### 336 - agentzh 412 #########
+use B (); my $c = \&B::OP::name; print defined &$c ? 1 : 0, "\n";
+>>>>
+1
+######### 337 - agentzh 413 #########
+use IO::Handle (); print defined &IO::Handle::flush ? 1 : 0, IO::Handle::flush(*STDOUT) ? 1 : 0; my $c = \&IO::Handle::flush; print $c->(*STDOUT) ? 1 : 0, "\n";
+>>>>
+111
+######### 338 - agentzh 414 #########
+use POSIX (); BEGIN { *FileHandle::autoflush = \&POSIX::floor; eval q{*FileHandle::zy = \&POSIX::ceil; 1} or die $@ } print defined &FileHandle::autoflush ? 1 : 0, defined &FileHandle::zy ? 1 : 0, "\n";
+>>>>
+11
+######### 339 - agentzh 415 #########
+sub cc ($); sub cc ($) { "orig" } sub run { my ($w) = cc "x"; $w }
+my $old = \&cc;
+eval q{ *main::cc = sub ($) { "new" }; 1 } or die $@;
+print run(), ",", $old->("x"), "\n";
+>>>>
+new,orig
+######### 340 - agentzh 417 #########
+use Fcntl (); use B ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("B::Zz::f", $sym);
+}
+my $c = \&B::Zz::f; print defined &$c ? 1 : 0, defined &B::Zz::f ? 1 : 0, "\n";
+>>>>
+11
+######### 341 - agentzh 418 #########
+use Fcntl (); use List::Util (); use B ();
+BEGIN {
+  require DynaLoader;
+  my ($so) = grep { m{/Fcntl\.\w+$} } @DynaLoader::dl_shared_objects;
+  my $lib = DynaLoader::dl_load_file($so, 0) or die "no lib";
+  my $sym = DynaLoader::dl_find_symbol($lib, "boot_Fcntl") or die "no sym";
+  DynaLoader::dl_install_xsub("List::Util::Zz::f", $sym, B::svref_2object(\&List::Util::max)->FILE);
+}
+my $c = \&List::Util::Zz::f; print defined &$c ? 1 : 0, defined &List::Util::Zz::f ? 1 : 0, "\n";
+>>>>
+11
+######### 342 - agentzh 419 #########
+my $z = 0; Carp::croak("x") if $z; my $r = $z ? \&IO::Handle::flush : 0; IO::Handle::flush(*STDOUT) if $z; print defined &Carp::croak ? 1 : 0, exists $INC{"Carp.pm"} ? 1 : 0, defined &IO::Handle::flush ? 1 : 0, exists $INC{"IO/Handle.pm"} ? 1 : 0, "\n";
+>>>>
+0000
+######### 343 - agentzh 420 #########
+BEGIN { eval q{ sub Carp::zz { 7 } 1 } or die $@ } my $z = 0; Carp::zz() if $z; print Carp::zz(), defined &Carp::zz ? 1 : 0, exists $INC{"Carp.pm"} ? 1 : 0, "\n";
+>>>>
+710
+######### 344 - agentzh 421 #########
+use List::Util (); use File::Basename (); BEGIN { no warnings; delete $List::Util::{min}; no strict "refs"; *{"List::Util::min"} = *File::Basename::basename } no strict "refs"; print &{"List::Util::min"}("/a/b"), \&{"List::Util::min"} == \&File::Basename::basename ? 1 : 0, List::Util::max(1, 3, 2), "\n";
+>>>>
+b13
+######### 345 - agentzh 422 #########
+use List::Util (); BEGIN { no strict "refs"; *Bar::m = \&{"List::Util::max"}; delete $List::Util::{max} } no strict "refs"; print Bar::m(3, 1), defined &{"List::Util::max"} ? 1 : 0, exists $List::Util::{max} ? 1 : 0, "\n";
+>>>>
+300
+######### 346 - agentzh 423 #########
+use Fcntl (); my $r; BEGIN { $r = \&Fcntl::S_ISDIR; delete $main::{"Fcntl::"} } print defined &Fcntl::S_ISREG ? 1 : 0, $r->(0040000) ? 1 : 0, exists $Fcntl::{O_RDONLY} ? 1 : 0, "\n";
+>>>>
+010
+######### 347 - agentzh 424 #########
+use POSIX (); my $s = POSIX::SigSet->new(2); print $s->ismember(2) ? 1 : 0, "\n";
+>>>>
+1
+######### 348 - agentzh 425 #########
+use List::Util (); my $r; BEGIN { $r = \&List::Util::max; delete $main::{"List::"} } my $v = $List::Util::VERSION; print $r->(3, 1), defined $v ? "d" : "u", "\n";
+>>>>
+3u
+######### 349 - agentzh 426 #########
+BEGIN { require XSLoader; XSLoader::load("List::Util") } my $r; BEGIN { $r = \&List::Util::max; delete $main::{"List::"} } print $r->(3, 1), "\n";
+>>>>
+3
+######### 350 - agentzh 427 #########
+{ package T; sub TIEHANDLE { bless [] } sub PRINT { 1 } } BEGIN { tie *FH, "T" } my $n = print FH "x"; print "n=$n ", (tied *FH ? "tied" : "untied"), "\n";
+>>>>
+n=1 tied
+######### 351 - agentzh 428 #########
+use Fcntl (); my $r; BEGIN { $r = \&Fcntl::S_ISDIR; delete $main::{"Fcntl::"} } no strict "refs"; print defined &{"Fcntl::S_ISREG"} ? 1 : 0, defined &$r ? 1 : 0, defined &{"Fcntl::O_RDONLY"} ? 1 : 0, "\n";
+>>>>
+010
+######### 352 - agentzh 429 #########
+use POSIX (); my $c = "POSIX::SigSet"; my $s = $c->new(2); print $s->ismember(2) ? 1 : 0, "\n";
+>>>>
+1
+######### 353 - agentzh 430 #########
+use POSIX (); no strict "refs"; print &{"POSIX::floor"}(2.5), "\n";
+>>>>
+2
+######### 354 - agentzh 431 #########
+{ package T; sub TIEHANDLE { bless [] } sub READLINE { "tied\n" } } BEGIN { tie *STDIN, "T" } print tied(*STDIN) ? "t=" . scalar(<STDIN>) : "untied\n";
+>>>>
+t=tied
+######### 355 - agentzh 432 #########
+use Fcntl (); BEGIN { delete $main::{"Fcntl::"}; $main::{"Fcntl::"} = *{"Al::"}; $Al::v = 5 } no strict "refs"; print ${"Fcntl::v"}, "\n";
+>>>>
+5
+######### 356 - agentzh 433 #########
+package T; sub TIEHASH { bless {}, shift } sub FETCH { "t" } sub STORE {} sub FIRSTKEY { "q" } sub NEXTKEY { undef } package main; BEGIN { %main::sk = (q => 1, r => 2); tie %main::sk, "T" } print "$main::sk{q} ", join(",", keys %main::sk), "\n"; untie %main::sk; print join(",", map "$_=$main::sk{$_}", sort keys %main::sk), "\n";
+>>>>
+t q
+q=1,r=2
+######### 357 - agentzh 434 #########
+package T; sub TIEARRAY { bless {}, shift } sub FETCH { "t" } sub FETCHSIZE { 1 } sub STORE {} package main; BEGIN { @main::sa = (1, 2, 3); tie @main::sa, "T" } print "$main::sa[0] ", scalar(@main::sa), "\n"; untie @main::sa; print join(",", @main::sa), "\n";
+>>>>
+t 1
+1,2,3
+######### 358 - agentzh 435 #########
+BEGIN { *CORE::GLOBAL::time = sub () { 42 } } my $n = join "::", "CO" . "RE", "GLOBAL", "ti" . "me"; print +(defined &$n ? "d" : "u"), " ", eval("ti" . "me"), "\n";
+>>>>
+d 42
+######### 359 - agentzh 436 #########
+{ package T; sub TIEHANDLE { bless *STDIN{IO}, shift } sub READLINE { "self\n" } } BEGIN { tie *STDIN, "T" } print tied(*STDIN) ? "t=" . scalar(<STDIN>) : "untied\n";
+>>>>
+t=self
+######### 360 - agentzh 437 #########
+{ package T; sub TIEHANDLE { bless [], shift } sub PRINT { my $s = shift; push @$s, @_; 1 } } BEGIN { tie *STDOUT, "T" } print "x\n"; my $o = tied *STDOUT; untie *STDOUT; print "got:", @$o;
+>>>>
+got:x
+######### 361 - agentzh 438 #########
+package Foo; sub bar { (caller(0))[3] } package main; no strict "refs"; my $c = \&{"Foo::bar"}; delete $Foo::{bar}; print $c->(), "\n";
+>>>>
+Foo::__ANON__
+######### 362 - agentzh 439 #########
+our %h; BEGIN { keys(%h) = 512; $h{a} = 1 } BEGIN { require Hash::Util } my $r = defined &Hash::Util::bucket_ratio ? Hash::Util::bucket_ratio(%h) : scalar(%h); $r =~ s{^\d+/}{}; print $r >= 512 ? "ok" : "no $r", "\n";
+>>>>
+ok
+######### 363 - agentzh 440 #########
+print "t", ${^TAINT}, "\n";
+>>>>
+t0
+######### 364 - agentzh 442 #########
+BEGIN { $0 = "renamed" } BEGIN { *main::alias = \&main::f } sub f { "f" } print alias(), "\n";
+>>>>
+f
+######### 365 - agentzh 443 #########
+our $n; sub probe { $n++ } BEGIN { probe(); undef &probe; } print defined &probe ? 1 : 0, " $n\n";
+>>>>
+0 1
+######### 366 - agentzh 446 #########
+use Hash::Util qw(lock_keys); our %reg; BEGIN { %reg = (a => 1); lock_keys(%reg, qw(a b c)) } my $r = eval { $reg{c} = 3; 1 } ? "c-ok" : "c-died"; print join(",", sort keys %reg), " $r\n";
+>>>>
+a,c c-ok
+######### 367 - agentzh 447 #########
+use POSIX (); our ( $o, $live ); BEGIN { $live = "keep"; my $e = "A" x 8 . "X" . "\0" x 7 . pack( "J", 0 + \$live ); substr( $e, 0, 8, "" ); substr( $e, 1 ) = ""; chop $e; $o = bless \$e, "POSIX::SigSet" } $$o .= "z"; print ref($o), " ", length($$o), " ", $$o, "\n";
+>>>>
+POSIX::SigSet 1 z
+######### 368 - agentzh 448 #########
+BEGIN { select STDERR } my $s = select(STDOUT); print "$s\n";
+>>>>
+main::STDERR
+######### 369 - agentzh 449 #########
+UNITCHECK { print "uc\n" } print "run\n";
+>>>>
+uc
+run
+######### 370 - agentzh 450 #########
+# A bigint literal used as an index numifies at run time
+use bigint;
+my @a = (10, 20, 30); my $r = \@a; my %st = (hi => [5, 6, 7]); my $st = \%st;
+my $x = 3 * 4 + 2; my $c = (2 < 3) ? 1 : 0; my $d = ($x == 14) ? 1 : 0;
+print join(" ", $r->[1], $st->{hi}[2], $a[2], $x, 2 ** 70, $c, $d), "\n";
+>>>>
+20 7 30 14 1180591620717411303424 1 1
+######### 371 - agentzh 453 #########
+# A pending signal is taken at the next statement and loop round
+use POSIX ();
+my $got = "";
+$SIG{USR1} = sub { $got .= "h" };
+my $set = POSIX::SigSet->new(POSIX::SIGUSR1());
+POSIX::sigprocmask(POSIX::SIG_BLOCK(), $set);
+kill "USR1", $$;
+POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $set);
+$got .= "u";
+my $n = 0; while ($n < 3) { $n++ }
+POSIX::sigprocmask(POSIX::SIG_BLOCK(), $set);
+kill "USR1", $$;
+my $i = 0;
+($i++ or POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $set)), $got .= "l$i" while $i < 3;
+$got .= "e";
+print "$got\n";
+>>>>
+hul1hl2l3e
+######### 372 - agentzh 456 #########
+# STDOUT opened onto a file in a BEGIN block is what the program prints into
+my $f; BEGIN { $f = "$0.tmp"; open STDOUT, ">", $f or die "open: $!" }
+print "x\n";
+close STDOUT;
+open my $F, "<", $f or die "read: $!";
+my $t = join "", <$F>; close $F; unlink $f;
+print STDERR $t eq "x\n" ? "ok\n" : "nok\n";
+>>>>
+ok
+######### 373 - agentzh 465 #########
+# A forward declaration of a method a B class inherits, sub B::UNOP::name;, does not stop the compile and stays a placeholder
+use B (); sub B::UNOP::name;
+my $k = ref \$B::UNOP::{name};
+my $o = B::svref_2object(sub { 1 })->ROOT;
+print "a $k ", (eval { $o->name; 1 } ? "called" : $@ =~ /^Undefined subroutine &B::UNOP::name called/ ? "undefined" : "other"), "\n";
+>>>>
+a SCALAR undefined
+######### 374 - agentzh 466 #########
+# A glob stub of a method a B class inherits, made by a BEGIN block, does not stop the compile and stays a stub
+use B (); BEGIN { my $r = \&B::UNOP::name }
+my $k = ref \$B::UNOP::{name};
+my $o = B::svref_2object(sub { 1 })->ROOT;
+print "b $k ", (eval { $o->name; 1 } ? "called" : $@ =~ /^Undefined subroutine &B::UNOP::name called/ ? "undefined" : "other"), " ", defined &B::UNOP::name ? 1 : 0, "\n";
+>>>>
+b GLOB undefined 0
+######### 375 - agentzh 467 #########
+# Placeholders in a B class that shadow nothing, sub B::UNOP::zork; and a prototyped twin, stay as the program made them
+use B (); sub B::UNOP::zork; sub B::UNOP::zorp($);
+my $k = join ",", map { ref \$B::UNOP::{$_} } qw(zork zorp);
+my $o = B::svref_2object(sub { 1 })->ROOT;
+print "c $k ", join(" ", map { my $m = $_; eval { $o->$m; 1 } ? "called" : $@ =~ /^Undefined subroutine &B::UNOP::$m called/ ? "undefined" : $@ =~ /^Can.t locate object method/ ? "nomethod" : "other" } qw(zork zorp)), " ", (prototype("B::UNOP::zorp") // "none") eq q($) ? "p1" : "p0", " ", $o->name, "\n";
+>>>>
+c SCALAR,SCALAR undefined undefined p1 leavesub
+######### 376 - agentzh 468 #########
+# A glob stub in a B class that shadows nothing stays as the program made it beside the inherited methods
+use B (); BEGIN { my $r = \&B::UNOP::zork }
+my $k = ref \$B::UNOP::{zork};
+my $o = B::svref_2object(sub { 1 })->ROOT;
+print "d $k ", (eval { $o->zork; 1 } ? "called" : $@ =~ /^Undefined subroutine &B::UNOP::zork called/ ? "undefined" : $@ =~ /^Can.t locate object method/ ? "nomethod" : "other"), " ", $o->name, "\n";
+>>>>
+d GLOB undefined leavesub
+######### 377 - agentzh 469 #########
+# STDIN opened from a file in a BEGIN block is what the program reads, from where the compile left it
+my $f; BEGIN { $f = "$0.in"; open my $W, ">", $f or die "w: $!"; print $W "l1\nl2\nl3\n"; close $W; open STDIN, "<", $f or die "open: $!"; my $first = <STDIN> }
+my $l = <STDIN>; my $m = <STDIN>; unlink $f;
+chomp($l, $m); print "got:$l:$m\n";
+>>>>
+got:l2:l3
+######### 378 - agentzh 470 #########
+# STDOUT opened onto a file and closed again in a BEGIN block stays closed
+my $f; BEGIN { $f = "$0.tmp"; open STDOUT, ">", $f or die "open: $!"; close STDOUT }
+my $p = print "x\n"; my $n = fileno STDOUT; my $s = -s $f;
+unlink $f;
+print STDERR "p=", ($p ? 1 : 0), " n=", (defined $n ? $n : "u"), " s=", (defined $s ? $s : "u"), "\n";
+>>>>
+p=0 n=u s=0
+######### 379 - agentzh 471 #########
+# STDOUT opened onto a file in a CHECK block is what the program prints into
+my $f; CHECK { $f = "$0.tmp"; open STDOUT, ">", $f or die "open: $!" }
+print "x\n";
+close STDOUT;
+open my $F, "<", $f or die "read: $!";
+my $t = join "", <$F>; close $F; unlink $f;
+print STDERR $t eq "x\n" ? "ok\n" : "nok\n";
+>>>>
+ok
+######### 380 - agentzh 472 #########
+# A BEGIN-time string eval names its code by the number perl gives it, and so does a run-time one after it
+sub g { (caller(0))[1] }
+BEGIN { eval q{ sub f { g() } sub w { warn "w" } 1 } or die $@ }
+BEGIN { eval q{ sub h { g() } 1 } or die $@ }
+my $e = eval q{ __FILE__ };
+local $SIG{__WARN__} = sub { print $_[0] =~ /at \(eval (\d+)\) line 1\.$/ ? "w$1\n" : "wx\n" };
+w();
+print join(" ", map { /^\(eval (\d+)\)\z/ ? "e$1" : "x" } f(), h(), $e), "\n";
+>>>>
+w1
+e1 e2 e3
+######### 381 - agentzh 473 #########
+# A hash stored into after its each began at BEGIN warns at its first run-time each, as perl does
+our %h; our @m; BEGIN { %h = (a => 1, b => 2, c => 3); my ($x) = each %h; $h{d} = 4; @m = map { my %x = (a => 1, b => 2, c => 3); my ($y) = each %x; $x{d} = 4; \%x } 1 .. 8 }
+my $w = 0; local $SIG{__WARN__} = sub { $w++ if $_[0] =~ /^Use of each\(\) on hash after insertion without resetting hash iterator results in undefined behavior/ };
+my $n = 0; while (my ($k) = each %h) { last if ++$n > 50 }
+for my $r (@m) { my $c = 0; while (my ($k) = each %$r) { last if ++$c > 50 } $n++ if $c > 50 }
+print "w=$w n=", ($n <= 50 ? "ok" : $n), " k=", join(",", sort keys %h), "\n";
+>>>>
+w=9 n=ok k=a,b,c,d
+######### 382 - agentzh 474 #########
+# A BEGIN-time read of STDIN reopened from a file counts in $., as perl's line count does at run time
+my $f; BEGIN { $f = "$0.in"; open my $W, ">", $f or die "w: $!"; print $W "l1\nl2\nl3\n"; close $W; open STDIN, "<", $f or die "open: $!"; my $first = <STDIN> }
+my $l = <STDIN>; my $n = $.; unlink $f;
+chomp $l; print "got:$l n=$n\n";
+>>>>
+got:l2 n=2
+######### 383 - agentzh 475 #########
+# %ENV and %SIG, stored into after their each began at BEGIN, warn at their first run-time each, as perl does
+BEGIN { my ($x) = each %ENV; $ENV{CCODE_HVM_NEW} = 1; my ($y) = each %SIG; $SIG{__DIE__} = "DEFAULT" }
+my $w = 0; local $SIG{__WARN__} = sub { $w++ if $_[0] =~ /^Use of each\(\) on hash after insertion without resetting hash iterator results in undefined behavior/ };
+my $n = 0; while (my ($k) = each %ENV) { last if ++$n > 100000 } while (my ($k) = each %SIG) { last if ++$n > 100000 }
+print "w=$w n=", ($n <= 100000 ? "ok" : $n), "\n";
+>>>>
+w=2 n=ok
+######### 384 - agentzh 476 #########
+# %ENV and %SIG, whose each a BEGIN block began, go on from there at their first run-time each, as perl does
+BEGIN { my ($x) = each %ENV; my ($y) = each %SIG }
+my ($ne, $ns) = (0, 0); while (my ($k) = each %ENV) { $ne++ } while (my ($k) = each %SIG) { $ns++ }
+print "e=", ($ne == keys(%ENV) - 1 ? "ok" : $ne), " s=", ($ns == keys(%SIG) - 1 ? "ok" : $ns), "\n";
+>>>>
+e=ok s=ok
+######### 385 - agentzh 477 #########
+# A BEGIN-time string eval that defines a sub leaves no _<(eval N) glob in %main::, where the main file keeps its own, as perl does
+BEGIN { eval q{ sub f { 42 } 1 } or die $@ }
+my $mb; BEGIN { $mb = exists $main::{"_<" . __FILE__} ? 1 : 0 }
+my @k = sort grep { /^_<\(eval/ } keys %main::;
+print "keys=", (@k ? join(",", @k) : "none"), " f=", f(), " m=", ((exists $main::{"_<" . __FILE__} ? 1 : 0) == $mb ? "kept" : "moved"), "\n";
+>>>>
+keys=none f=42 m=kept
+######### 386 - agentzh 478 #########
+# STDIN opened for writing (>) in a BEGIN block is that file at run time, where the open left it, as perl does
+use warnings; my $f; BEGIN { $f = "$0.tmp"; open my $i, ">", $f or die "open: $!"; print $i "a\n"; close $i; open STDIN, ">", $f or die "open: $!"; open my $o, ">>", $f or die "open: $!"; print $o "b\n"; close $o }
+my $w = ""; local $SIG{__WARN__} = sub { $w .= $_[0] =~ /^Filehandle STDIN opened only for output/ ? "w" : "x" };
+my @a = stat STDIN; my @b = stat $f; my $same = (@a and @b and $a[0] == $b[0] and $a[1] == $b[1]) ? 1 : 0;
+my $l = <STDIN>; my $p = print STDIN "r\n"; close STDIN; my $s = -s $f; unlink $f;
+print "same=$same l=", (defined $l ? ($l eq "a\n" ? "a" : $l eq "b\n" ? "b" : "o") : "u"), " w=$w p=", ($p ? 1 : 0), " s=$s\n";
+>>>>
+same=1 l=u w=w p=0 s=2
+######### 387 - agentzh 479 #########
+# STDIN opened for appending (>>) in a BEGIN block is that file at run time, where the open left it, as perl does
+use warnings; my $f; BEGIN { $f = "$0.tmp"; open my $i, ">", $f or die "open: $!"; print $i "a\n"; close $i; open STDIN, ">>", $f or die "open: $!"; open my $o, ">>", $f or die "open: $!"; print $o "b\n"; close $o }
+my $w = ""; local $SIG{__WARN__} = sub { $w .= $_[0] =~ /^Filehandle STDIN opened only for output/ ? "w" : "x" };
+my @a = stat STDIN; my @b = stat $f; my $same = (@a and @b and $a[0] == $b[0] and $a[1] == $b[1]) ? 1 : 0;
+my $l = <STDIN>; my $p = print STDIN "r\n"; close STDIN; my $s = -s $f; unlink $f;
+print "same=$same l=", (defined $l ? ($l eq "a\n" ? "a" : $l eq "b\n" ? "b" : "o") : "u"), " w=$w p=", ($p ? 1 : 0), " s=$s\n";
+>>>>
+same=1 l=u w= p=0 s=4
+######### 388 - agentzh 480 #########
+# STDIN opened for reading and writing (+>) in a BEGIN block is that file at run time, where the open left it, as perl does
+use warnings; my $f; BEGIN { $f = "$0.tmp"; open my $i, ">", $f or die "open: $!"; print $i "a\n"; close $i; open STDIN, "+>", $f or die "open: $!"; open my $o, ">>", $f or die "open: $!"; print $o "b\n"; close $o }
+my $w = ""; local $SIG{__WARN__} = sub { $w .= $_[0] =~ /^Filehandle STDIN opened only for output/ ? "w" : "x" };
+my @a = stat STDIN; my @b = stat $f; my $same = (@a and @b and $a[0] == $b[0] and $a[1] == $b[1]) ? 1 : 0;
+my $l = <STDIN>; my $p = print STDIN "r\n"; close STDIN; my $s = -s $f; unlink $f;
+print "same=$same l=", (defined $l ? ($l eq "a\n" ? "a" : $l eq "b\n" ? "b" : "o") : "u"), " w=$w p=", ($p ? 1 : 0), " s=$s\n";
+>>>>
+same=1 l=b w= p=0 s=2
+######### 389 - agentzh 481 #########
+# STDIN opened for reading and appending (+>>) in a BEGIN block is that file at run time, where the open left it, as perl does
+use warnings; my $f; BEGIN { $f = "$0.tmp"; open my $i, ">", $f or die "open: $!"; print $i "a\n"; close $i; open STDIN, "+>>", $f or die "open: $!"; open my $o, ">>", $f or die "open: $!"; print $o "b\n"; close $o }
+my $w = ""; local $SIG{__WARN__} = sub { $w .= $_[0] =~ /^Filehandle STDIN opened only for output/ ? "w" : "x" };
+my @a = stat STDIN; my @b = stat $f; my $same = (@a and @b and $a[0] == $b[0] and $a[1] == $b[1]) ? 1 : 0;
+my $l = <STDIN>; my $p = print STDIN "r\n"; close STDIN; my $s = -s $f; unlink $f;
+print "same=$same l=", (defined $l ? ($l eq "a\n" ? "a" : $l eq "b\n" ? "b" : "o") : "u"), " w=$w p=", ($p ? 1 : 0), " s=$s\n";
+>>>>
+same=1 l=b w= p=0 s=4
+######### 390 - agentzh 482 #########
+# An eval name a BEGIN block kept as a value is the one perl gives, and so are a caller and a die message read in such an eval
+my ($n, $c, $d); BEGIN { $n = eval q{ __FILE__ }; $c = eval q{ sub cf { (caller(0))[1] } cf() }; eval q{ die "x" }; $d = $@ }
+my $m = eval q{ __FILE__ };
+print join(" ", map { /\(eval (\d+)\)/ ? $1 : "x" } $n, $c, $d, $m), "\n";
+>>>>
+1 2 3 4
+######### 391 - agentzh 483 #########
+# A signal handler a BEGIN block set by name - IGNORE, or the name of a sub - reaches the binary, as under perl
+BEGIN { $SIG{USR1} = "IGNORE"; $SIG{USR2} = "h" } sub h { print "h $_[0]\n" }
+$| = 1; kill USR1 => $$; kill USR2 => $$; print "alive $SIG{USR1} $SIG{USR2}\n";
+>>>>
+h USR2
+alive IGNORE main::h
+######### 392 - agentzh 484 #########
+# A BEGIN-time read of STDIN opened read-write (+>) is counted in $., as perl counts it
+my $f; BEGIN { $f = "$0.tmp"; open STDIN, "+>", $f or die "open: $!"; open my $w, ">>", $f or die "open: $!"; print $w "a\nb\n"; close $w; my $l = <STDIN> }
+my $l = <STDIN>; my $n = $.; close STDIN; unlink $f; print defined $l ? ($l eq "b\n" ? "b" : "o") : "u", " $n\n";
+>>>>
+b 2
+######### 393 - agentzh 487 #########
+# A BEGIN-time read of STDIN opened read-append (+>>) after a seek is counted in $., as perl counts it
+my $f; BEGIN { $f = "$0.tmp"; open my $i, ">", $f or die "open: $!"; print $i "z\n"; close $i; open STDIN, "+>>", $f or die "open: $!"; open my $w, ">>", $f or die "open: $!"; print $w "a\nb\n"; close $w; seek STDIN, 0, 0; my $l = <STDIN> }
+my $l = <STDIN>; my $n = $.; close STDIN; unlink $f; print defined $l ? ($l eq "a\n" ? "a" : "o") : "u", " $n\n";
+>>>>
+a 2
+######### 394 - agentzh 488 #########
+# A qr'' a BEGIN block built naming a charnames alias compiles at start-up under its statement's %^H
+our $re; BEGIN { use charnames ":alias" => { e_ACUTE => "LATIN SMALL LETTER E WITH ACUTE" }; $re = qr'\N{e_ACUTE}' } print "\x{e9}" =~ $re ? "ok\n" : "no\n";
+>>>>
+ok
+######### 395 - agentzh 489 #########

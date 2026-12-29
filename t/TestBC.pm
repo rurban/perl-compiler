@@ -805,14 +805,22 @@ sub cc_harness {
     }
 }
 
+# The blocks of t/TESTS by their number - 1. A block ends with its separator
+# line, which starts with its number. 1-50 are the basic tests, 101-108
+# the CC tests of run_c_tests. 109-395 are the blocks of agentzh's
+# B-C-1.57_01-20261221 fork which failed with 1.58_03, with his number in the
+# separator. 51-108 are holes.
 sub tests {
     my $in = shift @ARGV || "t/TESTS";
     $in = "TESTS" unless -f $in;
-    undef $/;
+    local $/;
     open TEST, "< $in" or die "Cannot open $in";
-    my @tests = split /\n####+.*##\n/, <TEST>;
+    my $all = <TEST>;
     close TEST;
-    delete $tests[$#tests] unless $tests[$#tests];
+    my @tests;
+    while ($all =~ /\G(.*?)\n####+[^\n\d]*(\d+)[^\n]*##\n/gs) {
+        $tests[$2 - 1] = $1;
+    }
     @tests;
 }
 
@@ -856,6 +864,18 @@ sub run_cc_test {
     my $exe = $fnbackend."code".$cnt.$opt.$Config{exe_ext};
     unlink ($test, $cfile, $exe, @obj);
     open T, ">", $test; print T $script; close T;
+    # A block of agentzh's fork may need another perl
+    if ($cnt > 108) {
+        $got = run_perl(nolib    => $ENV{PERL_CORE} ? 0 : 1,
+                        stderr   => 1,
+                        timeout  => 30,
+                        progfile => $test);
+        unless (! $? and $got =~ /^$expect$/) {
+            ok(1, "skip $cnt not with perl $]");
+            unlink $test;
+            return 1;
+        }
+    }
     # Being able to test also the CORE B in older perls
     my $Mblib = $] >= 5.009005 ? Mblib() : "";
     my $useshrplib = $Config{useshrplib} =~ /^(true|yes)$/;
@@ -868,8 +888,9 @@ sub run_cc_test {
     } else {
         $backend = "-qq,$backend,-q" if !$ENV{TEST_VERBOSE} and $] > 5.007;
     }
-    $backend .= ",-fno-warnings" if $] >= 5.013005;
-    $backend .= ",-fno-fold" if $] >= 5.013009;
+    # the blocks of agentzh's fork test warnings and case folding too
+    $backend .= ",-fno-warnings" if $] >= 5.013005 and $cnt <= 108;
+    $backend .= ",-fno-fold" if $] >= 5.013009 and $cnt <= 108;
     $got = run_perl(switches => [ "$Mblib -MO=$backend,-o${cfile}" ],
                     verbose  => $ENV{TEST_VERBOSE}, # for debugging
                     nolib    => $ENV{PERL_CORE} ? 0 : 1, # include ../lib only in CORE
@@ -985,18 +1006,18 @@ sub run_cc_test {
                     return 1;
                 }
             }
-            if ($todo and $todo =~ /TODO /) {
-                $todo =~ s/TODO //g;
+            if ($todo and $todo =~ /TODO/) { # "#TODO"
+                $todo =~ s/#?TODO ?//g;
               TODO:
                 {
-                    local $TODO = $todo;
-                    ok(0, "$todo failed $cmdline");
+                    local $TODO = $todo ? $todo : $];
+                    ok(0, "failed $cmdline");
                 }
             } else {
                 ok(0, "failed $cmdline");
             }
             print STDERR "# ",system("$Config{cc} $command"), "\n";
-            #unlink ($test, $cfile, $exe, @obj) unless $keep_c_fail;
+            unlink ($test, $cfile, $exe, @obj) unless $keep_c_fail;
             return 0;
         }
         $exe = "./".$exe unless $is_mswin;
@@ -1102,6 +1123,11 @@ sub run_c_tests {
     my %todo = map { $_ => 1 } @todo;
     my %skip = map { $_ => 1 } @skip;
     my @tests = tests();
+    # The blocks of agentzh's fork from 109 on take long, 15 minutes: only
+    # with C and C,-O3, and there as author or with BC_CORPUS=1.
+    $#tests = 49
+      unless $#tests < 49
+        or ($backend =~ /^C(,-O3)?$/ and ($AUTHOR or $ENV{BC_CORPUS}));
 
     # add some CC specific tests after 100
     # perl -lne "/^\s*sub pp_(\w+)/ && print \$1" lib/B/CC.pm > ccpp
@@ -1164,9 +1190,10 @@ CCTESTS
     my $cnt = 1;
     for (@tests) {
         my $todo = $todo{$cnt} ? "#TODO" : "#";
-        # skip empty CC holes to have the same test indices in STATUS and t/testcc.sh
+        # skip the holes before the CC tests and the blocks of agentzh's fork,
+        # to have the same test indices in STATUS and t/testcc.sh
         unless ($_) {
-            ok(1, "skip hole for CC");
+            ok(1, "skip hole");
             $cnt++;
             next;
         }
@@ -1191,8 +1218,10 @@ CCTESTS
             if ($cnt == 4 and $] >= 5.017005) {
                 $expect = 'zzz2y2y2';
             }
+            # not the 3 files of each failing block of agentzh's fork
             run_cc_test($cnt, $backend.($cnt == 46 ? ',-fstash' : ''),
-			$script, $expect, $keep_c, $keep_c_fail, $todo);
+			$script, $expect, $keep_c,
+                        $cnt > 108 ? 0 : $keep_c_fail, $todo);
         }
         $cnt++;
     }
@@ -1426,6 +1455,25 @@ sub todo_tests_default {
         push @todo, (8,18,19,25,26,28)  if $what eq 'c_o4' and !$ITHREADS;
         push @todo, (12,14,38)
           if $] >= 5.021006 and $what eq 'c_o4' and !$ITHREADS;
+        # The blocks of agentzh's fork, 109-395, which still fail with
+        # perl 5.44 and cperl 5.32. Only c.t and c_o3.t run them.
+        if ($what eq 'c' or $what eq 'c_o3') {
+            push @todo, (130..132,146,157,161,185,186,189..191,199,200,205,
+                         218,220,224..226,229,236..240,242,245,246,251..255,
+                         257..269,272,274..277,280..283,285,290..293,297,298,
+                         300,302,303,305,310..314,316,317,321..330,332..347,
+                         349..355,357,358,360,361,363,367..370,373..375,
+                         378..381,383,385..391,393..395);
+            push @todo, $CPERL
+              ? (216,247)
+              : (113,193,195,248,271,273,278,284,286,287,294..296,299,304,
+                 306,307,309,315,319,320);
+            # The each warning of a hash of BEGIN. They depend on the hash
+            # seed, and are skipped when perl itself does not warn.
+            push @todo, (382,384);
+            push @todo, (197,256), ($CPERL ? 167 : (216,247))
+              if $what eq 'c_o3';
+        }
     } elsif ($what =~ /^cc/) {
 	push @todo, (22,41,45,103) if $] < 5.007; #regressions
 	push @todo, (104,105) if $] < 5.007; # leaveloop, no cxstack
