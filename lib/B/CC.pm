@@ -377,7 +377,7 @@ use B qw(main_start main_root main_cv comppadlist peekop svref_2object
   OPpDEREF OPpFLIP_LINENUM G_VOID G_SCALAR);
 #CXt_NULL CXt_SUB CXt_EVAL CXt_SUBST CXt_BLOCK
 use B::C qw(save_unused_subs objsym init_sections mark_unused mark_skip
-  output_all output_boilerplate output_main output_main_rest fixup_ppaddr
+  output_all output_boilerplate output_main output_main_rest
   save_sig svop_or_padop_pv inc_cleanup curcv set_curcv cross_config);
 use B::Bblock qw(find_leaders);
 use B::Stackobj qw(:types :flags);
@@ -8951,7 +8951,6 @@ sub cc_main {
   }
 
   seek( STDOUT, 0, 0 );   #prevent print statements from BEGIN{} into the output
-  fixup_ppaddr();
   print "/* using B::CC $B::CC::VERSION backend */\n";
   my $cmodule = defined($module) ? $module : 'main';
   $cmodule =~ s/::/__/g;
@@ -9196,8 +9195,10 @@ OPTION:
 
   # Set some B::C optimizations, unless explicitly given with -f.
   # %c_optimise is keyed by the B::C option variable ref.
-  # optimize_ppaddr is not needed with B::CC as CC does it even better.
-  for (qw(optimize_warn_sv save_data_fh av_init save_sig destruct const_strings)) {
+  # optimize_ppaddr: the whole optree is saved, with a line of init code
+  # for the op_ppaddr of each op without it. These were 59494 of the 85000
+  # lines of perl_init for use Math::BigInt, and 170 MB for gcc.
+  for (qw(optimize_ppaddr optimize_warn_sv save_data_fh av_init save_sig destruct const_strings)) {
     no strict 'refs';
     ${"B::C::$_"} = 1 unless $c_optimise{\${"B::C::$_"}};
   }
@@ -9238,7 +9239,6 @@ sub compile {
       }
       my $warner = $SIG{__WARN__};
       save_sig($warner);
-      fixup_ppaddr();
       return if $check;
       output_boilerplate();
       print "\n";

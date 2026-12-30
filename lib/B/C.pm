@@ -2276,8 +2276,10 @@ sub save {
     sprintf( "%s, %s, %s", $op->next, $op->sibling, $op->_save_common_middle )
   );
   my $ix = $opsect->index;
+  # The pp function of a fake op of B::CC is set after the loop of
+  # -fppaddr in perl_init0, which knows the ops by their type only.
   $init->add( sprintf( "op_list[%d].op_ppaddr = %s;", $ix, $op->ppaddr ) )
-    unless $B::C::optimize_ppaddr;
+    if !$B::C::optimize_ppaddr or exists $op->{ppaddr};
   return "&op_list[$ix]";
 }
 
