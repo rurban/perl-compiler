@@ -612,6 +612,10 @@
           'T' }, crashed the compiler or the program: the elements were
           read by its FETCHSIZE, and its EXTEND method was called at
           startup. New B::AV::FILLp and ARRAYp.
+        * C, CC: a string with an offset (OOK), as after substr($s, 0, 20,
+          "") or s/^abcd// in a BEGIN block, was saved with the flag
+          but without the offset: the next growth of the string moved
+          its start in front of the buffer.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

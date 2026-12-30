@@ -1451,6 +1451,10 @@ sub save_pv_or_rv {
                $savesym, cstring($pv), $cur, $len,
                $static, $iscow, $shared_hek ? "shared, $fullname" : $fullname, $flags)
     if $debug{pv};
+  # The string is saved from its start, without the offset of sv_chop.
+  # our $s; BEGIN { $s = "x" x 40; substr($s, 0, 20, "") } $s .= "z"
+  # moved it back by the offset in sv_backoff, or asserted there.
+  $flags &= ~SVf_OOK if $PERL510 and !$rok;
   return ( $savesym, $cur, $len, $pv, $static, $flags );
 }
 
@@ -3923,7 +3927,7 @@ sub B::PVLV::save {
 	       $sv->TARGOFF, $sv->TARGLEN, cchar( $lvtype ) ));
     $tmp_pvsym = "$pvsym.hek_key" if $tmp_pvsym =~ /^hek/ and $static;
     $svsect->add(sprintf("&xpvlv_list[%d], $u32fmt, 0x%x, {(char*)%s}",
-                         $xpvlvsect->index, $sv->REFCNT, $sv->FLAGS, $tmp_pvsym));
+                         $xpvlvsect->index, $sv->REFCNT, $flags, $tmp_pvsym));
   } elsif ($PERL510) {
     $xpvlvsect->comment('xnv_u, CUR, LEN, GvNAME, MAGIC, STASH, TARGOFF, TARGLEN, TARG, TYPE');
     $xpvlvsect->add(
