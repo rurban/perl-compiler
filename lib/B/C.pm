@@ -6953,10 +6953,18 @@ sub B::AV::save {
   if ($ispadnamelist or $ispadlist) {
     $fill = $av->MAX;
   } else {
-    # cornercase: tied array without FETCHSIZE
-    eval { $fill = $av->FILL; };
-    $fill = -1 if $@;    # catch error in tie magic
+    # The elements of the array itself, not of its tie: AvFILL asks the
+    # FETCHSIZE of a tied array, and B::AV::ARRAY reads that many from
+    # AvARRAY. our @a; BEGIN { tie @a, 'T' } crashed the compiler.
+    if ($av->can('FILLp')) {
+      $fill = $av->FILLp;
+    } else {
+      eval { $fill = $av->FILL; };
+      $fill = -1 if $@;    # tied array without FETCHSIZE
+    }
   }
+  # not for a pad list, which is no AV since 5.18
+  my $arrayp = (!$ispadlist and !$ispadnamelist and $av->can('ARRAYp')) ? 1 : 0;
   $max = $fill;
   my $svpcast = $ispadlist ? "(PAD*)" : "(SV*)";
   $svpcast = "(PADNAME*)" if $ispadnamelist;
@@ -7034,7 +7042,7 @@ sub B::AV::save {
         last;
       }
     }
-    my @array = $magic eq 'D' ? () : $av->ARRAY;
+    my @array = $magic eq 'D' ? () : $arrayp ? $av->ARRAYp : $av->ARRAY;
     my $n = scalar @array;
     my $name = ($av_cow ? "avcow_" : "avcog_") . $n;
     my $avstaticsect;
@@ -7148,7 +7156,8 @@ sub B::AV::save {
 
   # XXX AVf_REAL is wrong test: need to save comppadlist but not stack
   if ($fill > -1 and $magic !~ /D/ and !$static_av) {
-    my @array = $av->ARRAY; # crashes with D magic (Getopt::Long)
+    # crashes with D magic (Getopt::Long)
+    my @array = $arrayp ? $av->ARRAYp : $av->ARRAY;
     if ( $debug{av} ) {
       my $i = 0;
       foreach my $el (@array) {
@@ -7314,11 +7323,16 @@ sub B::AV::save {
       my $fill1 = $fill < 3 ? 3 : $fill+1;
       $init->add("{", "\tSV **svp;");
       $init->add("\tregister int gcount;") if $count;
-      $init->add("\tAV *av = $sym;\t/* $fullname */",
-                 "\tav_extend(av, $fill1);",
+      # The elements of the array itself: av_extend calls the EXTEND method
+      # of a tied array, whose magic is already there.
+      my $tied = $magic =~ /P/;
+      $init->add("\tAV *av = $sym;\t/* $fullname */");
+      $init->add("\tSvRMAGICAL_off((SV*)av);") if $tied;
+      $init->add("\tav_extend(av, $fill1);",
                  "\tsvp = AvARRAY(av);");
       $init->add( substr( $acc, 0, -2 ) );
       $init->add( "\tAvFILLp(av) = $fill;" );
+      $init->add("\tSvRMAGICAL_on((SV*)av);") if $tied;
       $init->add( "}" );
     }
     $init->split;
@@ -7329,9 +7343,10 @@ sub B::AV::save {
     $init->inc_count($#array);
   }
   else {
+    # not for a tied array: av_extend calls its EXTEND method
     my $max = $av->MAX;
     $init->add("av_extend($sym, $max);")
-      if $max > -1 and !$static_av;
+      if $max > -1 and !$static_av and $magic !~ /P/;
   }
   $init->add("SvREADONLY_on($sym);") if $av_cow;
   return $sym;

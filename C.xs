@@ -56,10 +56,8 @@
 #ifdef HvSTASH_IS_CLASS
 #define PERL_CLASS_FEATURE
 #endif
-#if !defined(USE_ITHREADS) || (PERL_VERSION >= 10 && PERL_VERSION < 20) \
-    || defined(PERL_CLASS_FEATURE)
+/* for B::AV::ARRAYp */
 #define need_make_sv_object
-#endif
 #if PERL_VERSION >= 10 && PERL_VERSION < 20
 #define need_HvARRAY_utf8
 #endif
@@ -81,6 +79,7 @@ typedef struct p5rx  *B__REGEXP;
 typedef COP  *B__COP;
 typedef OP   *B__OP;
 typedef HV   *B__HV;
+typedef AV   *B__AV;
 typedef SV   *B__OBJ;
 typedef SV   *B__INVLIST;
 
@@ -307,6 +306,36 @@ PPCODE:
       XSRETURN_UNDEF;
     }
   }
+
+#endif
+
+MODULE = B	PACKAGE = B::AV		PREFIX = Av
+
+# The elements of the array itself, not of its tie. AvFILL of B::AV::FILL
+# asks the FETCHSIZE of a tied array, and B::AV::ARRAY reads that many
+# from AvARRAY.
+
+IV
+AvFILLp(av)
+	B::AV	av
+    CODE:
+	RETVAL = AvFILLp(av);
+    OUTPUT:
+	RETVAL
+
+#if PERL_VERSION >= 10
+
+void
+AvARRAYp(av)
+	B::AV	av
+    PPCODE:
+	if (AvFILLp(av) >= 0) {
+	    SV **svp = AvARRAY(av);
+	    SSize_t i;
+	    EXTEND(sp, AvFILLp(av) + 1);
+	    for (i = 0; i <= AvFILLp(av); i++)
+		PUSHs(make_sv_object(aTHX_ svp[i]));
+	}
 
 #endif
 

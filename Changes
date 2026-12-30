@@ -608,6 +608,10 @@
           with B::CC -O2.
         * t/programs.t: 65 one-line programs of ordinary usage, compared
           with perl for B::C -O0, -O3 and B::Bytecode.
+        * C, CC: an array tied in a BEGIN block, our @a; BEGIN { tie @a,
+          'T' }, crashed the compiler or the program: the elements were
+          read by its FETCHSIZE, and its EXTEND method was called at
+          startup. New B::AV::FILLp and ARRAYp.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
