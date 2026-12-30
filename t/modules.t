@@ -232,7 +232,9 @@ for my $module (@modules) {
         my $cmd = join(" ", @cmd);
         #warn $cmd."\n" if $ENV{TEST_VERBOSE};
 	# Esp. darwin-2level has insane link times
-        my $timeout = 60; # in secs.
+        # gcc 16 -O2 -g needs 59s for the optimized init functions (-O3)
+        # of Pod::Usage, 9.6MB of C, at a load of 4 on 8 cores
+        my $timeout = 120; # in secs.
         # an unoptimized perl needs 45s for IO::Socket alone, without load.
         # threaded the cc -O2 of the init functions (-O3) needs up to minutes
         $timeout = 240 if $Config{ccflags} =~ /-DDEBUGGING/ or $Config{useithreads};

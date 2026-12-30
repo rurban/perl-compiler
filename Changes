@@ -205,6 +205,10 @@
         * CC: the whole optree of each sub is saved, not only with a goto
           LABEL: caller, warn and die find the line within a statement by
           the nulled nextstate of an inner block, as in "\n${ f() }".
+        * C: a boolean of compile-time stays one, since 5.36: our $b; BEGIN
+          { $b = 1 == 1 } was saved with a string of its own, so
+          builtin::is_bool($b) was false. It has the string of PL_sv_yes
+          or PL_sv_no again.
         * CC: a sub which has only its name, CvNAMED, keeps it: the
           analyses of -O2 asked for its glob, which makes one.
           B::svref_2object(\&foo)->NAME_HEK was undef (uni/normalize.t).

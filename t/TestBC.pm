@@ -1468,7 +1468,7 @@ sub todo_tests_default {
                          378..381,383,385..391,393..395);
             push @todo, $CPERL
               ? (216,247)
-              : (113,193,195,248,271,273,278,284,286,287,294..296,299,304,
+              : (193,195,248,271,273,278,284,286,287,294..296,299,304,
                  306,307,309,315,319,320);
             # The each warning of a hash of BEGIN. They depend on the hash
             # seed, and are skipped when perl itself does not warn.

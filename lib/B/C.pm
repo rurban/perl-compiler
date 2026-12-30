@@ -1281,6 +1281,16 @@ sub save_pv_or_rv {
     }
   }
   else {
+    # A boolean, the copy of PL_sv_yes or PL_sv_no, has their string. With a
+    # string of its own builtin::is_bool was false. our $b; BEGIN { $b = 1
+    # == 1 }. Not in the initializer: the address of a variable of the
+    # perl dll is no constant on Windows.
+    if ($pok and $sv->can('IsBOOL') and $sv->IsBOOL) {
+      my $true = $sv->TRUE ? 1 : 0;
+      $init->add(sprintf("sv_list[%d].sv_u.svu_pv = (char*)%s;",
+                         $svsect->index + 1, $true ? "PL_Yes" : "PL_No"));
+      return ( 'NULL', $true, 0, $true ? "1" : "", 1, $flags );
+    }
     if ($pok) {
       $pv = pack "a*", $sv->PV; # XXX!
       $cur = ($sv and $sv->can('CUR') and ref($sv) ne 'B::GV') ? $sv->CUR : length($pv);
