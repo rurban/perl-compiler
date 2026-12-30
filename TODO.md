@@ -66,8 +66,9 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
   `blocks.pl N... > file`: some blocks of `t/TESTS` with their numbers,
   as the argument of `t/c.t`, `t/c_o3.t` or `t/bytecode.t`.
 - `ccfull2.sh`: the full `CC-COMPILED` runs with the last commit, cperl
-  first, into `/var/tmp/bcc/coreCC9` and `coreCC544g`. Started at
-  `ca71d691` as unit `bcc-ccfull2`: compare its failures with the lists.
+  first, into `/var/tmp/bcc/coreCC9` and `coreCC544g`, as unit
+  `bcc-ccfull2`. Resumable, start it again after a reboot.
+  `mods.sh`: `t/modules.t` and `t/issue206.t` alone in the b dirs.
   `ctc2.sh`, `cc7.sh`, `cc8.sh`: reruns of single tests and of failures.
   A dir with `.git` (`az544`, `az544b`, `azc532`, `azc532x`) runs the
   blocks 109-395 with `t/c.t` and `t/c_o3.t`, the others need
@@ -85,10 +86,10 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
 ### B::CC -O2 (`CC-COMPILED`)
 
 `known_errors_cperl.txt` has 19 entries, 17 of them COMPAT: 527 of 546
-pass, `re/overload` 86 and `re/pat_advanced` 800, 801 fail. Full run with
-e407189d and the DEBUGGING cperl: 18 failed. They were run again with the
-harness at 00dbb788 and 9c4e46b1. The tests which passed in the full run
-were not: a full run with the last commit is due before the release.
+pass, `re/overload` 86 and `re/pat_advanced` 800, 801 fail. Confirmed by
+a full run of the 546 with ca71d691 and the DEBUGGING cperl
+(`/var/tmp/bcc/coreCC9/sum.txt`): nothing else fails. The full run
+before it, with e407189d, had 18 failures.
 The first full run, 386, was with a cperl without DEBUGGING on the first
 machine: it did not see the assertions.
 

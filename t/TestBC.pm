@@ -1123,11 +1123,13 @@ sub run_c_tests {
     my %todo = map { $_ => 1 } @todo;
     my %skip = map { $_ => 1 } @skip;
     my @tests = tests();
-    # The blocks of agentzh's fork from 109 on take long, 15 minutes: only
-    # with C and C,-O3, and there as author or with BC_CORPUS=1.
+    # The blocks of agentzh's fork from 109 on take long, 25 minutes: only
+    # with C and C,-O3 as author, or with BC_CORPUS=1. The other backends
+    # have no TODO lists for them.
     $#tests = 49
       unless $#tests < 49
-        or ($backend =~ /^C(,-O3)?$/ and ($AUTHOR or $ENV{BC_CORPUS}));
+        or $ENV{BC_CORPUS}
+        or ($backend =~ /^C(,-O3)?$/ and $AUTHOR);
 
     # add some CC specific tests after 100
     # perl -lne "/^\s*sub pp_(\w+)/ && print \$1" lib/B/CC.pm > ccpp
