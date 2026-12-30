@@ -407,6 +407,13 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       At `9c4e46b1`, of 287: C -O0 fails 156 with perl 5.44 and 135 with
       cperl, -O3 159 and 138, Bytecode 83 and 78. cperl skips 39 blocks
       which need a newer perl.
+      At `570ff169` (tied arrays, OOK strings and XSLoader args of
+      BEGIN): C -O0 fails 151 with perl 5.44 and 130 with cperl, -O3 154
+      and 132; 131, 132, 247, 358, 368 and 167 (cperl -O3) are off the
+      TODO lists.
+- [ ] Compile-time memory of CC: cc1 needs more than 2 GB for
+      `use Math::BigInt` with CC -O2 (block 131). Run such tests in a
+      unit with `MemoryMax`, `dev/fix4*.sh`.
 - [ ] Run the blocks with CC and with C -O1, -O2, -O4 too: never done.
 - [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
       At `2dee3188`: perl 5.44 125 pass, 161 TODO blocks fail; cperl 146
