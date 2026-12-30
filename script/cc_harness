@@ -28,7 +28,20 @@ if (grep {$_ eq '-A'} @ARGV) {
   @ARGV = grep {$_ ne '-A'} @ARGV;
   push @ARGV, '-DALLOW_PERL_OPTIONS';
 }
-eval { require B::C::Config; };
+{
+  # Uninstalled and without -Mblib, as from the templates of t/CORE: the
+  # Config of our build dir, with its extra_cflags and extra_libs, and not
+  # the one of an installed B::C, as cperl has it.
+  require File::Basename;
+  require File::Spec;
+  my $dir = File::Spec->rel2abs(File::Basename::dirname(__FILE__));
+  for ("$dir/../blib/lib", "$dir/../lib") {
+    next unless -f "$_/B/C/Config.pm" and !$INC{'B/C/Config.pm'};
+    eval { require "$_/B/C/Config.pm" };
+    last;
+  }
+  eval { require B::C::Config; } unless $B::C::Config::VERSION;
+}
 
 if (grep(/^-[cES]$/, @ARGV)) { # compile-only with -c -E or -S
     ;
@@ -183,7 +196,12 @@ if ($debug and $Config{cc} =~ /\bgcc/ and $Config{gccversion}) {
 $ccflags .= " --no-warn"
   if $Config{cc} =~ /\bgcc/ and $Config{gccversion} and $quiet and $^O ne 'darwin';
 $ccflags .= " -DHAVE_INDEPENDENT_COMALLOC" if $B::C::Config::have_independent_comalloc;
-$ccflags .= $B::C::Config::extra_cflags;
+{
+  # -d: the full debug info of perl, not the -g1 for less memory
+  my $extra = $B::C::Config::extra_cflags;
+  $extra =~ s/ -g1\b// if $debug;
+  $ccflags .= $extra;
+}
 
 # The -I of the caller before CORE: the cc_runtime.h of a B-C build dir
 # and not the installed one.

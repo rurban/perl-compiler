@@ -50,6 +50,11 @@ my @pp_offsets = check_pp_offsets();
     $extra_cflags .= " $e_c" if $e_c;
     $extra_libs .= " $e_l" if $e_l;
 }
+# Only for the code of B::C and B::CC, not for our XS: via B::C::Config
+my $gcc_mem_flags = "-ftrack-macro-expansion=0 --param ggc-min-expand=20"
+                  . " --param ggc-min-heapsize=131072 -fno-tree-pta";
+$gcc_mem_flags .= " -g1" if "$Config{optimize} $Config{ccflags}" =~ /(?:^|\s)-g(?:gdb)?[23]?(?:\s|$)/;
+$gcc_mem_flags = check_gcc_mem_flags() ? " $gcc_mem_flags" : "";
 # cygwin still has the old gdb-6 debugger which does not understand dwarf4 features from gcc-4.5
 #if ($Config{gccversion} =~ /^4\.[56]\./) {
 #    my $gdb_ver = `gdb --version`;
@@ -106,7 +111,7 @@ sub write_b_c_config {
     print PH "# shared libperl. Re-install B::C when libperl changed.\n";
     print PH "\@pp_offsets = qw(@pp_offsets);\n";
     print PH "# use extra compiler flags, after ccopts, resp. ldopts\n";
-    print PH "\$extra_cflags = \"$extra_cflags\";\n";
+    print PH "\$extra_cflags = \"$extra_cflags$gcc_mem_flags\";\n";
     print PH "\$extra_libs = \"$extra_libs\";\n";
     print PH "\@deps = qw( ", $b_c_deps, " );\n\n";
 
@@ -265,6 +270,40 @@ sub headerpath {
 # sets $B::C::Config::have_byteloader
 sub check_byteloader {
     1;
+}
+
+# The memory of gcc for the C code of B::C and B::CC, which is one big
+# file. use Math::BigInt with B::CC is 21 MB of C code, and cc1 of gcc 16
+# with -O2 -g needed 2.1 GB for it.
+# gcc records the place of every token of a macro expansion for its
+# diagnostics: the code has a million of them, 240 MB of line maps, and
+# cc1 needs 580 MB less without.
+# gcc collects its garbage when its heap has doubled since the last
+# collection, on a machine with more than 1 GB of RAM: with all functions
+# of the file in memory that is another 550 MB of garbage at the peak. A
+# collection after 20% of growth needs 5% more time. Not below 128 MB of
+# heap, which a small program never reaches.
+# The points-to analysis of -O1 and higher needs 700 MB for a moment for
+# a single function of 28000 lines, as the main program of lib/overload.t
+# with B::CC is. It finds nothing in this code, which passes every pointer
+# to perl: the benchmarks are as fast without.
+# With the -g of perl the assembler needs more than cc1, 970 MB for the
+# 36 MB of debug info of these 21 MB of C code, and both run at the same
+# time with -pipe. -g1 keeps the functions and the line numbers of a
+# backtrace, without the local variables and types: 480 MB, and the
+# object file is 28 MB instead of 46 MB. perlcc --Wc=-g overrides it.
+# clang has no such options.
+sub check_gcc_mem_flags {
+    return 0 if !$Config{gccversion} or $Config{gccversion} =~ /clang|llvm|intel/i
+      or $Config{cc} =~ /clang/;
+    return 0 unless open PROG, ">", "test.c";
+    print PROG "int main (void) { return 0; }\n";
+    close PROG;
+    my $devnull = $^O eq 'MSWin32' ? "> NUL 2>&1" : ">/dev/null 2>&1";
+    system("$Config{cc} $gcc_mem_flags -c test.c -o test$Config{obj_ext} $devnull");
+    my $ok = $? == 0;
+    unlink "test.c", "test$Config{obj_ext}";
+    return $ok;
 }
 
 # Check for Doug Lea's dlmalloc version, or ptmalloc2 included in glibc

@@ -620,6 +620,26 @@
           for the boot at startup: use Math::BigInt::FastCalc died with
           "Usage: Math::BigInt::FastCalc::BOOT(package, version, base_len,
           base)".
+        * The memory of gcc for the compiled C code. use Math::BigInt with
+          B::CC is 21 MB of C code, for which cc1 of gcc 16 needed 2.1 GB
+          and the assembler 1 GB at the same time, with the -O2 -g -pipe of
+          perl. Now 800 MB and 480 MB, and 20% less time:
+          - Makefile.PL: with gcc the code is compiled with
+            -ftrack-macro-expansion=0 (a million macro expansions, 580 MB
+            for their places), --param ggc-min-expand=20 --param
+            ggc-min-heapsize=131072 (the heap doubled before a garbage
+            collection, 500 MB), and with -g1 instead of the -g of perl (the
+            assembler needed 970 MB for 36 MB of debug info). -g1 keeps
+            the functions and lines of a backtrace. perlcc --Wc=-g and
+            cc_harness -d keep the full debug info. And with -fno-tree-pta:
+            the points-to analysis needed 700 MB for a main program of
+            28000 lines of C (lib/overload.t with B::CC).
+          - CC: -fppaddr is the default as with C -O1, the op_ppaddr of
+            the saved ops are set in a loop per op type, not with a line
+            of code per op: 59494 of 85000 lines of perl_init.
+          - C, CC: perl_init was not split anymore into functions of 10000
+            lines after the check for a %SIG entry of BEGIN, when there was
+            none: the rest was a single function, of 37000 lines here.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

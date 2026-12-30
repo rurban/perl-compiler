@@ -411,9 +411,28 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       BEGIN): C -O0 fails 151 with perl 5.44 and 130 with cperl, -O3 154
       and 132; 131, 132, 247, 358, 368 and 167 (cperl -O3) are off the
       TODO lists.
-- [ ] Compile-time memory of CC: cc1 needs more than 2 GB for
-      `use Math::BigInt` with CC -O2 (block 131). Run such tests in a
-      unit with `MemoryMax`, `dev/fix4*.sh`.
+- [x] Compile-time memory of CC: cc1 needed 2.1 GB and the assembler
+      1 GB for `use Math::BigInt` with CC -O2 (block 132, 21 MB of C).
+      It is the volume: a million macro expansions with their places,
+      garbage collected only when the heap doubled, 36 MB of debug info
+      for `as`, 85000 lines of `perl_init` with the last 37000 in one
+      function, and the points-to analysis for a main program of 28000
+      lines. Fixed with gcc flags from `Makefile.PL` (`extra_cflags` of
+      `B::C::Config`), `-fppaddr` for CC and the split of `perl_init`:
+      see Changes. Block 132 and 20 CC core tests, with the biggest ones
+      (re/pat, lib/overload, op/coreamp), compile one at a time in a unit
+      with `MemoryMax=2G`.
+      `dev/memct.sh <core test>` and `dev/memcc.sh <name>` sample the RSS
+      of cc1 and as, results in `/var/tmp/bcc/mem/`.
+- [ ] What is left of it: the functions and the static data of the whole
+      program are in memory at once, 800 MB to 1 GB of cc1 for 15 to
+      20 MB of C. Only several C files would change that (extern data,
+      one file per package). clang is not measured.
+- [ ] Block 205 (a weak reference to a substr lvalue of BEGIN) lets
+      B::C itself grow without end on 5.44, 6.7 GB in 24 seconds until
+      "Out of memory": unnoticed since the block is TODO, killed in a
+      unit with `MemoryMax`. A block is the text before its separator
+      line in `t/TESTS`: `dev/blocks.pl N` prints it.
 - [ ] Run the blocks with CC and with C -O1, -O2, -O4 too: never done.
 - [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
       At `2dee3188`: perl 5.44 125 pass, 161 TODO blocks fail; cperl 146

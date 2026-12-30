@@ -1450,6 +1450,13 @@ Pass the options to the compiler backend, such as C<--Wb=-O2,-v>
 
 Pass comma-seperated options to cc.
 
+With gcc the C code is compiled with C<-g1> when perl was compiled with
+C<-g>, and with C<-ftrack-macro-expansion=0 --param ggc-min-expand=20
+-fno-tree-pta>,
+which more than halves the memory of the compiler and the assembler for a
+big program. C<-g1> has the functions and line numbers for a backtrace,
+C<--Wc=-g> the full debug info of the C code.
+
 =item --Wl=I<options>
 
 Pass comma-seperated options to ld.
