@@ -295,7 +295,30 @@ our %Regexp;
   if ( $caller eq 'O' or $caller eq 'Od' ) {
     require XSLoader;
     XSLoader::load('B::C'); # for r-magic and for utf8-keyed B::HV->ARRAY
+    wrap_xsloader();
   }
+}
+
+# Records the args of XSLoader::load after the module, for the boot of
+# dl_init: the version, and more for Math::BigInt::FastCalc, which croaks
+# without its base length. Until the program is compiled. Also for B::CC.
+sub wrap_xsloader {
+  return if $] < 5.015003 or $B::C::xsloader_load or !defined &XSLoader::load;
+  my $load = $B::C::xsloader_load = \&XSLoader::load;
+  no warnings 'redefine';
+  *XSLoader::load = sub {
+    $B::C::boot_args{$_[0]} = [ @_[1 .. $#_] ]
+      if @_ > 2 and !grep { !defined or ref } @_;
+    goto &$load;
+  };
+}
+
+# The compiled program gets the XSLoader::load of perl
+sub unwrap_xsloader {
+  return unless $B::C::xsloader_load;
+  no warnings 'redefine';
+  *XSLoader::load = $B::C::xsloader_load;
+  undef $B::C::xsloader_load;
 }
 
 our @ISA        = qw(Exporter);
@@ -661,7 +684,7 @@ sub XSLoader::load_file {
   print STDOUT "XSLoader::load_file(\"$module\", \"$modlibname\" @_)\n"
       if ${DynaLoader::dl_debug};
 
-  push @_, $module;
+  unshift @_, $module; # the boot args, with the ones of dl_init
   # works with static linking too
   my $boots = "$module\::bootstrap";
   goto &$boots if defined &$boots;
@@ -9321,8 +9344,16 @@ _EOT9
             }
             my $stashfile_len = length($stashfile);
             $stashfile =~ s/(\\[^nrftacx"' ])/\\$1/g; # windows paths: \\ => \\\\
-            printf "\tmXPUSHp(\"%s\", %d);\n", $stashfile, $stashfile_len;
+            # cperl: load_file takes no boot args. Its load finds the file
+            # via @INC then, with the args.
+            printf "\tmXPUSHp(\"%s\", %d);\n", $stashfile, $stashfile_len
+              unless $CPERL51 and $B::C::boot_args{$stashname};
 	  }
+          # The args XSLoader::load was called with at compile-time
+          foreach my $arg (@{ $B::C::boot_args{$stashname} || [] }) {
+            my ($cstr, $cur) = strlen_flags("$arg");
+            printf "\tmXPUSHp(%s, %d);\n", $cstr, $cur;
+          }
 	  print "\tPUTBACK;\n";
 	  warn "bootstrapping $stashname added to XSLoader dl_init\n" if $verbose;
 	  # XSLoader has the 2nd insanest API in whole Perl, right after make_warnings_object()
@@ -9337,8 +9368,11 @@ _EOT9
 	      svref_2object( \@{$stashname."::ISA"} ) ->save;
 	    }
 	    warn '@',$stashname,"::ISA=(",join(",",@{$stashname."::ISA"}),")\n" if $debug{gv};
-            # TODO #364: if a VERSION was provided need to add it here
-	    print qq/\tcall_pv("XSLoader::load_file", G_VOID|G_DISCARD);\n/;
+            if ($CPERL51 and $B::C::boot_args{$stashname}) {
+              print qq/\tcall_pv("XSLoader::load", G_VOID|G_DISCARD);\n/;
+            } else {
+              print qq/\tcall_pv("XSLoader::load_file", G_VOID|G_DISCARD);\n/;
+            }
 	  } else {
 	    printf qq/\tCopFILE_set(cxstack[cxstack_ix].blk_oldcop, "%s");\n/,
 	      $stashfile if $stashfile;
@@ -11406,6 +11440,7 @@ sub save_main {
   # BEGIN { $_ = 'foo' } (lib/Symbol.t). The parts of *_ are not saved,
   # and here it is not yet used by the compiler.
   my $defsv = $_;
+  unwrap_xsloader();
   # before anything saves a lexical array of the main program
   init_mainfile();
   mark_pad_lexicals(( comppadlist->ARRAY )[1]) if $CPERL52;

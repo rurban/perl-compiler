@@ -616,6 +616,10 @@
           "") or s/^abcd// in a BEGIN block, was saved with the flag
           but without the offset: the next growth of the string moved
           its start in front of the buffer.
+        * C, CC: the arguments of XSLoader::load after the module are kept
+          for the boot at startup: use Math::BigInt::FastCalc died with
+          "Usage: Math::BigInt::FastCalc::BOOT(package, version, base_len,
+          base)".
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

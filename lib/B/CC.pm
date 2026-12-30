@@ -558,6 +558,7 @@ sub init_hash {
   if ( $caller eq 'O' ) {
     require XSLoader;
     XSLoader::load('B::C'); # for r-magic only
+    B::C::wrap_xsloader();
   }
 }
 
@@ -8800,6 +8801,7 @@ sub cc_obj {
 sub cc_main {
   # as B::C::save_main: BEGIN { $_ = 'foo' }, before the compiler uses it
   my $defsv = $_;
+  B::C::unwrap_xsloader();
   B::C::init_mainfile();
   # with -m all other packages are extern
   B::C::module($module) if $module;
