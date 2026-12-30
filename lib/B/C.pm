@@ -11502,7 +11502,6 @@ sub fixup_ppaddr {
 # save %SIG ( in case it was set in a BEGIN block )
 sub save_sig {
   # local $SIG{__WARN__} = shift;
-  $init->no_split;
   my @save_sig;
   foreach my $k ( sort keys %SIG ) {
     # also BEGIN { $SIG{USR2} = "IGNORE" } or the name of a handler. Not
@@ -11518,6 +11517,9 @@ sub save_sig {
     warn "no %SIG in BEGIN block\n" if $verbose;
     return;
   }
+  # after the return: without it the rest of perl_init was a single
+  # function, of 37000 lines with B::CC and Math::BigInt
+  $init->no_split;
   $init->add( "/* save %SIG */" ) if $verbose;
   warn "save %SIG\n" if $verbose;
   $init->add( "{", "\tHV* hv = get_hvs(\"main::SIG\", GV_ADD);" );
