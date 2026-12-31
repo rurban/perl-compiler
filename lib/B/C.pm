@@ -6617,6 +6617,11 @@ sub B::GV::save {
   if ($PERL522 and $fullname =~ /^POSIX::M/) {
     $savefields &= ~Save_CV;
   }
+  # The CV of a method cache entry: Kid->m in a BEGIN block caches Par::m
+  # in *Kid::m with GvCVGEN. Saved as its sub, defined &Kid::m was true.
+  if ($savefields & Save_CV and $gv->can('CVGEN') and $gv->CVGEN) {
+    $savefields &= ~Save_CV;
+  }
   if ($savefields and ($module or %extern_pkg) and $fullname =~ /^[\w:]+$/) {
     # imported subs and variables
     for ([Save_SV, '$', $gv->SV], [Save_AV, '@', $gv->AV], [Save_HV, '%', $gv->HV],
