@@ -17,6 +17,22 @@ MANIFEST. They build in `/var/tmp/bcc`. The perls are `$CPERL` and
 
 - `azb.sh <544|544b|c532|c532b|c532d> [cmd]`: rsync the repo into the build
   dir `az<name>` and make. One build dir per perl, never share a blib.
+  After a change of `Makefile.PL` remove the `Makefile` of the dir first:
+  `B::C::Config` with the gcc flags is only written by `Makefile.PL`.
+- `azc.sh [544|c532]`: the same for `az544c` and `azc532c`, with their
+  own small `t/CORE/<version>` (16 MB), for harness runs while the b dirs
+  are in use. `azlto.sh`: `544ntlto` and `c532ntlto` for the benchmarks.
+- Every run in a unit or scope with a memory limit and without swap:
+  `systemd-run --user --unit=bcc-x --collect --quiet -p MemoryMax=2G
+  -p MemorySwapMax=0 -p OOMPolicy=continue script`. `rcf.sh <544|c532>
+  <C|CC> <opt> <file>` is `rcn.sh` for the program of a file in such a
+  scope. `memct.sh <core test>`, `memcc.sh <name>`: the RSS of cc1 and as
+  every second.
+- `corpall.sh`: the blocks 109-395 with the drivers of `t/TESTS` but
+  `c.t` and `c_o3.t`; `corp2.sh`: the ones which failed there again, in
+  the c dirs. `vfix.sh`, `txrel2.sh`, `bcz.sh`: the checks of a batch,
+  all dist tests, all core tests with Bytecode. `bench2.sh`: the
+  benchmarks of the README with the LTO perls.
 - `sy.sh [dirs]`: copy `lib/B/{C,CC,Bytecode,Stackobj,Bblock}.pm` into the
   lib and blib/lib of the build dirs.
 - `rr.sh <544|c532> <opt> 'prog'` (B::C), `rc.sh` (B::CC), `rb.sh
@@ -528,6 +544,29 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       cperl). Written before each jump and at the end of a block.
 - [x] cperl: the init of a `:const` variable or field (`lib/fields`), the
       assignment to a folded `:const` lexical (`5 = 6;` in the C code).
+- [x] nbody with `-O2` was as slow as perl, 3.9s instead of 0.05s, since
+      `2602c67d` and `d435b9bc`: no array was a C array, no sub a C
+      function. The REFCNT without the BEGIN references of
+      `count_begin_refs` did not match the holders of an array, a sub
+      held by a reference in its stash was counted twice, and with the
+      sound arithmetic two values which may be integers are an SV: the
+      elements of an array with a 0 among doubles, and `sqrt`. Fixed,
+      `t/cc_bench.t` checks the `-Dy` comments of the seven arrays and
+      three subs.
+- [x] spectral-norm with `-O2`, 2.5s instead of 0.27s: `1 / $div` of two
+      integers was an SV, so `eval_A` no C function. An integer constant
+      as dividend gives a double, as `pp_divide`. Now 0.5s with the
+      non-LTO perl.
+- [ ] spectral-norm is still 2x slower than before the sound arithmetic:
+      `$sum += eval_A($i, $_) * $_[$_]` checks `$_[$_]` and `$sum` at
+      run-time (`bc_num`, `bc_multiply`, `bc_add`), they may be strings
+      or objects. `@_` holds only the doubles of `map`, but the type of
+      the elements of `@_` is not inferred through the lists.
+- [ ] The typing depends on the order of the inference: an array which
+      had only integers at its first load keeps `int` in the types of
+      that load, also when a double is stored later, and its sum is an
+      SV then (`$a[1] = $a[1] * $a[2]` with `@a = (0, 1.5, ...)` filled
+      at run-time). Sound, but slower than needed.
 
 ## Before the release
 

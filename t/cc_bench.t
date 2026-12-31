@@ -11,7 +11,7 @@ BEGIN {
   }
   require TestBC;
 }
-use Test::More tests => 4;
+use Test::More tests => 5;
 
 sub slurp {
   my $file = shift;
@@ -28,3 +28,20 @@ for my $O (qw(-O1 -O2)) {
   ctest( $O eq '-O1' ? 2 : 4, '^1\.274219991$', "CC,$O",
          "ccode_spectralnorm", $spectralnorm, "spectral-norm 100 with CC $O" );
 }
+
+# The speed of nbody with -O2: its seven arrays are C arrays of doubles and
+# its three subs C functions. With one of them missing the result is the
+# same, but 30x slower.
+my $X = $^X =~ m/\s/ ? qq{"$^X"} : $^X;
+my $Mblib = Mblib;
+my $cfile = "ccode_nbody_y.c";
+my ($result, $out, $stderr) =
+  run_cmd("$X $Mblib -MO=-qq,CC,-O2,-Dy,-o$cfile t/nbody.pl", 300);
+my $c = -e $cfile ? slurp($cfile) : '';
+my @inferred = sort $c =~ m{/\* (native array \@\w+|direct sub \w+): (?:\{[\w,]+\} => NV\[5\]|direct\d+_\w+\(\)) \*/}g;
+is( "@inferred",
+    join( " ", ( map { "direct sub $_" } qw(advance energy offset_momentum) ),
+          ( map { "native array \@$_" } qw(mass vxs vys vzs xs ys zs) ) ),
+    "nbody with CC -O2: native arrays and direct subs" )
+  or diag($stderr);
+unlink $cfile;

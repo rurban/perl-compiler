@@ -694,6 +694,21 @@
           lexical calls its set-magic. $SIG{__WARN__} = sub { } and
           $SIG{USR1} = ... installed no handler, $ENV{X} = ... did not
           reach the environment.
+        * CC -O2: nbody was 30x slower than in the README, as fast as perl:
+          none of its arrays was a C array and no sub a C function. The
+          references of the BEGIN blocks, which B::C omits from REFCNT,
+          were counted as holders of a lexical array, a reference to a sub
+          in its stash twice, the integer 0 among the doubles of an array
+          made its elements integers or doubles, and sqrt, sin, cos, exp
+          and log were integers or doubles: with the sound arithmetic of
+          1.58_04 an operation of two such values is an SV. nbody 500000
+          runs in 0.054s again. t/cc_bench.t checks its C arrays and
+          functions.
+        * CC -O2: 1 / $i with an integer constant is a double, as in perl,
+          which divides integers below 2**53 as doubles. With it eval_A of
+          spectral-norm is a C function again, 0.5s instead of 2.5s for
+          1200. Such a division by zero in a direct sub dies as in perl.
+          An array of integers and doubles holds doubles: documented.
         * perlcc: no "Subroutine &version masks new package version" with
           cperl, and no "Use of uninitialized value $B::C::REVISION" for
           perlcc --version of a build without git.
