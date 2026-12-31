@@ -437,7 +437,10 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       again via its backref magic. Passes with C -O0, -O3 and CC on
       both perls. A block is the text before its separator line in
       `t/TESTS`: `dev/blocks.pl N` prints it.
-- [ ] Run the blocks with CC and with C -O1, -O2, -O4 too: never done.
+- [ ] Run the blocks with CC and with C -O1, -O2, -O4 too: running as unit
+      `bcc-corpall` (`dev/corpall.sh`, resumable) in the b dirs, a line
+      per driver in `/var/tmp/bcc/corpall.out`. A driver of CC needs 3.5
+      hours for the 337 blocks.
 - [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
       At `2dee3188`: perl 5.44 125 pass, 161 TODO blocks fail; cperl 146
       pass, 138 fail; 39 of the TODO blocks pass now with each. 252
@@ -494,8 +497,11 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 
 ## Before the release
 
-- [ ] Rerun `t/programs.t` and `t/bytecode.t` with
-      both perls after the last batches. All 143 `t/*.t` with perl 5.44
+- [x] `t/programs.t` and `t/bytecode.t` with both perls at `a5830212`:
+      programs 124 pass and 6 TODO with 5.44, 186 and 9 with cperl;
+      bytecode 310 and 317 of 395 pass, the rest is TODO.
+- [ ] All 143 `t/*.t` with both perls and the last commit, as unit
+      `bcc-txrel` in `az544` and `azc532`. The last one, with perl 5.44
       at `b12ea035` (`dev/txrel.sh 544`): 3144 pass, 4 files failed.
       Fixed: `t/perlcc_m.t` 13 (the globs of a compiled module were
       freed once too often), `t/issue201.t` (unused `targ` of dl_init),
