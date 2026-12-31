@@ -52,7 +52,8 @@ my @pp_offsets = check_pp_offsets();
 }
 # Only for the code of B::C and B::CC, not for our XS: via B::C::Config
 my $gcc_mem_flags = "-ftrack-macro-expansion=0 --param ggc-min-expand=20"
-                  . " --param ggc-min-heapsize=131072 -fno-tree-pta";
+                  . " --param ggc-min-heapsize=131072 -fno-tree-pta"
+                  . " -Wno-address -Wno-int-in-bool-context -Wno-nonnull-compare";
 $gcc_mem_flags .= " -g1" if "$Config{optimize} $Config{ccflags}" =~ /(?:^|\s)-g(?:gdb)?[23]?(?:\s|$)/;
 $gcc_mem_flags = check_gcc_mem_flags() ? " $gcc_mem_flags" : "";
 # cygwin still has the old gdb-6 debugger which does not understand dwarf4 features from gcc-4.5
@@ -277,7 +278,11 @@ sub check_byteloader {
 # with -O2 -g needed 2.1 GB for it.
 # gcc records the place of every token of a macro expansion for its
 # diagnostics: the code has a million of them, 240 MB of line maps, and
-# cc1 needs 580 MB less without.
+# cc1 needs 580 MB less without. It also does not know anymore that code
+# comes from a macro, where it is silent about an address or a constant
+# as condition: the assert(s) of Copy with a static array warned with
+# -Wall and a DEBUGGING perl, as the assert of a nonnull argument. So
+# without these three warnings.
 # gcc collects its garbage when its heap has doubled since the last
 # collection, on a machine with more than 1 GB of RAM: with all functions
 # of the file in memory that is another 550 MB of garbage at the peak. A
