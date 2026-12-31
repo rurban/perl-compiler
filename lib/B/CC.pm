@@ -8938,6 +8938,11 @@ sub cc_main {
     B::walkoptree( $_, "save" ) for @roots;
     cc_recurse();
   }
+  # The fields, the initfields CV and the ADJUST blocks of the classes of
+  # the class feature, as save_main does it. Without them a class was
+  # incomplete: Cannot create an object of incomplete class "Foo". Their
+  # CVs are compiled, and may use more classes.
+  cc_recurse() while B::C::save_p5classes() or @cc_todo;
   if ( !defined($module) ) {
     # %INC after all subs are compiled: inc_cleanup omits the files of the
     # packages which are not saved, to require them at run-time. A package

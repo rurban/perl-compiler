@@ -648,6 +648,9 @@
           the catch block in the C code of the function, as with an eval
           block. It left the function to the run loop of the caller,
           which ran the catch block and the rest of the sub with the ops.
+        * CC: the class feature of perl 5.38. A class had no fields, no
+          ADJUST blocks and no superclass: Cannot create an object of
+          incomplete class "Foo".
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

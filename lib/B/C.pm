@@ -1082,6 +1082,7 @@ EOT
 # The superclass, initfields CV, ADJUST blocks, param map and fields of
 # the classes. A saved CV may add more classes.
 sub save_p5classes {
+  my $done = @p5classes;
   while (my $class = shift @p5classes) {
     my ($hv, $sym) = @$class;
     my $name = $hv->NAME;
@@ -1105,6 +1106,7 @@ sub save_p5classes {
                map("\t$_", @init), "}");
     $init->split;
   }
+  return $done;
 }
 
 # The struct padname_fieldinfo of a field, shared with the outer names of
