@@ -694,6 +694,9 @@
           lexical calls its set-magic. $SIG{__WARN__} = sub { } and
           $SIG{USR1} = ... installed no handler, $ENV{X} = ... did not
           reach the environment.
+        * perlcc: no "Subroutine &version masks new package version" with
+          cperl, and no "Use of uninitialized value $B::C::REVISION" for
+          perlcc --version of a build without git.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

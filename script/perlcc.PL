@@ -311,7 +311,7 @@ sub parse_argv {
 
     helpme() if opt('help'); # And exit
     if (opt('version')) {
-      die version();
+      die version_string();
     }
 
     # $Options->{Wb} .= ",-O1" if opt('O1');
@@ -1190,7 +1190,9 @@ sub spawnit {
     return (\@output, \@error, $errcode);
 }
 
-sub version {
+# Not a sub version: cperl warns "Subroutine &version masks new package
+# version" when version.pm is loaded then, also without -w.
+sub version_string {
     require B::C::Config;
     no warnings 'once';
     my $BC_VERSION = $B::C::Config::VERSION . $B::C::REVISION;
@@ -1198,7 +1200,7 @@ sub version {
 }
 
 sub helpme {
-    print version(),"\n";
+    print version_string(),"\n";
     if (opt('v')) {
 	pod2usage( -verbose => opt('v') );
     } else {

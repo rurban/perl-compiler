@@ -98,8 +98,10 @@ sub write_b_c_config {
             $REV .= "-$num";
         }
         $REV .= '-g'.$sha1;
-        print PH "\$B::C::REVISION = '$REV';\n\n";
     }
+    # Also outside of git, as from the tarball: perlcc --version warned
+    # with Use of uninitialized value $B::C::REVISION
+    print PH "\$B::C::REVISION = '$REV';\n\n";
     print PH "# -fav-init optimization\n";
     print PH "\$have_independent_comalloc = $have_independent_comalloc;\n";
     print PH "\$use_declare_independent_comalloc = $use_declare_independent_comalloc;\n\n";

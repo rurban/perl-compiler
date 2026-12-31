@@ -516,8 +516,9 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       DESTROY of `$h` calls a method of `$r`. Without static scalars the
       order of the destruction at the exit is the order of the arenas,
       as with perl, where it happens to fit.
-- [ ] `t/issue201.t` with cperl: "Subroutine &version masks new package
-      version" from the `version.pm` in `site_cperl`, no compiler issue.
+- [x] `t/issue201.t` with cperl: "Subroutine &version masks new package
+      version". perlcc had a sub `version`, cperl warns when `version.pm`
+      is loaded then. Renamed.
 - [x] One PP_EVAL: the macro of `cc_runtime.h` for 5.10 and later was
       overridden by the one which `output_runtime` printed.
 - [x] `PL_curcop` in a basic block within a statement, as a branch of
