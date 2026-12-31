@@ -2700,7 +2700,10 @@ sub native_functions {
       # since 5.22 a stash entry may be a reference to the sub
       if ( ref $gv and $gv->can('FLAGS') and $gv->FLAGS & SVf_ROK ) {
         my $cv = $gv->RV;
-        $ipo_holders{$$cv}{"$$stash $key"} = 1;
+        # By the reference, which holds the refcount of the sub: the gv op
+        # of a call holds the same SV, see ipo_scan. Counted twice no sub
+        # was closed, nbody was 30x slower.
+        $ipo_holders{$$cv}{$$gv} = 1;
         $add->( $cv, 1 );
         next;
       }
