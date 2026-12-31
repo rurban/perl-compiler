@@ -2246,6 +2246,14 @@ sub flow_infer {
     elsif ( grep { @$_ and !grep { $_ != FT_NUM } @$_ } @sets ) {
       flow_result( $op, FT_NUM );
     }
+    elsif ( $name eq 'divide' and $kids->[0]->name eq 'const'
+            and "@{ $sets[0] }" eq FT_INT ) {
+      # 1 / $i is always a double: pp_divide tries the integer division
+      # only with a dividend above 2**53, and flow_const has no integer
+      # constant from 1e15 on. As SV eval_A of spectral-norm was no C
+      # function, 9x slower.
+      flow_result( $op, FT_NUM ) if @{ $sets[1] };
+    }
     elsif ( !grep { !@$_ } @sets ) {    # else not yet known
       flow_result( $op, FT_ANY );
     }
@@ -4216,6 +4224,10 @@ sub direct_binop {
   if ( $name eq 'divide' ) {
     # As the inlined / of B::CC with no error for 0: the same sub called by
     # any other call has the same result. The check costs 45% with nbody.
+    # 1 / $i of two integers is checked by any other call, with the error
+    # of perl.
+    direct_die( $c, direct_iv($r) . " == 0", '"Illegal division by zero"' )
+      unless $nonzero or $l->[1] eq 'NV' or $r->[1] eq 'NV';
     return [ sprintf( "%s / %s", direct_nv($l), direct_nv($r) ), 'NV' ];
   }
   if ( $name eq 'pow' and !( $l->[1] eq 'IV' and $r->[1] eq 'IV' ) ) {
@@ -9486,7 +9498,9 @@ cases may produce different behaviour.
 C<+>, C<->, C<*>, C</>, C<%> and the numeric comparisons are computed with
 C numbers as they are, if both operands are known to be numbers: a typed
 lexical, a numeric constant or the result of such an op. For C<+>, C<->,
-C<*> and C</> one of them has to be a double, for C<%> both integers.
+C<*> and C</> one of them has to be a double, or the dividend of C</> an
+integer constant, which gives a double as in perl. For C<%> both have to
+be integers.
 Such a double which is an integer of 2**53 or more is not taken as integer.
 Any other operand is checked at run-time: plain numbers are computed in C
 as in standard perl, two integers as integer, everything else by the perl
