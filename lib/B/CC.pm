@@ -1531,7 +1531,10 @@ my %flow_result = (
 # and the comparisons, which call the perl op for a reference.
 my %flow_plain = (
   ( map { $_ => [ FT_INT, FT_NUM ] }
-      qw(negate abs int sqrt sin cos exp log pow i_pow hex oct) ),
+      qw(negate abs int pow i_pow hex oct) ),
+  # always an NV of a plain scalar: SETn in pp.c. As int or num the
+  # product of two of them was an SV, nbody's $distance ** 3.
+  ( map { $_ => [FT_NUM] } qw(sqrt sin cos exp log) ),
   ( map { $_ => [FT_BOOL] } qw(lt gt le ge eq ne i_lt i_gt i_le i_ge i_eq i_ne
                                slt sgt sle sge seq sne) ),
   ( map { $_ => [FT_INT] } qw(i_negate i_ncmp scmp) ),
