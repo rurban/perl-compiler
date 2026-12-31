@@ -284,7 +284,8 @@ L<autovivification>.
 =item B<-fno-magic>
 
 Assume certain data being optimized is never tied or is holding other magic.
-This mainly holds for arrays being optimized, but in the future hashes also.
+This holds for lexicals and for arrays being optimized. An assignment to
+any other scalar, as an element of C<%SIG> or C<%ENV>, calls its magic.
 
 =item B<-D>
 
@@ -7214,7 +7215,7 @@ sub numeric_binop {
             "sv_setiv(TOPs, %s);",
             &$operator( $use_left ? top_use_left(1) : "TOPi", $$rightruntime )
           ),
-          $opt_magic ? "SvSETMAGIC(TOPs);" : ()
+          "SvSETMAGIC(TOPs);"
         );
       }
       else {
@@ -7225,7 +7226,7 @@ sub numeric_binop {
             "sv_setnv(TOPs, %s);",
             &$operator( $use_left ? top_use_left(0) : "TOPn", $$rightruntime )
           ),
-          $opt_magic ? "SvSETMAGIC(TOPs);" : ()
+          "SvSETMAGIC(TOPs);"
         );
       }
     }
@@ -7728,7 +7729,10 @@ sub sassign {
       else {
         $store = sprintf( "sv_setsv(TOPs, %s);", $src->as_sv );
       }
-      runtime_store( $store, $opt_magic ? "SvSETMAGIC(TOPs);" : () );
+      # Always for a destination on the perl stack, also with -fno-magic:
+      # it is any scalar, as an element of %SIG or %ENV, or $0. With -O3
+      # no signal or __WARN__ handler was installed.
+      runtime_store( $store, "SvSETMAGIC(TOPs);" );
     }
     else {
       my $dst  = $stack[-1];
@@ -7760,7 +7764,7 @@ sub sassign {
     runtime_store(
       $opt_taint ? "MAYBE_TAINT_SASSIGN_SRC(src);" : "",
       "SvSetSV(dst, src);",
-      $opt_magic ? "SvSETMAGIC(dst);" : "",
+      "SvSETMAGIC(dst);",
       "SETs(dst);"
     );
   }

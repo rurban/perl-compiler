@@ -690,6 +690,10 @@
           changes the op to enterxssub for an XSUB and back, and pp_entersub
           relies on it: map { $_->() } with constant subs and closures lost
           results.
+        * CC -O3 (-fno-magic): an assignment to a scalar which is not a
+          lexical calls its set-magic. $SIG{__WARN__} = sub { } and
+          $SIG{USR1} = ... installed no handler, $ENV{X} = ... did not
+          reach the environment.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

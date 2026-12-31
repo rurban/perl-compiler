@@ -458,9 +458,10 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       pass with CC, and with 216 for perl 5. `cc_o1` with 5.44 fails the
       same. The gcc of a block has 20 minutes with CC, 371 (bigint)
       needed more than 5 at a load of 16.
-- [ ] `cc_o3` with both perls and `cc_o1` with cperl are still running in
-      `bcc-corp2`: check them against the list
-      (`/var/tmp/bcc/corp2.out`, `corp2-<perl>-<driver>.log`).
+- [x] `cc_o1` with cperl fails the list too. `cc_o3` had 206, 331, 372
+      and with cperl 184 more: with `-fno-magic` of `-O3` an assignment
+      to `$SIG{...}` installed no handler. Fixed, they pass with CC -O3,
+      and block 108 (a tied lexical) of `t/cc_o3.t` is off its TODO list.
 - [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
       At `2dee3188`: perl 5.44 125 pass, 161 TODO blocks fail; cperl 146
       pass, 138 fail; 39 of the TODO blocks pass now with each. 252
