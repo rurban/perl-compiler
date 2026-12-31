@@ -1458,8 +1458,9 @@ sub todo_tests_default {
         push @todo, (12,14,38)
           if $] >= 5.021006 and $what eq 'c_o4' and !$ITHREADS;
         # The blocks of agentzh's fork, 109-395, which still fail with
-        # perl 5.44 and cperl 5.32. Only c.t and c_o3.t run them.
-        if ($what eq 'c' or $what eq 'c_o3') {
+        # perl 5.44 and cperl 5.32. c.t and c_o3.t run them as author, the
+        # others with BC_CORPUS=1: the same ones fail with -O1 and -O2.
+        {
             push @todo, (146,157,161,185,186,189..191,199,200,
                          218,220,224..226,229,236..240,242,245,246,251..254,
                          257..269,272,274..277,280..283,285,290..293,297,298,
@@ -1473,6 +1474,13 @@ sub todo_tests_default {
             # The each warning of a hash of BEGIN. They depend on the hash
             # seed, and are skipped when perl itself does not warn.
             push @todo, (382,384);
+            # -O4, static padlists and no cops: "very unsafe, rarely works".
+            # Most of these crash, as with a string eval.
+            push @todo, (115,133,134,137,139,141,142,144,145,153,167,173..178,
+                         181,184,188,234,288,359),
+                        $CPERL ? (136,158,160,162..164,168,196,271)
+                               : (110,112,127,128,180,198,331,362)
+              if $what eq 'c_o4';
         }
     } elsif ($what =~ /^cc/) {
 	push @todo, (22,41,45,103) if $] < 5.007; #regressions

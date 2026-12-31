@@ -445,10 +445,18 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       again via its backref magic. Passes with C -O0, -O3 and CC on
       both perls. A block is the text before its separator line in
       `t/TESTS`: `dev/blocks.pl N` prints it.
-- [ ] Run the blocks with CC and with C -O1, -O2, -O4 too: running as unit
-      `bcc-corpall` (`dev/corpall.sh`, resumable) in the b dirs, a line
-      per driver in `/var/tmp/bcc/corpall.out`. A driver of CC needs 3.5
-      hours for the 337 blocks.
+- [x] The blocks with C -O1, -O2, -O4 (`BC_CORPUS=1 t/c_o1.t` ...): the
+      same ones fail with -O1 and -O2 as with -O0, they share its TODO
+      list. -O4 has 31 more with perl 5.44 and 32 with cperl, mostly
+      crashes with its static padlists, as with a string eval: "very
+      unsafe, rarely works". `c_o1` with cperl was not run.
+- [ ] The blocks with CC: the first run (`dev/corpall.sh`, a line per
+      driver in `/var/tmp/bcc/corpall.out`, 3.5 hours for a driver of CC)
+      had 160 failures of 395 with perl 5.44 and 130 with cperl for
+      `t/cc.t`, about the same with `cc_o1` and `cc_o3`. The 14 which fail
+      with CC only are fixed. `dev/corp2.sh` runs the failed ones again
+      with the fixes, as unit `bcc-corp2` into `/var/tmp/bcc/corp2.out`:
+      then the TODO lists for `cc`.
 - [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
       At `2dee3188`: perl 5.44 125 pass, 161 TODO blocks fail; cperl 146
       pass, 138 fail; 39 of the TODO blocks pass now with each. 252
