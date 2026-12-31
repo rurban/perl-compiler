@@ -9021,6 +9021,13 @@ sub cc_main {
     output_main_rest();
     output_main();
   }
+  # The C file is complete, as in B::C: the output of the compiling perl
+  # thereafter, as of a DESTROY of an object made in a BEGIN block, was
+  # appended to it.
+  if ( defined $B::C::REALSTDOUT ) {
+    close STDOUT;
+    open( STDOUT, ">&", $B::C::REALSTDOUT );
+  }
   if ( $debug{timings} ) {
     warn sprintf( "Done at %s\n", timing_info );
   }
@@ -9074,7 +9081,8 @@ OPTION:
     }
     elsif ( $opt eq "o" ) {
       $arg ||= shift @options;
-      open( STDOUT, ">$arg" ) or return "open '>$arg': $!\n";
+      open( $B::C::REALSTDOUT, ">&", \*STDOUT ) unless defined $B::C::REALSTDOUT;
+      open( STDOUT, ">", $arg ) or return "open '>$arg': $!\n";
     }
     elsif ( $opt eq "c" ) {
       $check       = 1;
