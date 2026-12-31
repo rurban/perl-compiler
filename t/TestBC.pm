@@ -997,7 +997,9 @@ sub run_cc_test {
             $cmdline = "$Config{ld} $Config{optimize} $linkargs -out:$exe $obj[0] $command";
         }
 	diag ($cmdline) if $ENV{TEST_VERBOSE} and $ENV{TEST_VERBOSE} == 2;
-        run_cmd($cmdline, 300);
+        # B::CC with Test::More or Math::BigInt is 20 MB of C code, 3
+        # minutes of gcc on an idle machine (blocks 167 and 371)
+        run_cmd($cmdline, $fnbackend =~ /^cc/ ? 1200 : 300);
         unless (-e $exe) {
             if ($ENV{PERL_CORE}) {
                 if ($^O =~ /^(MSWin32|hpux)/) {
@@ -1432,6 +1434,44 @@ sub ccompileok {
     }
 }
 
+# The blocks of agentzh's fork, 109-395, which still fail with perl 5.44
+# and cperl 5.32. c.t and c_o3.t run them as author, the other drivers of
+# B::C and B::CC with BC_CORPUS=1. The same ones fail with all levels of
+# B::C but -O4.
+sub corpus_todo {
+    my $what  = shift;
+    my $CPERL = $Config{usecperl};
+    my @todo = (146,157,161,185,186,189..191,199,200,
+                218,220,224..226,229,236..240,242,245,246,251..254,
+                257..269,272,274..277,280..283,285,290..293,297,298,
+                300,302,303,305,310..314,316,317,321..330,332..347,
+                349..355,357,360,361,363,367,369,370,373..375,
+                378..381,383,385..391,393..395);
+    push @todo, $CPERL
+      ? (216)
+      : (193,195,248,271,273,278,284,286,287,294..296,299,304,
+         306,307,309,315,319,320);
+    # The each warning of a hash of BEGIN. They depend on the hash
+    # seed, and are skipped when perl itself does not warn.
+    push @todo, (382,384);
+    # -O4, static padlists and no cops: "very unsafe, rarely works".
+    # Most of these crash, as with a string eval.
+    push @todo, (115,133,134,137,139,141,142,144,145,153,167,173..178,
+                 181,184,188,234,288,359),
+                $CPERL ? (136,158,160,162..164,168,196,271)
+                       : (110,112,127,128,180,198,331,362)
+      if $what eq 'c_o4';
+    if ($what =~ /^cc/) {
+        # B::CC saves a glob with all its slots, where B::C defers some
+        # to run-time: these pass. And the order of the DESTROY of two
+        # global objects at the exit is the one of the arenas (216).
+        my %pass = map { $_ => 1 } (242,322,325,327,337,338,339);
+        @todo = grep { !$pass{$_} } @todo;
+        push @todo, 216 unless $CPERL;
+    }
+    return @todo;
+}
+
 sub todo_tests_default {
     my $what = shift;
     my $DEBUGGING = ($Config{ccflags} =~ m/-DDEBUGGING/);
@@ -1457,32 +1497,9 @@ sub todo_tests_default {
         push @todo, (8,18,19,25,26,28)  if $what eq 'c_o4' and !$ITHREADS;
         push @todo, (12,14,38)
           if $] >= 5.021006 and $what eq 'c_o4' and !$ITHREADS;
-        # The blocks of agentzh's fork, 109-395, which still fail with
-        # perl 5.44 and cperl 5.32. c.t and c_o3.t run them as author, the
-        # others with BC_CORPUS=1: the same ones fail with -O1 and -O2.
-        {
-            push @todo, (146,157,161,185,186,189..191,199,200,
-                         218,220,224..226,229,236..240,242,245,246,251..254,
-                         257..269,272,274..277,280..283,285,290..293,297,298,
-                         300,302,303,305,310..314,316,317,321..330,332..347,
-                         349..355,357,360,361,363,367,369,370,373..375,
-                         378..381,383,385..391,393..395);
-            push @todo, $CPERL
-              ? (216)
-              : (193,195,248,271,273,278,284,286,287,294..296,299,304,
-                 306,307,309,315,319,320);
-            # The each warning of a hash of BEGIN. They depend on the hash
-            # seed, and are skipped when perl itself does not warn.
-            push @todo, (382,384);
-            # -O4, static padlists and no cops: "very unsafe, rarely works".
-            # Most of these crash, as with a string eval.
-            push @todo, (115,133,134,137,139,141,142,144,145,153,167,173..178,
-                         181,184,188,234,288,359),
-                        $CPERL ? (136,158,160,162..164,168,196,271)
-                               : (110,112,127,128,180,198,331,362)
-              if $what eq 'c_o4';
-        }
+        push @todo, corpus_todo($what);
     } elsif ($what =~ /^cc/) {
+        push @todo, corpus_todo($what);
 	push @todo, (22,41,45,103) if $] < 5.007; #regressions
 	push @todo, (104,105) if $] < 5.007; # leaveloop, no cxstack
         push @todo, (42,43)   if $] > 5.008 and $] <= 5.008005 and !$ITHREADS;
