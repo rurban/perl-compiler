@@ -433,9 +433,32 @@ bl_cvgv_weak(pTHX_ CV *cv, GV *gv) {
         (SvANY((CV*)bstate->u.bs_sv))->xcv_gv_u.xcv_gv = (GV*)arg;      \
         bl_cvgv_weak(aTHX_ (CV*)bstate->u.bs_sv, (GV*)arg);             \
     } STMT_END
+/* The alias of an XSUB, *alias = \&POSIX::ceil, is saved as a stub with the
+   glob of the XSUB, which pp_entersub calls. When its module is loaded
+   already the glob gets the XSUB itself, as the program had it: with the
+   stub defined &alias was false. */
+PERL_STATIC_INLINE CV *
+bl_xsub_alias(pTHX_ CV *cv, GV *gv) {
+    GV *xgv;
+    /* the stub has CVf_ISXSUB of the XSUB, but no function. A blessed sub,
+       bless \&alias, "Obj", stays the stub, which is the object. */
+    if (!cv || SvTYPE((SV*)cv) != SVt_PVCV || SvOBJECT((SV*)cv) || SvMAGICAL((SV*)cv)
+        || (CvISXSUB(cv) ? CvXSUB(cv) != NULL : CvROOT(cv) != NULL))
+        return cv;
+# ifdef CvNAMED
+    if (CvNAMED(cv))
+        return cv;
+# endif
+    xgv = SvANY(cv)->xcv_gv_u.xcv_gv;
+    if (!xgv || xgv == gv || SvTYPE((SV*)xgv) != SVt_PVGV || !isGV_with_GP(xgv)
+        || !GvGP(xgv) || !GvCV(xgv) || GvCV(xgv) == cv || !CvISXSUB(GvCV(xgv)))
+        return cv;
+    return (CV*)SvREFCNT_inc_simple_NN((SV*)GvCV(xgv));
+}
 # define BSET_gp_cv(sv, arg)	STMT_START {                          \
-        GvCV_set(bstate->u.bs_sv, (CV*)arg);                            \
-        bl_cvgv_weak(aTHX_ (CV*)arg, (GV*)bstate->u.bs_sv);             \
+        CV * const bl_cv = bl_xsub_alias(aTHX_ (CV*)arg, (GV*)bstate->u.bs_sv); \
+        GvCV_set(bstate->u.bs_sv, bl_cv);                               \
+        bl_cvgv_weak(aTHX_ bl_cv, (GV*)bstate->u.bs_sv);                \
     } STMT_END
 # define BSET_gp_form(sv, arg)	STMT_START {                          \
         GvFORM((GV*)bstate->u.bs_sv) = (CV*)arg;                        \

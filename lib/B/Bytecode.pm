@@ -1537,16 +1537,26 @@ sub B::GV::desired {
   $files{ $gv->FILE } && $gv->LINE
     || ${ $cv   = $gv->CV }   && $files{ $cv->FILE }
     || ${ $form = $gv->FORM } && $files{ $form->FILE }
-    || vars_glob($gv);
+    || program_glob($gv);
 }
 
 # use vars qw($x @y); the glob is made by vars.pm, not in a file of the
 # program. But in a package of it, with the values of a BEGIN block.
-sub vars_glob {
+# Or by a string eval: BEGIN { eval 'class C :isa(A) {' } class C :isa(B) { }
+# made @C::ISA in the eval, which fails. The class had no @ISA when loaded:
+# Cannot invoke a method of "B" on an instance of "C" (class/gh22169.t).
+sub program_glob {
   my $gv = shift;
-  return 0 unless $gv->FILE =~ m{(?:^|/)vars\.pm\z};
+  return 0 unless $gv->FILE =~ m{(?:^|/)vars\.pm\z|^\(eval \d+\)\z};
   my $stash = $gv->STASH;
   return 0 unless ref($stash) eq 'B::HV' and $stash->NAME;
+  # Not the alias of another glob, which a module made by an eval and
+  # makes again when it is loaded, as *main::ORS = *\ of English: with
+  # its slots saved $\ was a plain scalar (lib/English.t).
+  if ( $gv->can('EGV') ) {
+    my $egv = $gv->EGV;
+    return 0 if $$egv and $$egv != $$gv;
+  }
   ( my $file = $stash->NAME . ".pm" ) =~ s{::}{/}g;
   return $INC{$file} ? 0 : 1;
 }

@@ -651,6 +651,13 @@
         * CC: the class feature of perl 5.38. A class had no fields, no
           ADJUST blocks and no superclass: Cannot create an object of
           incomplete class "Foo".
+        * Bytecode: a glob of a package of the program which a string
+          eval made in a BEGIN block is saved with its values, as @C::ISA
+          of a class whose first definition failed in an eval.
+        * ByteLoader: the alias of an XSUB, *alias = \&POSIX::floor in a
+          BEGIN block, is the XSUB itself when its module is loaded, not
+          a stub for the call: defined &alias was false, and cperl with
+          DEBUGGING failed the assertion CvXSUB(cv) in pp_enterxssub.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
