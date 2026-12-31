@@ -5529,7 +5529,13 @@ sub doop {
   # to the iter of its loop type, e.g. iter_lazyiv with for (1 .. $n).
   # The generic pp_iter panics then.
   # A custom op, as the Dump of Devel::Peek, has no Perl_pp_ function.
-  if ( ( $ppname eq 'pp_iter' and ref($op) eq 'B::LOGOP' ) or $op->type == $OP_CUSTOM ) {
+  # cperl also specializes an entersub which calls an XSUB to enterxssub,
+  # and back with a perl sub: pp_entersub then expects that pp_enterxssub
+  # has taken the mark and the sub from the stack, and puts them back.
+  # Called directly with the changed op the results of the sub were lost:
+  # map { $_->() } with constant subs and closures (block 250).
+  if ( ( $ppname eq 'pp_iter' and ref($op) eq 'B::LOGOP' ) or $op->type == $OP_CUSTOM
+       or ( $Config{usecperl} and $ppname =~ /^pp_enter(?:xs)?sub\z/ ) ) {
     runtime("PUTBACK; PL_op = PL_op->op_ppaddr(aTHX); SPAGAIN;");
     $know_op = 1;
     return $sym;
