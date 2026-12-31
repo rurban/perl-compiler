@@ -381,6 +381,10 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 - [x] `re/qr_gc`: the compiler made a Regexp object with every sub, which
       a `Regexp::DESTROY` of the program counted.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
+- [x] The 12 tests of `t/class` are linked into the three COMPILED dirs,
+      552 tests each now: 12 pass with C -O3, CC -O2 and Bytecode. They
+      found incomplete classes with CC and a lost `@ISA` with Bytecode
+      (`class/gh22169`).
 - [x] Full run of `CC-COMPILED` with `f203c2fa`
       (`/var/tmp/bcc/coreCC544g/sum.txt`): all 540 as `known_errors.txt`
       has them, 24 COMPAT, `re/overload` and `re/pat_advanced`.
