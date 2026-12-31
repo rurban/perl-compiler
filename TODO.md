@@ -381,6 +381,9 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 - [x] `re/qr_gc`: the compiler made a Regexp object with every sub, which
       a `Regexp::DESTROY` of the program counted.
 - [ ] `re/overload` 86 and `re/pat_advanced` 800, 801: as with cperl.
+- [x] Full run of `CC-COMPILED` with `f203c2fa`
+      (`/var/tmp/bcc/coreCC544g/sum.txt`): all 540 as `known_errors.txt`
+      has them, 24 COMPAT, `re/overload` and `re/pat_advanced`.
 - [x] Full run of `CC-COMPILED` with `e407189d`: 536 of 540 with the
       harness, `known_errors.txt` has 24 COMPAT and 2 known errors,
       `re/overload` and `re/pat_advanced`. `lib/overload` (the in-memory
@@ -410,7 +413,7 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       At `570ff169` (tied arrays, OOK strings and XSLoader args of
       BEGIN): C -O0 fails 151 with perl 5.44 and 130 with cperl, -O3 154
       and 132; 131, 132, 247, 358, 368 and 167 (cperl -O3) are off the
-      TODO lists.
+      TODO lists. 205 since the fix for the weak reference to an lvalue.
 - [x] Compile-time memory of CC: cc1 needed 2.1 GB and the assembler
       1 GB for `use Math::BigInt` with CC -O2 (block 132, 21 MB of C).
       It is the volume: a million macro expansions with their places,
@@ -428,11 +431,12 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       program are in memory at once, 800 MB to 1 GB of cc1 for 15 to
       20 MB of C. Only several C files would change that (extern data,
       one file per package). clang is not measured.
-- [ ] Block 205 (a weak reference to a substr lvalue of BEGIN) lets
-      B::C itself grow without end on 5.44, 6.7 GB in 24 seconds until
-      "Out of memory": unnoticed since the block is TODO, killed in a
-      unit with `MemoryMax`. A block is the text before its separator
-      line in `t/TESTS`: `dev/blocks.pl N` prints it.
+- [x] Block 205 (a weak reference to a substr lvalue of BEGIN) let
+      B::C itself grow without end, 6.7 GB in 24 seconds until "Out of
+      memory": unnoticed since the block was TODO. The lvalue was saved
+      again via its backref magic. Passes with C -O0, -O3 and CC on
+      both perls. A block is the text before its separator line in
+      `t/TESTS`: `dev/blocks.pl N` prints it.
 - [ ] Run the blocks with CC and with C -O1, -O2, -O4 too: never done.
 - [x] Rerun `t/agentzh/c.t` with both perls and update `t/agentzh/TODO`.
       At `2dee3188`: perl 5.44 125 pass, 161 TODO blocks fail; cperl 146

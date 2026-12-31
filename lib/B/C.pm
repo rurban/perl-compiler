@@ -3981,6 +3981,10 @@ sub B::PVLV::save {
       $init->add( savepvn( sprintf( "xpvlv_list[%d].xpv_pv", $xpvlvsect->index ), $pv, $cur ) );
     }
   }
+  # Before its target and its magic: the backref magic of a weak reference
+  # to it, \substr($s,1,2) weakened in BEGIN, leads back to it via the
+  # reference. Saved again and again until B::C was out of memory.
+  $sym = savesym( $sv, "&".$s );
   # The target of \substr, \vec or \pos made at compile-time. Not with the
   # element of a tied aggregate, whose target is no SV.
   if ( $PERL514 and $sv->TYPE !~ /^[tT]$/ ) {
@@ -3991,7 +3995,7 @@ sub B::PVLV::save {
     }
   }
   $sv->save_magic($fullname);
-  savesym( $sv, "&".$s );
+  return $sym;
 }
 
 sub B::PVIV::save {

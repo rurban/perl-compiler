@@ -640,6 +640,10 @@
           - C, CC: perl_init was not split anymore into functions of 10000
             lines after the check for a %SIG entry of BEGIN, when there was
             none: the rest was a single function, of 37000 lines here.
+        * C, CC: a weak reference to a substr, vec or pos lvalue made in a
+          BEGIN block, $x = \substr($s,1,2); weaken($w = $x), let the
+          compiler save the lvalue again and again via its backref magic,
+          until it was out of memory.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
