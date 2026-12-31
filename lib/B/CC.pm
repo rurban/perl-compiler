@@ -2070,9 +2070,18 @@ sub flow_native_op {
     }
     my $users = $flow_native_users{ $n->{sym} } ||= [];
     push @$users, $op unless grep { $$_ == $$op } @$users;
+    # An array of integers and numbers is a C array of NV: its integers
+    # are doubles when they are read, and $xs[$i] - $xs[$j] is a double.
+    # As two values which may be integers it is an SV, with the overflow
+    # check of perl: nbody, whose arrays have a 0 among doubles, was 30x
+    # slower.
+    my @members = $n->{elem}->members;
+    @members = map { $_ == FT_INT ? FT_NUM : $_ } @members
+      if grep( { $_ == FT_NUM } @members )
+      and !grep( { $_ != FT_INT and $_ != FT_NUM } @members );
     # outside of the array, and between its elements, it is undef
     flow_member( flow_ts($op), $_ )
-      for $n->{elem}->members,
+      for @members,
       ( $r->{lvalue} || ( $r->{proven} && !$n->{holes} ) ? () : FT_UNDEF );
   }
   elsif ( $role eq 'len' or $role eq 'count' ) {
@@ -2582,6 +2591,11 @@ sub argument, by a reference or a loop alias.
 C<int> and C<num>. The element type set is shared by all functions. The
 values loaded from it have its types. The functions are inferred until no
 element type set changes anymore.
+
+The integers of an array of C<int> and C<num> are doubles, as with a
+lexical typed C<num>: they are computed as doubles, and such a result
+stringifies in exponent notation from 1e15 on, and loses its precision
+above 2**53.
 
 =back
 
