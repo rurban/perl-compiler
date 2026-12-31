@@ -533,13 +533,16 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 - [x] `t/programs.t` and `t/bytecode.t` with both perls at `a5830212`:
       programs 124 pass and 6 TODO with 5.44, 186 and 9 with cperl;
       bytecode 310 and 317 of 395 pass, the rest is TODO.
-- [ ] All 143 `t/*.t` with both perls and the last commit, as unit
-      `bcc-txrel` in `az544` and `azc532`. The last one, with perl 5.44
-      at `b12ea035` (`dev/txrel.sh 544`): 3144 pass, 4 files failed.
-      Fixed: `t/perlcc_m.t` 13 (the globs of a compiled module were
-      freed once too often), `t/issue201.t` (unused `targ` of dl_init),
-      `t/manifest.t` (order). `t/modules.t` timed out for Pod::Usage,
-      Pod::Simple and Pod::Perldoc at a load of 6: rerun it alone.
+- [x] All 143 `t/*.t` with both perls at `3afb9563`
+      (`dev/txrel2.sh`, `/var/tmp/bcc/txrel-544.sum` and
+      `txrel-c532.sum`), with the 395 blocks for `t/c.t` and
+      `t/c_o3.t`, in a unit with `MemoryMax=3G` at a load of 15: perl
+      5.44 3809 pass, cperl 3833. `t/modules.t` and `t/issue206.t` pass
+      with both. Failed: `t/manifest.t` in a build dir with an empty
+      `.git` (passes in the repo), with cperl `t/issue201.t` (the
+      warning of its `version.pm`) and block 167 of `t/c_o3.t`, a gcc
+      timeout after 300s, now 1200s.
+- [ ] Before the release once more, with the commits since.
 - [ ] Benchmarks with the LTO perls, at a load below 2. Check that the
       FREETMPS, division and modulo changes of CC cost nothing measurable.
 - [ ] README: report the benchmarks. Tables without the `-nt-lto` suffix,
