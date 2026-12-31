@@ -1363,8 +1363,13 @@ sub save_pv_or_rv {
     # a writable string may not be static: s///, tr, chop, chomp, vec and
     # substr as lvalue write into the buffer without any check for
     # SvLEN 0, into read-only memory. our $s; BEGIN { $s = "abc" } chop $s;
+    # Also a string which is not COW, as after $t = "e_"; $t .= "f", with
+    # -fconst-strings and without -fcow, as B::CC has it: $t =~ s/_//
+    # crashed in the memmove of pp_subst. That one with any perl: it has no
+    # COW flag which would copy it first.
     $static = 0
-      if $static and $] >= 5.035004 and $iscow and !( $flags & SVf_READONLY ) and !$shared_hek;
+      if $static and !( $flags & SVf_READONLY ) and !$shared_hek
+         and ( $] >= 5.035004 or !$iscow );
     $static = 0 if $static and $] > 5.017 and ref($sv) eq 'B::PVMG'; # 242: e.g. $1
     $static = 0 if $static and $B::C::const_strings and $fullname and
       ($fullname =~ /^warnings::(Dead)?Bits/ or $fullname =~ /::AUTOLOAD$/);
