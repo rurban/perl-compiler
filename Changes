@@ -644,6 +644,10 @@
           BEGIN block, $x = \substr($s,1,2); weaken($w = $x), let the
           compiler save the lvalue again and again via its backref magic,
           until it was out of memory.
+        * CC: try/catch is compiled. A die in the try block continues at
+          the catch block in the C code of the function, as with an eval
+          block. It left the function to the run loop of the caller,
+          which ran the catch block and the rest of the sub with the ops.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

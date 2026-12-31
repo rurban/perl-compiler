@@ -476,9 +476,12 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       backend. The layers of `use open ':std'` are lost, and
       `IoLINES_LEFT` is the page length: the compiled program writes no
       top-of-form format. perlcc and the core tests compile without.
-- [ ] try/catch is not compiled: a die caught by a `catch` continues the
-      rest of the function in the run loop, with the static ops. Works,
-      but slowly. As `entertry` with its own JMPENV.
+- [x] try/catch is compiled, as `entertry` with its own JMPENV: a die
+      caught by a `catch` continued the rest of the function in the run
+      loop, with the static ops. 2e6 calls of a sub with a try block
+      which dies every second time: 1.05s, before 1.10s (perl 1.32s),
+      the die itself is the cost. `finally` and `defer` blocks still run
+      with their ops, from the savestack.
 - [x] One PP_EVAL: the macro of `cc_runtime.h` for 5.10 and later was
       overridden by the one which `output_runtime` printed.
 - [x] `PL_curcop` in a basic block within a statement, as a branch of

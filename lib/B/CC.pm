@@ -8113,6 +8113,49 @@ sub pp_leavetry {
   return $op->next;
 }
 
+# try/catch, since 5.34. As an eval block, with a JMPENV of the function:
+# the die of the try block continues at the catch op, the retop of its
+# context, in this function. Without it the die left the function to the
+# run loop of the caller, which ran the catch block and the rest of the
+# sub with the ops.
+sub pp_entertrycatch {
+  my $op = shift;
+  $curcop->write_back;
+  write_back_lexicals( REGISTER | TEMPORARY );
+  write_back_stack();
+  # no docatch, see pp_entertry
+  runtime("{ const bool cc_mustcatch = CATCH_GET; CATCH_SET(FALSE);");
+  doop($op);
+  runtime("CATCH_SET(cc_mustcatch); }");
+  $entertry_defined = 1;
+  my $catch = $op->other;
+  my $env = sprintf( "jmpenv_%x", $$op );
+  declare( "JMPENV", $env );
+  invalidate_lexicals( REGISTER | TEMPORARY );
+  # the catch block finds the lexicals in the pad
+  save_or_restore_lexical_state($$catch);
+  runtime( "#define cur_env $env",
+           sprintf( "PP_ENTERTRY(%s);", label($catch) ),
+           "#undef cur_env" );
+  push @bblock_todo, $catch;
+  return $op->next;
+}
+
+# The end of the try block without a die
+sub pp_poptry {
+  my $op = shift;
+  default_pp($op);
+  runtime("PP_LEAVETRY;");
+  return $op->next;
+}
+
+# Sets the variable of catch and returns its op_other, the catch block
+sub pp_catch {
+  my $op = shift;
+  default_pp($op);
+  return $op->other;
+}
+
 # coverage: ny
 sub pp_grepstart {
   my $op = shift;
