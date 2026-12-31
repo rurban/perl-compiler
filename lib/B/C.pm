@@ -8755,8 +8755,31 @@ my_curse( pTHX_ SV* const sv ) {
     do {
         stash = SvSTASH(sv);
         assert(SvTYPE(stash) == SVt_PVHV);
+        /* not HvNAME: gcc -Waddress warns for the address of hek_key
+           without -ftrack-macro-expansion */
+#ifdef HvNAME_HEK
+	if (HvNAME_HEK(stash)) {
+#else
 	if (HvNAME(stash)) {
+#endif
 	    CV* destructor = NULL;
+#if PERL_VERSION >= 24
+            /* The DESTROY cache of the class is in its mro_meta since 5.24,
+               as in curse of sv.c. With the generation only, and the sub in
+               SvSTASH of the stash as before, perl took the cache as "no
+               DESTROY": after the first object destroyed here, a static
+               one, no other object of its class was destroyed anymore. */
+            struct mro_meta * const meta = HvMROMETA(stash);
+            if (meta->destroy_gen && meta->destroy_gen == PL_sub_generation) {
+                destructor = meta->destroy;
+            } else {
+                GV * const gv = gv_fetchmeth_autoload(stash, "DESTROY", 7, 0);
+                if (gv)
+                    destructor = GvCV(gv);
+                meta->destroy_gen = PL_sub_generation;
+                meta->destroy = destructor;
+            }
+#else
 	    if (!SvOBJECT(stash)) destructor = (CV *)SvSTASH(stash);
 	    if (!destructor
 #if (PERL_VERSION > 18) || (PERL_VERSION == 18 && PERL_SUBVERSION > 1)
@@ -8775,6 +8798,7 @@ my_curse( pTHX_ SV* const sv ) {
                     }
 		}
 	    }
+#endif
 	    assert(!destructor || destructor == ((CV *)0)+1
 		   || SvTYPE(destructor) == SVt_PVCV);
 	    if (destructor && destructor != ((CV *)0)+1
@@ -8919,10 +8943,12 @@ _EOT8
 
     /* B::C -O3 specific: first curse (i.e. call DESTROY) all our static SVs */
     if (PL_sv_objcount) {
-        int i = 1;
+        /* The last ones first: an object which was made later may use an
+           earlier one in its DESTROY, not the other way round. */
+        int i = (int)SvREFCNT(&sv_list[0]) - 1;
         DEBUG_D(PerlIO_printf(Perl_debug_log, "\nCursing named global static sv_arena:\n"));
         PL_in_clean_all = 1;
-        for (; i < SvREFCNT(&sv_list[0]); i++) {
+        for (; i > 0; i--) {
             SV *sv = &sv_list[i];
             if (SvREFCNT(sv)) {
 #if PERL_VERSION > 11
@@ -8931,6 +8957,15 @@ _EOT8
                 if (SvTYPE(sv) == SVt_RV)
 #endif
                     sv = SvRV(sv);
+#if (!defined(WIN32) && !defined(BC_HIDDEN_SYMS)) || (defined(USE_CPERL) && PERL_VERSION >= 24)
+                /* Only a static object is cursed here, without its
+                   references, as it may not be freed. An object made at
+                   run-time is left to sv_clean_objs below, which drops the
+                   references first: our $h = Holder->new($r) calls a method
+                   of $r in its DESTROY, which was no object anymore. */
+                if (sv && (sv < &sv_list[0] || sv >= &sv_list[SvREFCNT(&sv_list[0])]))
+                    continue;
+#endif
                 if (sv && SvOBJECT(sv) && SvTYPE(sv) >= SVt_PVMG && SvSTASH(sv)
                     && SvTYPE(sv) != SVt_PVCV && SvTYPE(sv) != SVt_PVIO
                     && PL_defstash /* Still have a symbol table? */
