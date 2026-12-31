@@ -658,6 +658,38 @@
           BEGIN block, is the XSUB itself when its module is loaded, not
           a stub for the call: defined &alias was false, and cperl with
           DEBUGGING failed the assertion CvXSUB(cv) in pp_enterxssub.
+        * C, CC: a writable string is never saved with a static buffer. With
+          -fconst-strings and without -fcow, as B::CC has it, a string of
+          BEGIN which is not COW, $t = "e_"; $t .= "f", was: $t =~ s/_//
+          crashed in the memmove of pp_subst.
+        * CC: goto &xsub in a sub called from C, as a __WARN__ handler,
+          returns: the function continued after the goto and left the sub
+          once more (SEGV).
+        * CC: a constant which is a reference is taken as number at
+          run-time: with use bigint $r->[1] was the element 0.
+        * C, CC: the sub in the method cache of a glob, from Kid->m in a
+          BEGIN block, is not saved as the sub of the glob: defined
+          &Kid::m was true.
+        * C, CC: use constant R => \"7" did not compile, Can't locate
+          object method "IVX" via package "B::PV".
+        * C: no warning of gcc -Waddress in my_curse with the new flags.
+        * C -O3, CC (-fno-destruct): the DESTROY methods at the exit. After
+          the first object which the fast destruction destroyed itself,
+          one referenced by a static scalar as our $x, no other object of
+          its class was destroyed anymore, since perl 5.24: the DESTROY
+          cache of the class was set as before 5.24, which perl reads as
+          "no DESTROY". And such an object lost its class before the
+          objects which use it in their DESTROY: only static objects, of
+          BEGIN blocks, are destroyed there now, the last ones first.
+        * C, CC: the __DATA__ handle of a package is not closed at the exit
+          when the program tied it: its CLOSE method was called.
+        * CC: output of the compiling perl after the C file was written,
+          as of the DESTROY of an object of a BEGIN block, was appended to
+          the C file.
+        * CC with cperl: an entersub is called via its op_ppaddr. cperl
+          changes the op to enterxssub for an XSUB and back, and pp_entersub
+          relies on it: map { $_->() } with constant subs and closures lost
+          results.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme

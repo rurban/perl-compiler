@@ -414,6 +414,10 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       BEGIN): C -O0 fails 151 with perl 5.44 and 130 with cperl, -O3 154
       and 132; 131, 132, 247, 358, 368 and 167 (cperl -O3) are off the
       TODO lists. 205 since the fix for the weak reference to an lvalue.
+      After the fixes found by the first CC run of the blocks (static
+      strings, DESTROY at the exit, tied DATA, constant references): C -O0
+      fails 146 with perl 5.44 and 125 with cperl, -O3 143 and 123; 130,
+      197, 255, 256 and 216 (5.44 -O3) are off the TODO lists.
 - [x] Compile-time memory of CC: cc1 needed 2.1 GB and the assembler
       1 GB for `use Math::BigInt` with CC -O2 (block 132, 21 MB of C).
       It is the volume: a million macro expansions with their places,
@@ -485,6 +489,18 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       which dies every second time: 1.05s, before 1.10s (perl 1.32s),
       the die itself is the cost. `finally` and `defer` blocks still run
       with their ops, from the savestack.
+- [x] The first run of the blocks 109-395 with `t/cc.t` found 14 blocks
+      which fail with CC only, all fixed: the class feature (114,
+      120-124, 194, 198), a static buffer for a writable string (241,
+      243), `goto &xsub` in a `__WARN__` handler (206), a method cache
+      entry saved as sub (318), a `use bigint` constant as index (371),
+      and with cperl the entersub which cperl changed to enterxssub (250).
+- [ ] 216 with CC: `our $r = Ref->new; our $h = Holder->new($r)`, and the
+      DESTROY of `$h` calls a method of `$r`. Without static scalars the
+      order of the destruction at the exit is the order of the arenas,
+      as with perl, where it happens to fit.
+- [ ] `t/issue201.t` with cperl: "Subroutine &version masks new package
+      version" from the `version.pm` in `site_cperl`, no compiler issue.
 - [x] One PP_EVAL: the macro of `cc_runtime.h` for 5.10 and later was
       overridden by the one which `output_runtime` printed.
 - [x] `PL_curcop` in a basic block within a statement, as a branch of
