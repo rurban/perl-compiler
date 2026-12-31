@@ -4875,7 +4875,11 @@ sub native_analysis {
       my ( $pv, $outer ) = flow_padname( $names[$ix] ) or next;
       next unless $pv =~ /^@\w/;
       $native{$$av} = undef;    # seen
-      next if $av->REFCNT != ( $holders{$$av} || 0 ) or $av->MAGICAL or $av->FLAGS & SVf_READONLY;
+      # The holders include the pads of the BEGIN blocks, whose references
+      # B::C::count_begin_refs omits from REFCNT: with it no array which a
+      # BEGIN block filled was native anymore, nbody was 30x slower.
+      my $refcnt = defined &B::SV::REFCNT_all ? B::SV::REFCNT_all($av) : $av->REFCNT;
+      next if $refcnt != ( $holders{$$av} || 0 ) or $av->MAGICAL or $av->FLAGS & SVf_READONLY;
       my @elems = $av->ARRAY;
       # Empty only as lexical which is filled at run-time: of the main
       # program, or local to a sub, with a new array for each call.

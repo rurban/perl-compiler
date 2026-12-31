@@ -11448,6 +11448,9 @@ sub count_begin_refs {
   }
   return unless %begin_refs;
   my $refcnt = \&B::SV::REFCNT;
+  # with the references of the BEGIN blocks, for B::CC, which counts the
+  # pads of all subs as holders of a lexical array
+  *B::SV::REFCNT_all = $refcnt;
   no warnings 'redefine';
   *B::SV::REFCNT = sub {
     my $n = $refcnt->($_[0]);
