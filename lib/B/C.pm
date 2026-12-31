@@ -5470,7 +5470,8 @@ sub B::CV::save {
       if ((ref($sv) eq 'B::IV' or ref($sv) eq 'B::PVMG') and $sv->FLAGS & SVf_ROK) {
         my $rv = $sv->RV;
         # The remap is for the next xpvmg. Threaded PVMG::save does it by itself
-        if ($rv->FLAGS & (SVp_POK|SVf_IOK) and $rv->IVX > LOWEST_IMAGEBASE
+        # not a plain string, use constant R => \"7": B::PV has no IVX
+        if ($rv->FLAGS & (SVp_POK|SVf_IOK) and $rv->can('IVX') and $rv->IVX > LOWEST_IMAGEBASE
             and !$ITHREADS and !defined objsym($rv)) {
           patch_dlsym($rv, $fullname, $rv->IVX);
         }

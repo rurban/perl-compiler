@@ -506,7 +506,9 @@ sub B::Stackobj::Const::load_int {
     $obj->{iv} = sprintf( "SvIV(%s)", $obj->{obj}->save );
   }
   elsif ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
-    $obj->{iv} = int( $obj->{obj}->RV->PV );
+    # A reference as number at run-time: the 1 of use bigint is an object
+    # with overloading, $r->[1] took the element 0.
+    $obj->{iv} = sprintf( "SvIV(%s)", $obj->{obj}->save );
   }
   else {
     $obj->{iv} = int( $obj->{obj}->PV );
@@ -520,7 +522,7 @@ sub B::Stackobj::Const::load_double {
     $obj->{nv} = sprintf( "SvNV(%s)", $obj->{obj}->save );
   }
   elsif ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
-    $obj->{nv} = $obj->{obj}->RV->PV + 0.0;
+    $obj->{nv} = sprintf( "SvNV(%s)", $obj->{obj}->save );
   }
   else {
     $obj->{nv} = $obj->{obj}->PV + 0.0;
