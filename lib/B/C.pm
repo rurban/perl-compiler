@@ -7705,7 +7705,9 @@ sub B::IO::save_data {
     my $utf8 = $globname =~ /[\x80-\x{10ffff}]/ ? 'use utf8; ' : '';
     $init2->add_eval( sprintf '%sopen(%s, \'<:scalar\', $%s);', $utf8, $globname, $globname );
     # => eval_pv("open(main::DATA, '<:scalar', $main::DATA);",1); DATA being a ref to $data
-    $init->pre_destruct( sprintf 'eval_pv("%sclose %s;", 1);', $utf8, $globname );
+    # not a handle which the program tied: this called its CLOSE method
+    $init->pre_destruct( sprintf 'eval_pv("%sclose %s unless tied *%s;", 1);',
+                         $utf8, $globname, $globname );
     $use_xsloader = 1; # layers are not detected as XSUB CV, so force it
     require PerlIO unless $savINC{'PerlIO.pm'};
     require PerlIO::scalar unless $savINC{'PerlIO/scalar.pm'};
