@@ -7923,7 +7923,11 @@ sub pp_goto {
     goto_save_root($_) for main_root(), values %cc_roots;
   }
   my $sym = doop($op);
-  runtime("if (PL_op != ($sym)->op_next && PL_op != (OP*)0){return PL_op;}");
+  # Also with NULL: goto &xsub in a sub which was called via call_sv, as a
+  # __WARN__ handler, has called the XSUB, popped the sub and returns its
+  # retop, which is NULL. The function continued after the goto and left
+  # the sub once more (SEGV in cx_popsub).
+  runtime("if (PL_op != ($sym)->op_next) { PUTBACK; return PL_op; }");
   invalidate_lexicals() unless $skip_invalidate{$ppname};
   return $op->next;
 }
