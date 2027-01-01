@@ -572,20 +572,52 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       overflows its C function is off. The calls with unknown argument
       types are guarded the same way: `BC_PLAIN_IV`, `BC_PLAIN_NV` of the
       arguments on the stack. fib(32) 0.018s, sieve as sub 0.10s.
-- [ ] Not speculated: the integers of a function which is not a direct
-      sub, as the main program (sieve 0.30s, README 0.19s: `$k = $i + $i`
-      and `$k += $i` are checked SVs). A function has one C function for
-      its ops: the speculated one would need a second copy of the loop
-      to continue in. And `-O1` has no inference: nbody with `-O1` is as
-      slow as perl now (README 1.07s and 1.55s), every operand is
-      checked, `bc_num`.
+- [x] The integers of a function which is not a direct sub, as the main
+      program, were not speculated: sieve 0.30s, README 0.19s, `$k = $i
+      + $i` and `$k += $i` were checked SVs. Now with `-fspeculate` of
+      `-O2`: `+ - * % ++ --` of two integers are C integers with an
+      overflow check, and a lexical with only such values is in a C
+      variable (`{xint} => int, checked`). No second copy of the
+      function: each such op has both branches, and `bc_gen` of the
+      call says which one runs. With the first overflow the pending C
+      integers are stored into their SVs, which hold the values from
+      then on, and the ops are the checked ones as before
+      (`spec_binop`, `B::Stackobj::VALID_SPEC`). A speculated lexical
+      which is loaded from its SV is checked to be an IV, so the C
+      integers do not depend on the other ops. The type `xint` is the
+      `any` of a type set with a soft flag, every rule but the ones
+      for it sees `any`.
+- [ ] `bc_gen` is set for the rest of the call, in the main program for
+      the rest of the run: after one overflow all its integers are
+      checked SVs again. An integer of an unknown scalar is not
+      speculated: `$sum += $h{$k}`, `my $n = shift; $n - 1`. Unary `-`,
+      `abs` and `**` of a speculated integer are the perl ops. Nothing
+      in a function with `goto`, and in an eval block the lexicals are
+      in their SVs.
+- [ ] The sieve of the main program is still 2x slower than as sub:
+      the contexts of its loops, `my $k` and the statements are the ones
+      of perl. And `-O1` has no inference: nbody with `-O1` is as slow
+      as perl now (README 1.07s and 1.55s), every operand is checked,
+      `bc_num`.
 - [ ] The element types of a native array are shared by the sub and its
       variants: `push @a, $i * 2` in a sub is `any` for the sub itself,
       so `@a` is no C array in its direct variant either.
-- [ ] cperl: `my ($x, $y) = @_;` is a `signature` op (`/FAKE`), its
-      lexicals are no parameters for `ipo_scan`: no direct sub. And cperl
-      inlines small subs itself (`cvcheck`), which holds a reference to
-      the sub: not closed.
+- [x] cperl: `my ($x, $y) = @_;` is a `signature` op (`/FAKE`), its
+      lexicals were no parameters for `ipo_scan`: no direct sub, and
+      no inferred types in any function with a signature op, an
+      unknown op with aux. And cperl inlines small subs itself
+      (`cvcheck`), whose pad entry holds the sub: not closed. Now
+      `sig_lexicals` decodes its actions: the lexicals of a fake one
+      and of a signature with mandatory scalars only are the
+      parameters, `pp_cvcheck` takes the branch with the call if that
+      is direct.
+- [ ] cperl: a signature with a type, a default or a slurpy parameter
+      is no direct sub. The body of a sub which cperl inlined and which
+      is no direct sub runs its `aassign` as perl op.
+- [x] A die of inlined code in an eval block lost the stores into typed
+      lexicals of the block, as `eval { $i++; $x = 7 % $zero }`: found
+      with the tests of the speculated integers, as the double
+      constants which were inlined with 15 digits.
 - [ ] Native arrays: an element in a list is its value, not an alias:
       `print $a[0], f()` prints the old value, if `f` stores into
       `$a[0]`. `++` and `--` of an element of an `IV` array wrap.
@@ -632,5 +664,22 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       All rows are of `4c3ac89a`.
 - [x] README: the benchmarks, without the column of the version before
       the native arrays.
+- [x] At `d909daf2`, with the speculated integers and the cperl
+      signatures: the 41 dist tests with CC (`t/cc*.t`, the issue
+      tests with CC and more, `/var/tmp/bcc/sp2.out`) pass with both
+      perls, `t/cc_infer.t` with 30 tests. 20 core tests with CC `-O2`
+      through the harness pass with both, and the blocks 109-395 with
+      `t/cc_o3.t` are as before: perl 5.44 253 pass, 142 TODO, cperl
+      275 and 120. Only B::CC, B::Stackobj and `cc_runtime.h` changed,
+      the tests of C and Bytecode were not run again.
+- [x] Benchmarks at `d909daf2` with the LTO perls, gated at a load
+      below 3 (`/var/tmp/bcc/bench8.out`, the spectral-norm row of 5.44
+      once more in `bench9.out`: its first 0.525 was noise, the C code
+      is the same with `-fno-speculate`). The sieve of the main program
+      0.21 and 0.23 (0.30 and 0.35), 5.5x faster than perl, as sub
+      0.10. fib(32) 0.011 and 0.018, nbody 0.046 and 0.050,
+      spectral-norm 0.46 with both. 3000000 calls of `add` and `dist`
+      with `my ($x, $y) = @_;` 0.23 with cperl (perl 1.38), 0.25 with
+      5.44 (`/var/tmp/bcc/sp/sig.pl`).
 - [ ] Blog post, with the credit to Stalin for the flow analysis. A
       draft is in `/var/tmp/bcc/blog-1.58_04.md`, not in the repo.
