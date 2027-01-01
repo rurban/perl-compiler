@@ -3203,9 +3203,18 @@ sub ipo_args {
   my @args = @{ $kids->{$$op} || [] };
   @args = @{ $kids->{ ${ $args[0] } } || [] }
     if @args == 1 and $args[0]->name eq 'null';    # ex-list
-  shift @args if @args and $args[0]->name eq 'pushmark';
+  # f($x, $y, ...) has a padrange as mark, which pushes its first lexicals
+  shift @args if @args and ipo_is_mark( $args[0] );
   my $callee = pop @args;
   return ( $callee && ipo_leaf( $callee, $kids ), @args );
+}
+
+# The first op of the arguments of a call: pushmark, or a padrange for the
+# mark and the first lexicals. Their padsv ops are still kids of the list.
+sub ipo_is_mark {
+  my $op = shift;
+  return $op->name eq 'pushmark'
+    || ( $op->name eq 'padrange' and !( $op->private & OPpLVAL_INTRO ) );
 }
 
 # The name of a sub and its package, without its glob. CvGV makes the glob
@@ -3552,7 +3561,7 @@ sub ipo_analysis {
       my ( $op, $callee, $args, $lex, $mark ) = @$call;
       my $closed = $ipo{$$callee} or next;
       $ipo_call{$$op} = [ $closed, $args ];
-      $ipo_mark{$$op} = [ $mark, $op ] if $mark and $mark->name eq 'pushmark';
+      $ipo_mark{$$op} = [ $mark, $op ] if $mark and ipo_is_mark($mark);
       if ( $closed->{reads} ) {
         $ipo_arg{$$_} = 1 for @$lex;
       }
@@ -6008,6 +6017,10 @@ sub intro_lexical {
 # my ($x, $y); as statement only introduces the lexicals
 sub pp_padrange {
   my $op = shift;
+  if ( my $call = %direct_mark && $direct_mark{$$op} ) {    # the mark of f($x, $y)
+    my $next = direct_call(@$call);
+    return $next if $next;
+  }
   my $first = $op->targ;
   my @range = ( $first .. $first + ( $op->private & 0x7f ) - 1 );    # OPpPADRANGE_COUNTMASK
   my $intro = ( $op->flags & OPf_WANT ) == OPf_WANT_VOID
