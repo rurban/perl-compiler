@@ -730,6 +730,38 @@
         * perlcc: no "Subroutine &version masks new package version" with
           cperl, and no "Use of uninitialized value $B::C::REVISION" for
           perlcc --version of a build without git.
+        * CC: a double constant was inlined with 15 digits, as its string:
+          $x == 0.30000000000000004 was false for 0.1 + 0.2, and 2.5 *
+          3.141592653589793 was not the product of perl. Also with -O0.
+        * CC: a die of inlined code in an eval block or a try, as % or / by
+          zero with integers, a negative index of a native array, or of a
+          signal handler, lost the numbers which were stored into lexicals
+          in the block before: my $i = 0; eval { $i++; $x = 7 % $zero };
+          left $i as 0 with -O2. The stores into the C variables were
+          pending. In these blocks they are stored into the SVs at once.
+        * CC -O2: new -fspeculate, speculated integers. In the main program
+          and in every sub which is no C function + - * % ++ and -- of
+          two integers are C integers with an overflow check now, and a
+          lexical which only holds integers and such results stays in a C
+          variable, also across the iterations of a loop: {xint} => int,
+          checked with -Dy. Since the sound arithmetic these were checked
+          scalars, as an overflow gives a double. With the first overflow
+          the function stores its C integers into their scalars and
+          computes as perl for the rest of its call (bc_gen): each such
+          op has both branches. Not for a lexical which is tied, captured,
+          referenced or read as undef, and not in a function with goto.
+          -fno-speculate is the code as before.
+        * CC -O2: for my $i (2 .. $n) with any $n is a C loop with an
+          integer $i: with a number as one end perl takes the other end as
+          integer too. It was a loop of perl with a scalar of unknown type
+          for each $i.
+        * CC -O2, cperl: my (...) = @_; as first statement of a sub is a
+          signature op of cperl, its lexicals are the parameters of a
+          direct sub now. Every function with a signature op had no
+          inferred types at all. Also a signature with mandatory scalars
+          only, sub add($x, $y), is a C function. And the sub of a call
+          which cperl inlines itself (cvcheck) is closed: its C function
+          is called instead. add in a loop 3.2x faster.
 
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
