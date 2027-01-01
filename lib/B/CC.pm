@@ -1709,7 +1709,8 @@ my %flow_notarg = map { $_ => 1 } qw(null const hintseval padsv padav padhv pada
 my %flow_inline = map { $_ => 1 } qw(add subtract multiply divide modulo
   i_add i_subtract i_multiply i_divide i_modulo left_shift right_shift
   lt gt le ge eq ne i_lt i_gt i_le i_ge i_eq i_ne ncmp preinc);
-my %flow_unop_aux = map { $_ => 1 } qw(null multideref multiconcat argcheck multiparam);
+my %flow_unop_aux = map { $_ => 1 } qw(null multideref multiconcat argcheck multiparam
+  signature);
 # Ops with exactly one scalar value in any context
 my %flow_scalar = map { $_ => 1 } keys(%flow_result), keys(%flow_plain),
   keys(%flow_incdec), qw(const padsv gvsv sassign padsv_store aelemfast aelemfast_lex
@@ -2048,6 +2049,10 @@ sub flow_mentions {
       my $first = $o->targ;
       return 1 if $ix >= $first and $ix < $first + ( $o->private & 0x7f );
     }
+    elsif ( $o->name eq 'signature' ) {
+      my $lex = sig_lexicals( $o, $flow_curcv );
+      return 1 if !$lex or grep { defined $_->[0] and $_->[0] == $ix } @$lex;
+    }
     elsif ( ref $o eq 'B::UNOP_AUX' ) {
       return 1 if grep { !ref $_ and defined $_ and /^\d+\z/ and $_ == $ix }
         $o->aux_list($flow_curcv);
@@ -2380,6 +2385,24 @@ sub flow_infer {
     }
     flow_result( $op, FT_ANY );
   }
+  elsif ( $name eq 'signature' ) {
+    # cperl: my ($x, $y) = @_; as first statement of a sub, as the aassign
+    # above with the arguments of a closed sub. Any other lexical of a
+    # signature gets any value.
+    my $ixs   = $ipo_self && $ipo_assign{$$op} || [];
+    my %param = map { ( $ixs->[$_] => $_ ) } 0 .. $#$ixs;
+    if ( my $lex = sig_lexicals( $op, $flow_curcv ) ) {
+      foreach my $ix ( map { defined $_->[0] ? $_->[0] : () } @$lex ) {
+        my $var = flow_var($ix);
+        flow_member( $var, $_ )
+          for defined $param{$ix} ? ipo_param_types( $ipo_self, $param{$ix} ) : (FT_ANY);
+      }
+    }
+    else {
+      $flow_unknown = 1;
+    }
+    flow_member( flow_ts($op), FT_ANY );
+  }
   elsif ( $name eq 'entersub' and $ipo_call{$$op} ) {
     ipo_call( $op, @{ $ipo_call{$$op} } );
   }
@@ -2586,6 +2609,46 @@ sub flow_infer {
     }
     flow_result( $op, FT_ANY );
   }
+}
+
+# cperl: the lexicals of a signature op in the order of its parameters, as
+# [ pad index, true for a scalar which gets an argument ]. A placeholder
+# has no pad index. The items of its aux are the counts, a word of 6 bit
+# actions, and their values: the first pad index with its padintro, the
+# constant defaults, and the next word of actions. See pp_signature. In
+# list context also the counts: the mandatory parameters << 16, a bit for
+# a slurpy one, and the optional ones.
+sub sig_lexicals {
+  my ( $op, $cv ) = @_;
+  my ( $counts, $actions, @items ) = eval { $op->aux_list($cv) };
+  my ( $ix, @lex );
+  while (1) {
+    return unless defined $actions and !ref $actions and $actions =~ /^\d+\z/;
+    my $action = $actions & 0xf;
+    if ( $action == 0 ) {    # SIGNATURE_reload
+      $actions = shift @items;
+      next;
+    }
+    last if $action == 1;    # SIGNATURE_end
+    if ( $action == 2 ) {    # SIGNATURE_padintro
+      my $data = shift @items;
+      return unless defined $data and !ref $data and $data =~ /^\d+\z/;
+      $ix = $data >> 7;      # OPpPADRANGE_COUNTSHIFT
+    }
+    else {
+      shift @items if $action >= 8 and $action <= 11;    # the default iv, const, padsv or gvsv
+      if ( $actions & 0x10 ) {    # SIGNATURE_FLAG_skip
+        push @lex, [ undef, 0 ];
+      }
+      else {
+        return unless defined $ix;
+        # SIGNATURE_arg, without SIGNATURE_FLAG_ref
+        push @lex, [ $ix++, $action == 3 && !( $actions & 0x20 ) ? 1 : 0 ];
+      }
+    }
+    $actions >>= 6;    # SIGNATURE_SHIFT
+  }
+  return wantarray ? ( \@lex, $counts ) : \@lex;
 }
 
 # The ends of a range, if they are computed without any call
@@ -3338,6 +3401,13 @@ sub native_check {
         }
       }
     }
+    elsif ( $name eq 'signature' ) {    # cperl: it stores into its lexicals
+      my $lex = sig_lexicals( $op, $cv ) or return 0;
+      foreach my $ix ( map { defined $_->[0] ? $_->[0] : () } @$lex ) {
+        my $n = $cand->($ix) or next;
+        $n->{bad} ||= $name;
+      }
+    }
     elsif ( $name eq 'multideref' or $name eq 'multiparam' ) {    # pad indices in aux
       my @items = $op->aux_list($cv);
       # $a[$i], $a[$_] or $a[const]: MDEREF_AV_padav_aelem with one index
@@ -3531,7 +3601,7 @@ sub ipo_scan {
   my ( $ops, $parent, $kids ) = flow_optree($root);
   my %scan = ( calls => [], refs => {}, consts => {}, open => '',
                param => {}, assign => {}, claim => {} );
-  my ( $strict, $dynamic, $complex, @reads, @shifts, @copies ) = (1);
+  my ( $strict, $dynamic, $complex, @reads, @shifts, @copies, @sigs ) = (1);
   my $is_args = sub {    # the glob of @_
     my $sv = shift;
     return ref $sv eq 'B::GV' && $sv->NAME eq '_' && $sv->STASH->NAME eq 'main';
@@ -3634,6 +3704,19 @@ sub ipo_scan {
     elsif ( $name eq 'entereval' or $name eq 'require' or $name eq 'dofile' ) {
       $scan{open} ||= $name;
     }
+    elsif ( $name eq 'signature' ) {    # cperl
+      push @sigs, $op;
+    }
+    elsif ( $name eq 'cvcheck' ) {
+      # cperl: the sub which is inlined here, before its call. Its SV is
+      # the reference to the sub in the stash, and its pad entry holds the
+      # sub.
+      my $sv     = flow_opsv( $op, $values );
+      my $callee = $sv && ipo_cv($sv);
+      my $held   = $callee && $op->targ ? $values->[ $op->targ ] : undef;
+      $ipo_holders{$$callee}{"cvcheck $$op"} = 1
+        if ref $held and $$held == $$callee;
+    }
     elsif ( $name eq 'sort' and $op->flags & OPf_STACKED and !( $op->flags & OPf_SPECIAL ) ) {
       my $by = $kids->{$$op}->[1];    # sort $by @list
       $by &&= ipo_leaf( $by, $kids );
@@ -3650,6 +3733,35 @@ sub ipo_scan {
     }
   }
 
+  # cperl: my ($x, $y) = @_; as first statement is a signature op with
+  # OPpSIGNATURE_FAKE, which copies the arguments as the aassign below.
+  # Any other signature only with mandatory scalars without a type, as
+  # sub f($x, $y): then it also copies them, and dies with another number
+  # of arguments. Its arguments are not in @_.
+  foreach my $sig (@sigs) {
+    my ( $lex, $counts ) = sig_lexicals( $sig, $cv );
+    my $fake  = $lex && $sig->private & 2;
+    my $plain = $lex && !$fake && $counts == @$lex << 16 && !grep { !$_->[1] } @$lex;
+    if ($plain) {
+      my @names = ref $func->[2] && ${ $func->[2] } ? $func->[2]->ARRAY : ();
+      foreach my $name ( map { $names[ $_->[0] ] } @$lex ) {
+        $plain = 0
+          unless ref $name and $name->can('TYPE') and ref $name->TYPE ne 'B::HV';
+      }
+    }
+    unless ( $fake or $plain ) {
+      $complex = 1;
+      last;
+    }
+    next if @shifts;
+    my @ixs;
+    foreach my $l (@$lex) {
+      last unless $l->[1];
+      push @ixs, $l->[0];
+    }
+    $scan{assign}{$$sig} = \@ixs;
+    $scan{exact} = @ixs if $plain;
+  }
   # The reads of the arguments. @_ in scalar context is its size.
   foreach my $copy (@copies) {
     next if ( $copy->flags & OPf_WANT ) == OPf_WANT_SCALAR;
@@ -3826,7 +3938,7 @@ sub ipo_analysis {
     }
     $ipo{$$cv} = { name => $name{$$cv}, params => [], rest => 9**9**9, min => 9**9**9,
                    ret => B::CC::TypeSet->new('ret'), reads => !$scan->{complex},
-                   nparams => $nparams };
+                   nparams => $nparams, exact => $scan->{exact} };
     %ipo_param  = ( %ipo_param,  %{ $scan->{param} } );
     %ipo_assign = ( %ipo_assign, %{ $scan->{assign} } );
     %ipo_claim  = ( %ipo_claim,  %{ $scan->{claim} } );
@@ -3941,7 +4053,7 @@ sub ipo_variant {
   unless ($variant) {
     $variant = $sub->{variants}->{$sig} = {
       name => $sub->{name}, of => $sub, sig => $sig, nparams => $sub->{nparams},
-      reads => 1, rest => 9**9**9, min => 9**9**9,
+      reads => 1, rest => 9**9**9, min => 9**9**9, exact => $sub->{exact},
       params => [ map { B::CC::TypeSet->new('param') } 1 .. $sub->{nparams} ],
       ret    => B::CC::TypeSet->new('ret') };
     $variant->{ret}->insert(FT_ANY) if $sub->{failed};
@@ -4859,6 +4971,8 @@ sub direct_expr {
     my ($sig) = ipo_signature( $callee, $args );
     my $sub = defined $sig ? ipo_variant( $callee, $sig ) : undef;
     die "call of $callee->{name}\n" unless $sub and direct_candidate($sub);
+    # cperl: a signature dies with another number of arguments
+    die "call of $callee->{name}\n" if defined $sub->{exact} and @$args != $sub->{exact};
     my @values = map { direct_expr( $_, $c ) } @$args;
     my @args   = map { direct_as( $values[$_], $sub->{ptypes}->[$_] ) } 0 .. $sub->{nparams} - 1;
     $c->{deps}->{ $sub->{direct} } = $sub;
@@ -5079,7 +5193,8 @@ sub direct_stmt {
     die "state\n" if $op->private & $OPpPAD_STATE;
     direct_intro( $op->targ, $c );
   }
-  elsif ( $name eq 'aassign' and $ipo_assign{$$op} ) {    # my (...) = @_
+  elsif ( ( $name eq 'aassign' or $name eq 'signature' ) and $ipo_assign{$$op} ) {
+    # my (...) = @_, with cperl a signature op
     my $ixs = $ipo_assign{$$op};
     direct_store( direct_local( $ixs->[$_], $c ), [ "a$_", $c->{ptypes}->[$_] ], $c ) for 0 .. $#$ixs;
   }
@@ -5261,7 +5376,9 @@ sub direct_guarded {
   my @ptypes = @{ $sub->{ptypes} };
   my $spec   = $sub->{spec};
   my $gimme  = gimme($op);
-  my @guard  = ( sprintf( "sp - a_ > %d", scalar @ptypes ),
+  # at least its arguments, and the sub. With a signature of cperl no more.
+  my @guard  = ( sprintf( "sp - a_ %s %d", defined $sub->{exact} ? ( "==", @ptypes + 1 )
+                                                                 : ( ">", scalar @ptypes ) ),
                  map { sprintf( "BC_PLAIN_%s(a_[%d])", $ptypes[$_], $_ + 1 ) } 0 .. $#ptypes );
   unshift @guard, "LIKELY($sub->{direct}_ok > 0)" if $spec;
   my $call = direct_call_expr( $sub,
@@ -5303,6 +5420,7 @@ my $direct_calls = 0;
 sub direct_call {
   my ( $op, $sub, $args ) = @_;
   return if @$args < $sub->{nparams} or grep { !direct_arg( $_, 1 ) } @$args;
+  return if defined $sub->{exact} and @$args != $sub->{exact};    # it dies
   my @args = map { direct_as( direct_arg( $args->[$_] ), $sub->{ptypes}->[$_] ) }
     0 .. $sub->{nparams} - 1;
   my $call = direct_call_expr( $sub, @args );
@@ -9402,6 +9520,23 @@ sub default_pp {
     }
   }
   return $op->next;
+}
+
+# cperl: The check of a sub which is inlined here as the first branch of the
+# following ?:, with its call as the second branch. A direct call of its C
+# function is faster than the inlined ops: the check is false then. Such a
+# sub is closed, it is never redefined.
+sub pp_cvcheck {
+  my $op   = shift;
+  my $cond = $op->next;
+  my $call = $op->sibling;
+  $call = $call->sibling if $$call;
+  return default_pp($op)
+    unless $$cond and $cond->name eq 'cond_expr' and $$call and $call->name eq 'entersub';
+  my $mark = $ipo_mark{$$call};
+  return default_pp($op)
+    unless $direct_guard{$$call} or ( $mark and $direct_mark{ ${ $mark->[0] } } );
+  return $cond->next;
 }
 
 # cperl: the signature op skips the default expressions of the given args.
