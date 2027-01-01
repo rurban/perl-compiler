@@ -440,6 +440,7 @@ my $package_pv;         # sv->pv of previous op for method_named
 my %lexstate;           # state of padsvs at the start of a bblock
 my %flow_cv;            # root op of a function => its CV, for -ftype-infer
 my $flow_types;         # the inferred types of the function being compiled
+my ( $try_ops, $in_try );    # { $$op => 1 } of its eval and try blocks, see try_region
 my ( $verbose, $check );
 my ( $entertry_defined, $vivify_ref_defined );
 my ( $init_name, %debug, $strict );
@@ -991,6 +992,49 @@ sub save_or_restore_lexical_state {
       $lex->{flags} = ( $lex->{flags} & ~$valid ) | ( $old_flags & $valid );
       $lex->{flags} &= ~VALID_UNSIGNED unless $old_flags & VALID_INT;
     }
+  }
+}
+
+# The ops of the eval blocks and the try blocks of a function, and the op
+# behind each, where its die continues
+sub try_ops {
+  my $root = shift;
+  my ( %try, @behind );
+  my @todo = ( [ $root, 0 ] );
+  while ( my $todo = pop @todo ) {
+    my ( $op, $in ) = @$todo;
+    next unless ref $op and $$op;
+    if ( !$in and $op->name =~ /^leavetry/ ) {
+      $in = 1;
+      push @behind, ${ $op->next } if ${ $op->next };
+    }
+    $try{$$op} = 1 if $in;
+    if ( $op->flags & OPf_KIDS ) {
+      for ( my $kid = $op->first ; $$kid ; $kid = $kid->sibling ) {
+        push @todo, [ $kid, $in ];
+      }
+    }
+    if ( ref $op eq 'B::PMOP' ) {    # the replacement code of s///e
+      my $repl = $op->pmreplroot;
+      push @todo, [ $repl, $in ] if ref $repl and $$repl and $repl->isa('B::OP');
+    }
+  }
+  $try{$_} = 1 for @behind;
+  return \%try;
+}
+
+# After a die in an eval block or a try, also of inlined code or of a signal
+# handler, the function continues behind the block, and the C variables
+# which were set in the block are lost. So the stores into the lexicals
+# are not pending there, see B::Stackobj::in_try: my $i = 0; eval { $i++;
+# $x = 7 % $zero }; left $i as 0.
+sub try_region {
+  my ( $op, $silent ) = @_;
+  my $try = $try_ops->{$$op} ? 1 : 0;
+  return if $try == $in_try;
+  $B::Stackobj::in_try = $in_try = $try;
+  foreach my $lex ( grep { ref $_ and !( $_->{flags} & ( TEMPORARY | REGISTER ) ) } @pad ) {
+    $lex->write_back if $try and !$silent;
   }
 }
 
@@ -9065,6 +9109,7 @@ sub compile_op {
     debug sprintf( "%s [%s]\n",
       peekop($op), $op->flags & OPf_STACKED ? "OPf_STACKED" : $op->targ );
   }
+  try_region($op) if %$try_ops;
   no strict 'refs';
   # the ops which are only compiled here for a native array
   # PL_op is the inlined op before, which was written for its numeric
@@ -9083,6 +9128,7 @@ sub compile_op {
 sub compile_bblock {
   my $op = shift;
   warn "compile_bblock: ", peekop($op), "\n" if $debug{bblock};
+  try_region( $op, 1 ) if %$try_ops;
   save_or_restore_lexical_state($$op);
   write_label($op);
   $know_op = 0;
@@ -9131,6 +9177,8 @@ sub cc {
   init_pp($name);
   native_analysis() if $opt_type_infer;
   $flow_types = $opt_type_infer ? flow_analysis( $root, @padlist ) : undef;
+  $try_ops  = $$root ? try_ops($root) : {};
+  $B::Stackobj::in_try = $in_try = 0;
   load_pad(@padlist);
   %lexstate = ();
   B::Pseudoreg->new_scope;

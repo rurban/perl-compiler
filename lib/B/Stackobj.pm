@@ -67,6 +67,10 @@ sub confess {
 #
 
 my $runtime_callback = sub { confess "set_callback not yet called" };
+# Set by B::CC for the ops of an eval block or a try: a store into a lexical
+# is not pending there. A die in the block, also of inlined code, continues
+# behind it without the C variables which were set in the block.
+our $in_try;
 # Set while the left arg of += or -=, or a lexical at the join of two paths
 # is loaded: undef is 0 without a warning
 our $no_uninit;
@@ -275,6 +279,13 @@ sub set_int {
   $obj->{flags} &= ~( VALID_SV | VALID_NUM );
   $obj->{flags} |= VALID_INT | SAVE_INT;
   $obj->{flags} |= VALID_UNSIGNED if $unsigned;
+  $obj->store_in_try if $in_try;
+}
+
+sub store_in_try {
+  my $obj = shift;
+  $obj->write_back
+    if ref $obj eq 'B::Stackobj::Padsv' and !( $obj->{flags} & ( TEMPORARY | REGISTER ) );
 }
 
 sub set_double {
@@ -290,6 +301,7 @@ sub set_double {
   $obj->release_ref;
   $obj->{flags} &= ~( VALID_SV | VALID_INT );
   $obj->{flags} |= VALID_NUM | SAVE_NUM;
+  $obj->store_in_try if $in_try;
 }
 
 sub set_numeric {
