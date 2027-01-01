@@ -190,6 +190,31 @@ bc_imod(IV li, IV ri)
 }
 #define BC_MOD_ZERO(a, b, res) ((b) == 0 ? 1 : (*(res) = bc_imod(a, b), 0))
 
+/* An end of the range of a C loop which is not known to be a number, with
+   a number as the other end: its integer, as pp_enteriter takes it for a
+   range of numbers, with S_outside_integer of pp_ctl.c. */
+PERL_STATIC_INLINE IV
+cc_range_end(pTHX_ SV *sv)
+{
+    SvGETMAGIC(sv);
+    if (SvOK(sv)) {
+        const NV nv = SvNV_nomg(sv);
+        bool outside = cBOOL(Perl_isinfnan(nv));
+#ifdef NV_PRESERVES_UV
+        if (nv < (NV)IV_MIN || nv > (NV)IV_MAX)
+            outside = TRUE;
+#else
+        if (nv <= (NV)IV_MIN)
+            outside = TRUE;
+        else if (nv > 0 && (nv > (NV)UV_MAX || SvUV_nomg(sv) > (UV)IV_MAX))
+            outside = TRUE;
+#endif
+        if (outside)
+            Perl_croak(aTHX_ "Range iterator outside integer range");
+    }
+    return SvIV_nomg(sv);
+}
+
 /* -1, 0, 1 as <=>, or 2 with a NaN */
 PERL_STATIC_INLINE int
 bc_ncmp(int lt, IV li, NV ln, int rt, IV ri, NV rn)

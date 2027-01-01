@@ -1492,8 +1492,9 @@ long as it has only C<undef> and C<int> besides. C<++>, C<-->, C<%>, unary
 C<->, C<abs> and C<int> of it are C<xint> too. With a C<num> it gives a
 C<num>, and it compares to a C<bool>, as it is not overloaded.
 
-A loop over a range of numbers, whose ends are computed without a call,
-iterates over integers: The variable of C<for my $i ($from .. $to)> is an
+A loop over a range, whose ends are computed without a call and of which
+one is a number, iterates over integers: The variable of C<for my $i ($from
+.. $to)> is an
 C<int>. C<$_> is a global, so only its reads at the begin of each iteration
 of C<for ($from .. $to)>, C<map> or C<grep> over such a range are an
 C<int>: up to the first op which may run other code or assign to C<$_>,
@@ -1520,7 +1521,8 @@ The variable of a foreach is an alias of each value, with a new SV for
 each integer of a range. But C<for my $i ($from .. $to)> over numbers,
 whose variable is only read in the loop and not captured, is compiled to a
 C loop: C<$i> is an C<IV>, which is typed C<int> without any numeric op,
-and no SV is created for an iteration. The context of the loop is the one
+and no SV is created for an iteration. An end which is not known to be a
+number is converted as C<pp_enteriter> does it, C<cc_range_end>. The context of the loop is the one
 of a C<while> loop, for C<next>, C<last> and C<redo>, the ends of the
 range are checked as by perl. C<-Dy> prints such a variable with C<C loop>.
 
@@ -1960,6 +1962,16 @@ sub flow_unused {
   return 0;
 }
 
+# The type of the variable of a loop over a range: the integers of pp_iter
+# if one end is a number. Then pp_enteriter takes the other end as integer
+# too, RANGE_IS_NUMERIC. Nothing as long as an end is not known.
+sub flow_range_type {
+  my @ends = map { [ flow_ts($_)->smembers ] } @_;
+  return () if grep { !@$_ } @ends;
+  return ( grep { !grep { $_ != FT_INT and $_ != FT_NUM and $_ != FT_XINT } @$_ } @ends )
+    ? FT_INT : FT_ANY;
+}
+
 # A lexical in lvalue context is assigned to by its parent, with a rule
 sub flow_claimed {
   my $op     = shift;
@@ -2383,16 +2395,12 @@ sub flow_infer {
   }
   elsif ( $name eq 'enteriter' and $flow_iter{$$op} ) {
     # for my $i ($from .. $to) over numbers: the integers of pp_iter
-    my @ends = map { flow_ts($_)->members } @{ $flow_iter{$$op} };
-    flow_member( flow_var( $op->targ ),
-      ( grep { $_ != FT_INT and $_ != FT_NUM } @ends ) ? FT_ANY : FT_INT );
+    flow_member( flow_var( $op->targ ), $_ ) for flow_range_type( @{ $flow_iter{$$op} } );
     flow_member( flow_ts($op), FT_ANY );
   }
   elsif ( $name eq 'gvsv' and $flow_range{$$op} ) {
     # $_ at the begin of an iteration over a range of numbers
-    my @ends = map { flow_ts($_)->members } @{ $flow_range{$$op} };
-    flow_member( flow_ts($op),
-      ( grep { $_ != FT_INT and $_ != FT_NUM } @ends ) ? FT_ANY : FT_INT );
+    flow_member( flow_ts($op), $_ ) for flow_range_type( @{ $flow_range{$$op} } );
   }
   elsif ( %native_op and flow_native_op( $op, $kids ) ) {
   }
@@ -5684,6 +5692,10 @@ sub flow_cloop {
   return if $flow_goto or !( $op->flags & OPf_STACKED );
   return if $op->private != ( $def ? B::OPpITER_DEF() : OPpLVAL_INTRO );
   my @ctypes = map { direct_ctype( flow_ts($_)->members ) } @$ends;
+  # With a number the other end may be any scalar: its integer, as
+  # pp_enteriter takes it for a range of numbers.
+  @ctypes = map { $_ || 'SV' } @ctypes
+    if grep( { !$_ } @ctypes ) == 1 and !grep { !flow_ts($_)->size } @$ends;
   return if grep { !$_ } @ctypes;
   my $iter = $op->next;
   return unless $$iter and $iter->name =~ /^iter/ and !$iter->targ;
@@ -6352,6 +6364,9 @@ sub cloop_enter {
       runtime("$var = $int;");
       runtime("if ($var == IV_MIN) DIE(aTHX_ \"Range iterator outside integer range\");")
         unless $int =~ /^-?\d{1,15}\z/;
+    }
+    elsif ( $loop->{ctypes}->[$i] eq 'SV' ) {
+      runtime( sprintf( "$var = cc_range_end(aTHX_ %s);", pop_sv() ) );
     }
     else {
       my $nv = "nnv" . ++$native_tmps;
