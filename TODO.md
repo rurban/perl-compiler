@@ -557,6 +557,38 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       integers was an SV, so `eval_A` no C function. An integer constant
       as dividend gives a double, as `pp_divide`. Now 0.5s with the
       non-LTO perl.
+- [x] fib, and every other sub with `+`, `-`, `*` of integers, was no C
+      function since the sound arithmetic: an overflow gives a double.
+      fib(32) 1.06s instead of 0.005s, sieve as sub 0.33s instead of 0.11s
+      (README). Decided with the user: speculative integers. In a variant
+      for a direct sub they are `IV` with an overflow check
+      (`__builtin_add_overflow`), as `**`, `++`, `--` and `-` of integers.
+      With an overflow `bc_deopt` is set and all direct subs return, up to
+      the call in a function which is not a direct sub: it calls the sub
+      compiled as every other sub, with the arguments which are still on
+      the perl stack (`direct_guarded` in `pp_entersub`, the op after the
+      call is a basic block leader). So such a sub is pure: no store into
+      a native array of another function, else it is not direct. After 4
+      overflows its C function is off. The calls with unknown argument
+      types are guarded the same way: `BC_PLAIN_IV`, `BC_PLAIN_NV` of the
+      arguments on the stack. fib(32) 0.018s, sieve as sub 0.10s.
+- [ ] Not speculated: the integers of a function which is not a direct
+      sub, as the main program (sieve 0.30s, README 0.19s: `$k = $i + $i`
+      and `$k += $i` are checked SVs). A function has one C function for
+      its ops: the speculated one would need a second copy of the loop
+      to continue in. And `-O1` has no inference: nbody with `-O1` is as
+      slow as perl now (README 1.07s and 1.55s), every operand is
+      checked, `bc_num`.
+- [ ] The element types of a native array are shared by the sub and its
+      variants: `push @a, $i * 2` in a sub is `any` for the sub itself,
+      so `@a` is no C array in its direct variant either.
+- [ ] cperl: `my ($x, $y) = @_;` is a `signature` op (`/FAKE`), its
+      lexicals are no parameters for `ipo_scan`: no direct sub. And cperl
+      inlines small subs itself (`cvcheck`), which holds a reference to
+      the sub: not closed.
+- [ ] Native arrays: an element in a list is its value, not an alias:
+      `print $a[0], f()` prints the old value, if `f` stores into
+      `$a[0]`. `++` and `--` of an element of an `IV` array wrap.
 - [ ] spectral-norm is still 2x slower than before the sound arithmetic:
       `$sum += eval_A($i, $_) * $_[$_]` checks `$_[$_]` and `$sum` at
       run-time (`bc_num`, `bc_multiply`, `bc_add`), they may be strings

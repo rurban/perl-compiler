@@ -709,6 +709,24 @@
           spectral-norm is a C function again, 0.5s instead of 2.5s for
           1200. Such a division by zero in a direct sub dies as in perl.
           An array of integers and doubles holds doubles: documented.
+        * CC -O2: direct subs with integers are sound, and C functions
+          again. With the sound arithmetic + - * of two integers had no C
+          type, they overflow to a double: fib was no C function, 1.06s
+          instead of 0.005s for fib(32), as slow as perl. Now they are an
+          integer in a direct sub, with an overflow check, as ** of two
+          integers, ++ and -- of an integer lexical and - of an integer.
+          With an overflow the C function is left, and its call runs the
+          sub compiled as every other sub instead, which computes as perl.
+          Such a sub stores into no array of another function. fib(32)
+          0.018s, the sieve as sub 0.10s (0.36s).
+        * CC -O2: guarded calls of direct subs. A call with arguments of
+          unknown types, as fib($ARGV[0]) or sq($h{x}), checks at run-time
+          if they are plain integers, and calls the C function of the sub
+          for integers then: before only a call with numbers known at
+          compile-time was direct.
+        * CC -O2: f($x, $y) with lexicals as first arguments is a direct
+          call. Their padrange op was not taken as the mark of the call:
+          "direct sub f: no, arguments".
         * perlcc: no "Subroutine &version masks new package version" with
           cperl, and no "Use of uninitialized value $B::C::REVISION" for
           perlcc --version of a build without git.
