@@ -2351,9 +2351,16 @@ sub flow_infer {
     my $plain = @$kids
       && !grep { $_ >= $limit } map { flow_ts($_)->members } @$kids;
     # Speculated for the C function of a variant, as + above: - and ** of
-    # integers are an integer. It is left with any other value.
+    # integers are an integer. It is left with any other value. Not ** as
+    # operand of an op of use integer, which takes the integer of any
+    # value: eval_A of spectral-norm needs no check.
     my $int = $plain && $ipo_variant && ( $name eq 'negate' or $name eq 'pow' )
       && !grep { my @m = flow_ts($_)->members; !@m or grep { $_ != FT_INT } @m } @$kids;
+    if ( $int and $name eq 'pow' ) {
+      my $user = $flow_parent{$$op};
+      $user = $flow_parent{$$user} while $user and $user->name eq 'null';
+      $int = 0 if $user and $user->name =~ /^i_/;
+    }
     flow_result( $op, $int ? FT_INT : $plain ? @$types : FT_ANY );
   }
   elsif ( $flow_alloc{$name} ) {
@@ -5065,8 +5072,17 @@ sub direct_guarded {
   unshift @guard, "LIKELY($sub->{direct}_ok > 0)" if $spec;
   my $call = direct_call_expr( $sub,
     map { sprintf( "Sv%sX(a_[%d])", $ptypes[$_], $_ + 1 ) } 0 .. $#ptypes );
-  my $push = sprintf( "PUSHs(sv_2mortal(%s(r_)));", $sub->{rtype} eq 'IV' ? 'newSViv' : 'newSVnv' );
-  $push = !defined $gimme ? "if (block_gimme() != G_VOID) $push" : $gimme == G_VOID ? undef : $push;
+  # the value in the target of the entersub, which only an XSUB uses
+  my $targ = $op->targ && $pad[ $op->targ ];
+  my $push = $targ
+    ? sprintf( "%s(PL_curpad[%d], r_); PUSHs(PL_curpad[%d]);",
+               $sub->{rtype} eq 'IV' ? 'sv_setiv' : 'sv_setnv', ( $op->targ ) x 2 )
+    : sprintf( "PUSHs(sv_2mortal(%s(r_)));", $sub->{rtype} eq 'IV' ? 'newSViv' : 'newSVnv' );
+  $push = !defined $gimme ? "if (block_gimme() != G_VOID) { $push }" : $gimme == G_VOID ? undef : $push;
+  if ( $targ and defined $push ) {
+    $targ->invalidate;
+    $targ->{flags} |= VALID_SV;
+  }
   runtime( "{ SV ** const a_ = PL_stack_base + TOPMARK;\t/* $sub->{name} */",
            "if (" . join( " && ", @guard ) . ") {",
            "$sub->{rtype} r_;",
