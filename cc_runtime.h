@@ -81,6 +81,21 @@ bc_num(SV *sv, IV *iv, NV *nv)
     ((SvFLAGS(sv) & (SVf_IOK|SVf_NOK|SVf_POK|SVf_ROK|SVs_GMG|SVf_IVisUV)) == SVf_IOK)
 #define BC_PLAIN_NV(sv) \
     ((SvFLAGS(sv) & (SVf_IOK|SVf_NOK|SVf_POK|SVf_ROK|SVs_GMG)) == SVf_NOK)
+/* The value of a speculated integer lexical, see spec_binop in B::CC: the
+   perl ops compute with its IV. Also with the string or the NV of it. */
+#define BC_SPEC_IV(sv) \
+    ((SvFLAGS(sv) & (SVf_IOK|SVf_ROK|SVs_GMG|SVf_IVisUV)) == SVf_IOK)
+/* Loads it from its SV, after a perl op may have stored into it. With
+   anything else than an IV the function leaves its C integers: deopt
+   stores them into their SVs and sets bc_gen. Not yet assigned it is 0. */
+#define BC_SPEC_LOAD(sv, iv, deopt) \
+    STMT_START {					\
+	if (!bc_gen) {					\
+	    if (LIKELY(BC_SPEC_IV(sv))) iv = SvIVX(sv);	\
+	    else if (SvOK(sv)) { deopt }		\
+	    else iv = 0;				\
+	}						\
+    } STMT_END
 
 #if (defined(__GNUC__) && __GNUC__ >= 5) || defined(__clang__)
 # define BC_ADD_OVF(a, b, res) __builtin_add_overflow(a, b, res)
@@ -160,6 +175,20 @@ bc_modulo(pTHX_ SV *targ, int lt, IV li, NV ln, int rt, IV ri, NV rn)
     sv_setiv(targ, ri < 0 ? -(IV)ans : (IV)ans);
     return TRUE;
 }
+
+/* The same of two IVs, for the speculated integers: BC_MOD_ZERO is true for
+   the perl op, as the overflow checks. */
+PERL_STATIC_INLINE IV
+bc_imod(IV li, IV ri)
+{
+    const UV l = li < 0 ? (UV)0 - (UV)li : (UV)li;
+    const UV r = ri < 0 ? (UV)0 - (UV)ri : (UV)ri;
+    UV ans = l % r;
+    if (((li < 0) != (ri < 0)) && ans)
+        ans = r - ans;
+    return ri < 0 ? -(IV)ans : (IV)ans;
+}
+#define BC_MOD_ZERO(a, b, res) ((b) == 0 ? 1 : (*(res) = bc_imod(a, b), 0))
 
 /* -1, 0, 1 as <=>, or 2 with a NaN */
 PERL_STATIC_INLINE int

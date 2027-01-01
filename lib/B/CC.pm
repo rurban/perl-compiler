@@ -108,7 +108,7 @@ pv_copy_on_grow
 
 B<-O1> sets B<-ffreetmps-each-bblock> and B<-ftype-attr>.
 
-B<-O2> adds B<-ftype-infer> since
+B<-O2> adds B<-ftype-infer> and B<-fspeculate> since
 perl 5.18, with the native arrays, and C<-faelem> on non-threaded perls.
 
 B<-O3> adds B<-fno-taint> and B<-fno-magic> to B<-O2>. The compiled code
@@ -270,6 +270,23 @@ called by its name, are inferred from all its calls. See L</ipo_analysis>.
 
 Enabled with B<-O2>. It needs perl 5.18.
 See L</Typed lexicals> for the differences.
+
+=item B<-fspeculate>
+
+With B<-ftype-infer>: C<+>, C<-> and C<*> of two integers, C<++> and C<-->
+are computed as C integers with an overflow check, also in the main
+program and in every sub which is no C function. A lexical which only
+holds integers and the results of these ops is kept in a C variable.
+
+  my $k = 0;                    # {int,xint} => int, checked
+  for my $i (1 .. $n) {         # a C loop
+    $k = $k + $i * $i;
+  }
+
+With the first overflow the function computes its integers as perl does,
+with its scalars, for the rest of its call. See L</spec_binop>.
+
+Enabled with B<-O2>.
 
 =item B<-fno-autovivify>
 
@@ -440,6 +457,9 @@ my $package_pv;         # sv->pv of previous op for method_named
 my %lexstate;           # state of padsvs at the start of a bblock
 my %flow_cv;            # root op of a function => its CV, for -ftype-infer
 my $flow_types;         # the inferred types of the function being compiled
+my %flow_spec;          # root op => [ pad index => 1 ] of its speculated integer lexicals
+my $spec_on;            # the function being compiled speculates its integers
+my @spec_lex;           # its speculated lexicals
 my ( $try_ops, $in_try );    # { $$op => 1 } of its eval and try blocks, see try_region
 my ( $verbose, $check );
 my ( $entertry_defined, $vivify_ref_defined );
@@ -451,7 +471,7 @@ my ( $init_name, %debug, $strict );
 # Disable with -fno-
 my ( $freetmps_each_bblock, $freetmps_each_loop, $inline_ops, $opt_taint, $opt_omit_taint,
      $opt_slow_signals, $opt_name_magic, $opt_type_attr, $opt_type_infer, $opt_autovivify,
-     $opt_magic, $opt_aelem, %c_optimise );
+     $opt_magic, $opt_aelem, $opt_speculate, %c_optimise );
 # Since 5.37.1 the pp functions are hidden in a shared libperl. They are then
 # called via the pp offset table written at install-time to B::C::Config.
 my $pp_hidden = ( $] >= 5.037001 and exists $Config{useshrplib}
@@ -468,6 +488,7 @@ my %optimise = (
   name_magic           => \$opt_name_magic,
   type_attr            => \$opt_type_attr,
   type_infer           => \$opt_type_infer,
+  speculate            => \$opt_speculate,
   autovivify           => \$opt_autovivify,
   magic                => \$opt_magic,
 );
@@ -968,6 +989,7 @@ sub save_or_restore_lexical_state {
   my $bblock = shift;
   # before a jump to the block, see compile_bblock
   $curcop->write_back if $curcop and $curcop->[0];
+  spec_canon($bblock) if $spec_on;
   unless ( exists $lexstate{$bblock} ) {
     foreach my $lex (@pad) {
       next unless ref($lex);
@@ -988,9 +1010,44 @@ sub save_or_restore_lexical_state {
       $lex->load_double if $old_flags & VALID_NUM and !( $lex->{flags} & VALID_NUM );
       $lex->load_int    if $old_flags & VALID_INT and !( $lex->{flags} & VALID_INT );
       $lex->load_str    if $old_flags & VALID_STR and !( $lex->{flags} & VALID_STR );
-      my $valid = VALID_SV | VALID_NUM | VALID_INT | VALID_STR;
+      my $valid = VALID_SV | VALID_NUM | VALID_INT | VALID_STR | VALID_SPEC;
       $lex->{flags} = ( $lex->{flags} & ~$valid ) | ( $old_flags & $valid );
       $lex->{flags} &= ~VALID_UNSIGNED unless $old_flags & VALID_INT;
+    }
+  }
+}
+
+# The C code which leaves the speculated integers of the function, with an
+# integer overflow or a value which is no IV: they are stored into their
+# SVs, which hold them from then on, bc_gen. See B::Stackobj::VALID_SPEC.
+sub spec_deopt {
+  my @code;
+  foreach my $lex (@pad) {
+    next unless ref $lex;
+    my $flags = $lex->{flags};
+    next unless $flags & VALID_SPEC and !( $flags & VALID_SV );
+    push @code, sprintf( "sv_setiv%s(%s, %s);",
+      $flags & TEMPORARY ? "" : "_mg", $lex->{sv}, $lex->{iv} );
+  }
+  return join( " ", @code, "bc_gen = 1;" );
+}
+BEGIN { $B::Stackobj::spec_deopt = \&spec_deopt }
+
+# At the join of two paths a speculated lexical is in its C variable, also
+# after a perl op has stored into its SV. The speculated integer of any
+# other lexical or of an op target is in its SV, as all of them at a
+# block in an eval block, see spec_region.
+sub spec_canon {
+  my $bblock = shift;
+  my %c = $try_ops->{$bblock} ? () : map { ( $_ => 1 ) } @spec_lex;
+  foreach my $lex (@pad) {
+    next unless ref $lex;
+    if ( $c{$lex} ) {
+      $lex->as_spec;
+    }
+    elsif ( $lex->{flags} & VALID_SPEC ) {
+      $lex->write_back;
+      $lex->{flags} &= ~VALID_SPEC;
     }
   }
 }
@@ -1027,13 +1084,15 @@ sub try_ops {
 # handler, the function continues behind the block, and the C variables
 # which were set in the block are lost. So the stores into the lexicals
 # are not pending there, see B::Stackobj::in_try: my $i = 0; eval { $i++;
-# $x = 7 % $zero }; left $i as 0.
+# $x = 7 % $zero }; left $i as 0. The speculated lexicals are as any
+# untyped lexical in the block.
 sub try_region {
   my ( $op, $silent ) = @_;
   my $try = $try_ops->{$$op} ? 1 : 0;
   return if $try == $in_try;
   $B::Stackobj::in_try = $in_try = $try;
   foreach my $lex ( grep { ref $_ and !( $_->{flags} & ( TEMPORARY | REGISTER ) ) } @pad ) {
+    $lex->{spec} = $try ? 0 : 1 if exists $lex->{spec};
     $lex->write_back if $try and !$silent;
   }
 }
@@ -1078,7 +1137,7 @@ sub reload_lexicals {
     # An op target is dead at the end of a basic block, if not on the
     # shadow stack. No store of its C variable.
     if ( $type == T_UNKNOWN and $lex->{flags} & TEMPORARY and !$live{$lex} ) {
-      $lex->{flags} &= ~( VALID_INT | VALID_UNSIGNED | VALID_NUM | VALID_STR );
+      $lex->{flags} &= ~( VALID_INT | VALID_UNSIGNED | VALID_NUM | VALID_STR | VALID_SPEC );
       $lex->{flags} |= VALID_SV;
       next;
     }
@@ -1090,6 +1149,9 @@ sub reload_lexicals {
     }
     elsif ( $type == T_STR ) {
       $lex->as_str;
+    }
+    elsif ( $lex->{spec} ) {
+      $lex->as_spec;
     }
     else {
       $lex->as_sv;
@@ -1200,6 +1262,12 @@ sub reload_lexicals {
   sub size     { $_[0]->[1] }
   sub location { $_[0]->[2] }
 
+  # The any of integers which may overflow, see FT_XINT. With an undef.
+  sub soft       { $_[0]->[3] }
+  sub set_soft   { $_[0]->[3] = $_[1] }
+  sub maybe_undef { $_[0]->[4] || vec( $_[0]->[0], B::CC::FT_UNDEF(), 1 ) }
+  sub set_undef  { $_[0]->[4] = 1 }
+
   sub has { vec( $_[0]->[0], $_[1], 1 ) }
 
   # Returns true if the type was not yet a member
@@ -1218,6 +1286,14 @@ sub reload_lexicals {
     $i = -1;
     push @members, $i while ( $i = index( $bits, '1', $i + 1 ) ) >= 0;
     return @members;
+  }
+
+  # The same, with FT_XINT instead of FT_ANY for the integers
+  sub smembers {
+    my $set = shift;
+    my @members = $set->members;
+    return @members unless $set->[3];
+    return map { $_ == B::CC::FT_ANY() ? B::CC::FT_XINT() : $_ } @members;
   }
 }
 
@@ -1409,6 +1485,13 @@ their branches. C<$#array> as rvalue is an C<int>. The lexicals of the
 statement C<my ($x, $y) = ($v, $w);> get the types of their values, if
 each value is a single scalar. The result of any other op is C<any>.
 
+C<+>, C<-> and C<*> of two integers result in C<xint>: an integer, or
+after an overflow any other number, but no string and no reference. So it
+is C<any> for every rule which does not ask for it. A lexical keeps it as
+long as it has only C<undef> and C<int> besides. C<++>, C<-->, C<%>, unary
+C<->, C<abs> and C<int> of it are C<xint> too. With a C<num> it gives a
+C<num>, and it compares to a C<bool>, as it is not overloaded.
+
 A loop over a range of numbers, whose ends are computed without a call,
 iterates over integers: The variable of C<for my $i ($from .. $to)> is an
 C<int>. C<$_> is a global, so only its reads at the begin of each iteration
@@ -1428,7 +1511,8 @@ and in lvalue subs.
 
 A lexical with only C<int> is then typed as C<int>, with C<int> and C<num>
 as C<num>, as with C<my int $i> and C<my num $n>, if it is used in at least
-one inlined numeric op. The sub and the method calls are not followed,
+one inlined numeric op. One with C<xint> and no C<undef> is speculated with
+B<-fspeculate>, see L</spec_binop>. The sub and the method calls are not followed,
 their arguments and results are C<any>, but see L</ipo_analysis>. C<-Dy>
 prints the type sets.
 
@@ -1488,6 +1572,13 @@ sub FT_INT ()   { 2 }
 sub FT_NUM ()   { 3 }
 sub FT_STR ()   { 4 }
 sub FT_ANY ()   { 5 }    # unknown, or modified behind our back
+# An integer, or after an integer overflow any number: the value of +, -
+# and * of integers, and of the lexicals which only hold such. It is not a
+# member: every set has FT_ANY for it, with its soft flag as long as it has
+# only integers besides. So all rules see any value, but the ones which
+# ask for it with smembers. They keep it, or know that it is a plain
+# number: no string, no reference with overloading.
+sub FT_XINT ()  { -1 }
 
 my @flow_types = qw(undef bool int num str any);    # the names of all types
 my %flow_site_type;    # index of the reference types, keyed by kind and op
@@ -1666,7 +1757,25 @@ sub flow_push {
 # ops: The parent of an op, or all ops accessing a lexical.
 sub flow_member {
   my ( $set, $type ) = @_;
-  return if $set->has(FT_ANY) or !$set->insert($type);
+  if ( $type == FT_XINT ) {
+    return if $set->has(FT_ANY);
+    my $hard = grep { $_ != FT_UNDEF and $_ != FT_INT } $set->members;
+    $set->insert(FT_ANY);
+    $set->set_soft(1) unless $hard;
+  }
+  elsif ( $set->has(FT_ANY) ) {
+    # with another type than an integer it is any value
+    return unless $set->soft;
+    if ( $type == FT_UNDEF ) {
+      $set->set_undef;
+      return;
+    }
+    return if $type == FT_INT;
+    $set->set_soft(0);
+  }
+  elsif ( !$set->insert($type) ) {
+    return;
+  }
   $flow_again = 1;
   my $location = $set->location;
   if ( ref $location ) {
@@ -1680,7 +1789,7 @@ sub flow_member {
 
 sub flow_subset {
   my ( $from, $to ) = @_;
-  flow_member( $to, $_ ) for $from->members;
+  flow_member( $to, $_ ) for $from->smembers;
 }
 
 # The name of a pad entry, and if it is captured from an outer sub
@@ -1825,6 +1934,30 @@ sub flow_escapes {
     return !$first if $name eq 'sassign';
     return 0;
   }
+}
+
+# The value of an op of the function being compiled is not used: it is a
+# statement in void context, or one which is followed by another. Also with
+# OPpTARGET_MY, which keeps the scalar context of the former assignment.
+sub flow_unused {
+  my $op = shift;
+  while ( exists $flow_parent{$$op} ) {
+    return 1 if ( $op->flags & OPf_WANT ) == OPf_WANT_VOID;
+    my $parent = $flow_parent{$$op} or return 0;
+    my $name   = $parent->name;
+    my @kids   = $name eq 'null' ? flow_real_kids($parent) : @{ $flow_kids{$$parent} || [] };
+    if ( $name eq 'null' ) {
+      return 0 unless @kids == 1;
+    }
+    elsif ( $name eq 'lineseq' or $name eq 'scope' or $name eq 'leave' ) {
+      return 1 if ${ $kids[-1] } != $$op;
+    }
+    else {
+      return 0;
+    }
+    $op = $parent;
+  }
+  return 0;
 }
 
 # A lexical in lvalue context is assigned to by its parent, with a rule
@@ -2244,7 +2377,7 @@ sub flow_infer {
     for my $i ( 0 .. $#$ixs ) {
       my $var = flow_var( $ixs->[$i] );
       flow_member( $var, $_ )
-        for $i < @$values ? flow_ts( $values->[$i] )->members : (FT_UNDEF);
+        for $i < @$values ? flow_ts( $values->[$i] )->smembers : (FT_UNDEF);
     }
     flow_member( flow_ts($op), FT_ANY );
   }
@@ -2282,7 +2415,7 @@ sub flow_infer {
     if ( @$kids and !( @$kids == 2 and $op->private & OPpASSIGN_BACKWARDS ) ) {
       my $src = flow_ts( $kids->[0] );
       flow_subset( $src, flow_ts($op) );
-      flow_store( $op, $kids->[1]->targ, $src->members )
+      flow_store( $op, $kids->[1]->targ, $src->smembers )
         if @$kids == 2 and $kids->[1]->name eq 'padsv';
       flow_native_store( $native, $src->members )
         if @$kids == 2 and $native = flow_native( $kids->[1] );
@@ -2292,7 +2425,7 @@ sub flow_infer {
     }
   }
   elsif ( $name eq 'padsv_store' ) {
-    my @types = @$kids ? flow_ts( $kids->[0] )->members : (FT_ANY);
+    my @types = @$kids ? flow_ts( $kids->[0] )->smembers : (FT_ANY);
     push @types, FT_ANY if $op->private & $OPpPAD_STATE;
     flow_result( $op, @types );
   }
@@ -2300,11 +2433,11 @@ sub flow_infer {
     my $kid = $kids->[0];
     if ( $kid and $kid->name eq 'padsv' ) {
       # ++ of undef or a bool is an int, the magic string increment not
-      my @old = flow_ts($kid)->members;
+      my @old = flow_ts($kid)->smembers;
       my @new = map {
-            $_ == FT_INT || $_ == FT_NUM ? $_
-          : $_ <= FT_BOOL                ? FT_INT
-          :                                FT_ANY
+            $_ == FT_INT || $_ == FT_NUM || $_ == FT_XINT ? $_
+          : $_ <= FT_BOOL                                 ? FT_INT
+          :                                                 FT_ANY
       } @old;
       my $var = flow_var( $kid->targ );
       flow_member( $var, $_ ) for @new;
@@ -2337,7 +2470,7 @@ sub flow_infer {
     # Two integers give an integer of any size, or a double with an
     # overflow, at run-time: no C type. A string is a number of any kind,
     # any other value may be overloaded. A double only with a double.
-    my @sets = map { [ flow_ts($_)->members ] } @$kids;
+    my @sets = map { [ flow_ts($_)->smembers ] } @$kids;
     if ( @sets != 2 or grep { $_ >= FT_STR } map { @$_ } @sets ) {
       flow_result( $op, FT_ANY );
     }
@@ -2359,24 +2492,30 @@ sub flow_infer {
       # an overflow the direct sub is left, see ipo_speculated.
       flow_result( $op, FT_INT );
     }
+    elsif ( $name ne 'divide' and !grep { !@$_ or grep { $_ >= FT_NUM } @$_ } @sets ) {
+      # In any other function the integer, or any number after an
+      # overflow. It is speculated with a check, see spec_binop.
+      flow_result( $op, FT_XINT );
+    }
     elsif ( !grep { !@$_ } @sets ) {    # else not yet known
       flow_result( $op, FT_ANY );
     }
   }
   elsif ( $name eq 'modulo'
           and !( $op->flags & OPf_STACKED and @$kids == 2 and flow_native( $kids->[0] ) ) ) {
-    # an integer of integers. A large double gives a double.
-    my @sets = map { [ flow_ts($_)->members ] } @$kids;
+    # an integer of integers. A large double gives a double: after an
+    # overflow of an operand.
+    my @sets = map { [ flow_ts($_)->smembers ] } @$kids;
     if ( @sets != 2 or grep { $_ > FT_INT } map { @$_ } @sets ) {
       flow_result( $op, FT_ANY );
     }
     elsif ( !grep { !@$_ } @sets ) {
-      flow_result( $op, FT_INT );
+      flow_result( $op, ( grep { $_ == FT_XINT } map { @$_ } @sets ) ? FT_XINT : FT_INT );
     }
   }
   elsif ( $flow_iop{$name}
           and !( $op->flags & OPf_STACKED and @$kids == 2 and flow_native( $kids->[0] ) )
-          and grep { $_ >= FT_ANY } map { flow_ts($_)->members } @$kids ) {
+          and grep { $_ >= FT_ANY } map { flow_ts($_)->smembers } @$kids ) {
     flow_result( $op, FT_ANY );    # may be overloaded
   }
   elsif ( $types = $flow_result{$name} ) {
@@ -2392,8 +2531,11 @@ sub flow_infer {
   elsif ( $types = $flow_plain{$name} ) {
     # overloaded with a reference, and -"str" is a string
     my $limit = $name eq 'negate' ? FT_STR : FT_ANY;
-    my $plain = @$kids
-      && !grep { $_ >= $limit } map { flow_ts($_)->members } @$kids;
+    my @operands = map { flow_ts($_)->smembers } @$kids;
+    my $plain = @$kids && !grep { $_ >= $limit } @operands;
+    # -, abs and int of an integer which may have overflowed: the same
+    my $xint = $plain && $name =~ /^(?:negate|abs|int)\z/
+      && grep( { $_ == FT_XINT } @operands ) && !grep { $_ > FT_INT } @operands;
     # Speculated for the C function of a variant, as + above: - and ** of
     # integers are an integer. It is left with any other value. Not ** as
     # operand of an op of use integer, which takes the integer of any
@@ -2405,7 +2547,7 @@ sub flow_infer {
       $user = $flow_parent{$$user} while $user and $user->name eq 'null';
       $int = 0 if $user and $user->name =~ /^i_/;
     }
-    flow_result( $op, $int ? FT_INT : $plain ? @$types : FT_ANY );
+    flow_result( $op, $int ? FT_INT : $xint ? FT_XINT : $plain ? @$types : FT_ANY );
   }
   elsif ( $flow_alloc{$name} ) {
     flow_result( $op, flow_site_type( $flow_alloc{$name}, $op ) );
@@ -5568,7 +5710,7 @@ sub flow_analysis {
   my @names = $namelistav->ARRAY;
   # Typed are only lexicals which are used in inlined numeric ops, or which
   # are assigned from one
-  my @numeric;
+  my ( @numeric, @spec );
   foreach my $op (@flow_ops) {
     my $name = $op->name;
     my $kids = $flow_kids{$$op} || [];
@@ -5612,6 +5754,21 @@ sub flow_analysis {
       and ref $sv ne 'B::SPECIAL'
       and $sv->REFCNT == 1
       and !( $sv->FLAGS & ( SVs_GMG | SVs_SMG | SVs_RMG ) );
+    # Speculated: only integers and the results of +, - and * of them,
+    # which may overflow, and no undef which is read, see spec_binop.
+    # Seen by no other code, as a typed lexical.
+    $spec[$ix] = 1
+      if  !$types[$ix]
+      and $var->soft
+      and !$var->maybe_undef
+      and !$outer
+      and $numeric[$ix]
+      and !$flow_itervar[$ix]
+      and ref $sv
+      and $$sv
+      and ref $sv ne 'B::SPECIAL'
+      and $sv->REFCNT == 1
+      and !( $sv->FLAGS & ( SVs_GMG | SVs_SMG | SVs_RMG ) );
     if ( $cloop[$ix] ) {
       if ( $types[$ix] and $types[$ix] == T_INT ) {
         my ( $op, $loop ) = @{ $cloop[$ix] };
@@ -5622,11 +5779,12 @@ sub flow_analysis {
       }
     }
     debug sprintf( "flow type %s: {%s}%s%s\n",
-      $pv, join( ",", map { $flow_types[$_] } @members ),
-      !$types[$ix] ? "" : $types[$ix] == T_INT ? " => int" : " => num",
+      $pv, join( ",", map { $_ == FT_XINT ? "xint" : $flow_types[$_] } $var->smembers ),
+      $spec[$ix] ? " => int, checked" : !$types[$ix] ? "" : $types[$ix] == T_INT ? " => int" : " => num",
       $types[$ix] && $cloop[$ix] ? ", C loop" : "" )
       if $debug{types};
   }
+  $flow_spec{$$root} = \@spec unless $flow_goto;    # it may jump over an assignment
   return $flow_done{$$root} = \@types;
 }
 
@@ -5696,6 +5854,7 @@ sub load_pad {
     my $type   = T_UNKNOWN;
     my $flags  = 0;
     my $name   = "tmp";
+    my $spec;
     my $class  = B::class($namesv);
     if ( !defined($namesv) || $class eq "SPECIAL"
          || ( $class eq "PADNAME" && !length( $namesv->PV // '' ) ) ) {
@@ -5778,6 +5937,8 @@ sub load_pad {
         $flags = VALID_SV | ( $type == T_INT ? VALID_INT : VALID_NUM );
       }
       $flags |= SHARED if $type == T_UNKNOWN and $shared->{$ix};
+      $spec = $spec_on && $type == T_UNKNOWN && !( $flags & SHARED )
+        && $flow_spec{$$cc_root}->[$ix];
     }
     $name =~ s/\W/_/g;    # as the $_[0] of a sub inlined by cperl
     $name = "${ix}_$name";
@@ -5788,6 +5949,10 @@ sub load_pad {
     }
     $pad[$ix] =
       B::Stackobj::Padsv->new( $type, $flags, $ix, "i$name", "d$name" );
+    if ($spec) {
+      $pad[$ix]->{spec} = 1;
+      push @spec_lex, $pad[$ix];
+    }
 
     debug sprintf( "PL_curpad[$ix] = %s\n", $pad[$ix]->peek ) if $debug{pad};
   }
@@ -6490,6 +6655,13 @@ sub pp_nextstate {
     runtime("#endif");
   }
   @stack = ();
+  # the speculated integers of the op targets of the last statement are dead
+  if ($spec_on) {
+    foreach my $lex ( grep { ref $_ and $_->{flags} & TEMPORARY and $_->{flags} & VALID_SPEC } @pad ) {
+      $lex->invalidate;
+      $lex->{flags} |= VALID_SV;
+    }
+  }
   debug( sprintf( "%s:%d\n", $op->file, $op->line ) ) if $debug{lineno};
   debug( sprintf( "CopLABEL %s\n", $op->label ) ) if $op->label and $debug{cxstack};
   runtime("TAINT_NOT;") if $opt_taint; # TODO Not always needed (resets PL_taint = 0)
@@ -7320,6 +7492,8 @@ sub pop_operand {
   my $kind = $obj->num_kind;
   return [ 'i', $obj->as_int ]    if $kind eq 'i';
   return [ 'n', $obj->as_double ] if $kind eq 'n';
+  # a speculated integer: the C value, or with bc_gen its SV
+  return [ 'x', $obj->as_spec, $obj->{sv} ] if $spec_on and $obj->spec_kind eq 'x';
   return [ 's', $obj->as_sv ];
 }
 
@@ -7331,6 +7505,9 @@ sub operand_code {
   my ( $kind, $expr ) = @$o;
   return "${side}i_ = $expr; ${side}t_ = 1;" if $kind eq 'i';
   return "${side}n_ = $expr; ${side}t_ = 0;" if $kind eq 'n';
+  return sprintf( "if (UNLIKELY(bc_gen)) { %s_ = %s; %st_ = bc_num(%s_, &%si_, &%sn_); } "
+                  . "else { %si_ = %s; %st_ = 1; }",
+                  $side, $o->[2], ($side) x 5, $expr, $side ) if $kind eq 'x';
   return sprintf( "%s_ = %s; %st_ = bc_num(%s_, &%si_, &%sn_);",
                   $side, defined $expr ? $expr : "POPs", ($side) x 4 );
 }
@@ -7339,6 +7516,7 @@ sub operand_code {
 sub operand_box {
   my ( $side, $o ) = @_;
   return () if $o->[0] eq 's';
+  return "if (!${side}_) ${side}_ = sv_2mortal(newSViv(${side}i_));" if $o->[0] eq 'x';
   return sprintf( "%s_ = sv_2mortal(%s(%s));",
                   $side, $o->[0] eq 'i' ? "newSViv" : "newSVnv", $o->[1] );
 }
@@ -7349,12 +7527,13 @@ sub operand_box {
 sub checked_operands {
   my ( $op, $assign ) = @_;
   my $r = pop_operand();
-  my $l;
+  my ( $l, $lvalue );
   if ( $assign and @stack ) {
     my $obj  = pop @stack;
     my $kind = $obj->num_kind;
     my $c    = $kind eq 'i' ? $obj->as_int : $kind eq 'n' ? $obj->as_double : undef;
-    $l = [ $kind || 's', $c, $obj->as_sv ];    # as_sv stores a pending value
+    $l = [ $kind || 's', $c ];
+    $lvalue = $obj->as_sv;    # stores a pending value
   }
   else {
     $l = pop_operand();
@@ -7364,10 +7543,9 @@ sub checked_operands {
   $curcop->write_back if $curcop and $curcop->[0];
   runtime( "{ IV li_ = 0, ri_ = 0; NV ln_ = 0, rn_ = 0; int lt_, rt_; SV *l_ = NULL, *r_ = NULL;",
            operand_code( 'r', $r ) );
-  if ( defined $l->[2] ) {    # the lvalue, with its known C value
-    runtime( "l_ = $l->[2];",
-             $l->[0] eq 's' ? "lt_ = bc_num(l_, &li_, &ln_);"
-                            : operand_code( 'l', [ @$l[ 0, 1 ] ] ) );
+  if ( defined $lvalue ) {    # with its known C value
+    runtime( "l_ = $lvalue;",
+             $l->[0] eq 's' ? "lt_ = bc_num(l_, &li_, &ln_);" : operand_code( 'l', $l ) );
     $l = ['s'];
   }
   else {
@@ -7386,6 +7564,7 @@ sub checked_write_back {
   foreach my $lex (@pad) {
     next unless ref $lex;
     next if $lex->{flags} & TEMPORARY or $lex->{type} == T_INT or $lex->{type} == T_NUM;
+    next if $lex->{spec};    # as a typed one
     $lex->write_back;
   }
 }
@@ -7393,7 +7572,7 @@ sub checked_write_back {
 sub checked_invalidate {
   foreach my $lex (@pad) {
     next unless ref $lex;
-    next if $lex->{type} == T_INT or $lex->{type} == T_NUM;
+    next if $lex->{type} == T_INT or $lex->{type} == T_NUM or $lex->{spec};
     $lex->invalidate;
     $lex->{flags} |= VALID_SV if $lex->{flags} & TEMPORARY;    # dead
   }
@@ -7414,7 +7593,7 @@ sub checked_perl_op {
   my ( $op, $l, $r ) = @_;
   runtime("} else {");
   my @typed = grep { ref $_ and !( $_->{flags} & ( REGISTER | TEMPORARY ) )
-                     and ( $_->{type} == T_INT or $_->{type} == T_NUM ) } @pad;
+                     and ( $_->{type} == T_INT or $_->{type} == T_NUM or $_->{spec} ) } @pad;
   my %flags;
   for my $lex (@typed) {
     $flags{$lex} = $lex->{flags};
@@ -7431,11 +7610,148 @@ sub checked_perl_op {
   }
 }
 
+# The overflow checks of the speculated integers
+my %spec_ovf = ( add => 'BC_ADD_OVF', subtract => 'BC_SUB_OVF', multiply => 'BC_MUL_OVF',
+                 modulo => 'BC_MOD_ZERO' );    # the die for a zero is of the perl op
+
+# True if both operands of a binop are C integers, or speculated ones, and
+# its target is an untyped lexical or an op target
+sub spec_operands {
+  my $op = shift;
+  return 0 unless $spec_on and @stack >= 2;
+  my ( $l, $r ) = @stack[ -2, -1 ];
+  return 0 unless $l->spec_kind and $r->spec_kind;
+  my $targ = $op->flags & OPf_STACKED ? $l : $pad[ $op->targ ];
+  return ref $targ eq 'B::Stackobj::Padsv' && $targ->{type} == T_UNKNOWN;
+}
+
+# The speculated integer of an op is stored into its target. A speculated
+# lexical and an op target keep it in the C variable. Any other lexical
+# has it in its SV: it may be tied, or seen by other code.
+sub spec_store {
+  my ( $targ, $expr ) = @_;
+  if ( $targ->{spec} or $targ->{flags} & TEMPORARY ) {
+    $targ->set_spec($expr);
+  }
+  else {
+    runtime("sv_setiv_mg($targ->{sv}, $expr);");
+    $targ->invalidate;
+    $targ->{flags} |= VALID_SV;
+  }
+}
+
+=head2 spec_binop
+
+The integers of a function which is no direct sub are speculated, with
+B<-fspeculate> of B<-O2>: C<+>, C<-> and C<*> of two integers are computed
+in C, with an overflow check, as C<++>, C<--> and C<%>.
+
+  my $k = $i + $i;     /* { IV t_;
+                          if (LIKELY(!bc_gen) && LIKELY(!BC_ADD_OVF(i_i, i_i, &t_))) {
+                            i_tmp = t_;
+                          } else { ... bc_gen = 1; pp_add ... } } */
+
+The result is an integer in the C variable of the op target, or of a
+lexical which holds only such values, C<{xint}> with B<-Dy>: it has no
+other values than integers and the results of these ops, and nothing else
+sees it. Its SV is not written in loops.
+
+With the first overflow the function leaves these C integers for the rest
+of its call: C<bc_gen> is set, the pending C values are stored into their
+SVs, and the perl op computes the NV or UV. From then on the SVs hold the
+values, which may be any number, and each of these ops takes the other
+branch with the checked arithmetic on SVs, as without B<-fspeculate>. The
+code which only converts a value reads the one or the other: as index
+C<(bc_gen ? SvIV(sv) : iv)>.
+
+A speculated lexical which is loaded from its SV, after a perl op may have
+stored into it, is checked to be an IV, else C<bc_gen> is set too. So the
+C integers do not depend on the inference of the other ops.
+
+In an eval block and in a try these lexicals are in their SVs, as any
+other untyped lexical, see C<try_region>. Nothing is speculated in a
+function with a C<goto>.
+
+=cut
+
+sub spec_binop {
+  my ( $op, $name ) = @_;
+  my $assign = $op->flags & OPf_STACKED;
+  my $robj   = pop @stack;
+  my $lobj   = pop @stack;
+  my $targ   = $assign ? $lobj : $pad[ $op->targ ];
+  my $t      = $targ->{sv};
+  $curcop->write_back if $curcop and $curcop->[0];
+  # The C integers, and the operands of the other branch as for the checked
+  # ops: the SV of a speculated one then holds its value
+  my $operand = sub {
+    my $obj = shift;
+    return [ 'i', $obj->as_int ] if $obj->spec_kind eq 'i' and !$obj->{spec};
+    my $c = $obj->as_spec;
+    return [ 'x', $c, $obj->{sv} ];
+  };
+  my $r = $operand->($robj);
+  my $l = $operand->($lobj);
+  # the lvalue of an exact integer which is not yet stored
+  $lobj->as_sv if $assign and $l->[0] eq 'i';
+  # a pending store into the target, which may be tied
+  $targ->flush_store unless $assign;
+  my $deopt = spec_deopt();
+  my $gen   = sub {
+    my ( $side, $o ) = @_;
+    return "${side}i_ = $o->[1]; ${side}t_ = 1;" if $o->[0] eq 'i';
+    return sprintf( "%s_ = %s; %st_ = bc_num(%s_, &%si_, &%sn_);", $side, $o->[2], ($side) x 4 );
+  };
+  runtime( "{ IV t_;",
+           sprintf( "if (LIKELY(!bc_gen) && LIKELY(!%s(%s, %s, &t_))) {\t/* %s */",
+                    $spec_ovf{$name}, $l->[1], $r->[1], $op->name ) );
+  spec_store( $targ, "t_" );
+  my $flags = $targ->{flags};
+  my $magic = ( $assign or !( $flags & TEMPORARY ) ) ? " SvSETMAGIC($t);" : "";
+  runtime( "} else {",
+           "if (!bc_gen) { $deopt }",
+           "{ IV li_ = 0, ri_ = 0; NV ln_ = 0, rn_ = 0; int lt_, rt_; SV *l_ = NULL, *r_ = NULL;",
+           $gen->( 'r', $r ),
+           $assign ? "l_ = $t; lt_ = bc_num(l_, &li_, &ln_);" : $gen->( 'l', $l ),
+           "if (lt_ >= 0 && rt_ >= 0 && bc_$name(aTHX_ $t, lt_, li_, ln_, rt_, ri_, rn_)) {$magic }",
+           "else {",
+           ( map { $_->[1]->[0] eq 'i' ? "$_->[0]_ = sv_2mortal(newSViv($_->[0]i_));" : () }
+               $assign ? () : [ 'l', $l ], [ 'r', $r ] ),
+           "EXTEND(sp, 2); PUSHs(l_); PUSHs(r_);" );
+  doop($op);
+  runtime( "sv = POPs;",
+           "if (sv != $t) sv_setsv_mg($t, sv);",
+           "}", "}", "}", "}" );
+  $targ->{flags} = $flags;    # as after the first branch
+  $know_op = 0;
+  # not written back at the end of the block of a loop without its use
+  push @stack, $targ unless flow_unused($op);
+  return $op->next;
+}
+
+# ++ and -- of a speculated lexical: as above, with sv_inc or sv_dec in the
+# other branch
+sub spec_incdec {
+  my ( $obj, $inc ) = @_;
+  my $sv    = $obj->{sv};
+  my $c     = $obj->as_spec;
+  my $deopt = spec_deopt();
+  runtime( sprintf( "if (LIKELY(!bc_gen) && LIKELY(%s != %s)) {", $c, $inc ? "IV_MAX" : "IV_MIN" ) );
+  spec_store( $obj, $c . ( $inc ? " + 1" : " - 1" ) );
+  runtime( "} else {",
+           "if (!bc_gen) { $deopt }",
+           sprintf( "%s(%s); SvSETMAGIC(%s);", $inc ? "sv_inc" : "sv_dec", $sv, $sv ),
+           "}" );
+}
+
 # add, subtract and multiply
 sub checked_binop {
   my ( $op, $name ) = @_;
   my $assign = $op->flags & OPf_STACKED;
   my $targ   = $assign ? undef : $pad[ $op->targ ];
+  return spec_binop( $op, $name ) if $spec_ovf{$name} and spec_operands($op);
+  # the lvalue of an assignment operator, which is not typed
+  my $lvalue = $assign && @stack >= 2 ? $stack[-2] : undef;
   my ( $l, $r ) = checked_operands( $op, $assign );
   my $t = $assign ? "l_" : $targ->{sv};
   # a tied or typed target: op= and my $x = $a + $b with OPpTARGET_MY
@@ -7448,9 +7764,10 @@ sub checked_binop {
   runtime( "$$res = POPs;", "}", "}" );
   $know_op = 0;
   checked_invalidate();
-  if ($targ) {
-    $targ->invalidate;
-    $targ->{flags} |= VALID_SV;
+  # also a speculated lexical, which checked_invalidate keeps
+  foreach my $obj ( grep { ref $_ eq 'B::Stackobj::Padsv' } $targ, $lvalue ) {
+    $obj->invalidate;
+    $obj->{flags} |= VALID_SV;
   }
   push @stack, checked_result($res);
   return $op->next;
@@ -8091,6 +8408,21 @@ sub sassign {
     $dst = pop @stack;
     $src = pop @stack;
     ( $src, $dst ) = ( $dst, $src ) if $backwards;
+    # A speculated lexical gets the C integer, and with bc_gen the SV
+    if ( $spec_on and $dst->{spec} and ref $src ne 'B::Stackobj::Bool'
+         and ( my $kind = $src->spec_kind ) ) {
+      if ( $kind eq 'i' ) {
+        $dst->set_int( $src->as_int );
+      }
+      elsif ( $src != $dst ) {
+        my $c = $src->as_spec;
+        $dst->set_spec($c);
+        runtime( sprintf( "if (UNLIKELY(bc_gen)) %s(%s, %s);",
+                          $opt_magic ? "SvSetMagicSV" : "SvSetSV", $dst->{sv}, $src->{sv} ) );
+      }
+      push @stack, $dst unless flow_unused($op);
+      return $op->next;
+    }
     my $type = $src->{type};
     # A typed lexical gets the C value of a number or another lexical
     my $dtype = ref $dst eq 'B::Stackobj::Padsv' ? $dst->{type} : T_UNKNOWN;
@@ -8200,6 +8532,9 @@ sub pp_preinc {
     elsif ( $type == T_NUM ) {
       $obj->set_double( $obj->as_double . " + 1" );
     }
+    elsif ( $obj->{spec} ) {
+      spec_incdec( $obj, 1 );
+    }
     else {
       runtime sprintf( "PP_PREINC(%s);", $obj->as_sv );
       $obj->invalidate();
@@ -8209,6 +8544,14 @@ sub pp_preinc {
     runtime_store("PP_PREINC(TOPs);");
   }
   native_void( $op, $native );
+  return $op->next;
+}
+
+# Only of a speculated lexical, see spec_incdec
+sub pp_predec {
+  my $op = shift;
+  return default_pp($op) unless @stack >= 1 and $stack[-1]->{spec};
+  spec_incdec( $stack[-1], 0 );
   return $op->next;
 }
 
@@ -9177,6 +9520,8 @@ sub cc {
   init_pp($name);
   native_analysis() if $opt_type_infer;
   $flow_types = $opt_type_infer ? flow_analysis( $root, @padlist ) : undef;
+  $spec_on = $opt_speculate && $flow_types && $$root && $flow_spec{$$root} ? 1 : 0;
+  @spec_lex = ();
   $try_ops  = $$root ? try_ops($root) : {};
   $B::Stackobj::in_try = $in_try = 0;
   load_pad(@padlist);
@@ -9243,6 +9588,8 @@ sub cc {
   if ( $debug{timings} ) {
     warn sprintf( "Saving runtime at %s\n", timing_info );
   }
+  # set with the first integer overflow, see spec_binop
+  declare( "int", "bc_gen = 0" ) if $spec_on and grep { /\bbc_gen\b/ } @$runtime_list_ref;
   declare_pad(@padlist);
   save_runtime();
 }
@@ -9566,10 +9913,10 @@ OPTION:
       $arg = 1 if $arg eq "";
       # only the optimisations of the levels, not the ones to be set explicitly
       $freetmps_each_bblock = $freetmps_each_loop = $opt_aelem = $opt_type_attr = 0;
-      $opt_type_infer = 0;
+      $opt_type_infer = $opt_speculate = 0;
       if ($arg >= 2) {
         $freetmps_each_loop = 1;
-        $opt_type_infer = 1 if $CVf_HASEVAL; # silently not before 5.18
+        $opt_type_infer = $opt_speculate = 1 if $CVf_HASEVAL; # silently not before 5.18
         if (!$ITHREADS) {
           #warn qq(Warning: ignoring -faelem with threaded perl\n);
           $opt_aelem = 1; # unstable, test: 68 pp_padhv targ assert
