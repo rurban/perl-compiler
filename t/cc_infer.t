@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 20;
+plan tests => 22;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -597,3 +597,59 @@ my $c = 0; my $f = sub { $c += 2 }; $c = 1; $f->(); $c = $c * 2 + $t; print "$c 
 my $r = 0; my $ref = \$r; $r = 3; $$ref++; print $r + 1, "\n";
 EOF
 ctest(20, '^1 3\.5 7\.5 11 5$', "CC,-O2", $base, $shared, "store into a captured lexical before magic");
+
+# Direct subs with integers of any size, and with any arguments: +, - and *
+# of two integers are an integer, with an overflow check. The call checks
+# its arguments, and with other ones than plain integers, or an overflow,
+# it calls the sub as every other sub. After 4 overflows always. Such a
+# C function stores nothing into an array of the main program.
+my $checked = <<'EOF';
+use strict;
+sub fact { my $n = $_[0]; return 1 if $n < 2; return $n * fact($n - 1) }
+sub fib { my $n = $_[0]; return $n if $n < 2; return fib($n - 1) + fib($n - 2) }
+sub deep { my $n = $_[0]; my $d = $_[1]; return $n * $n if $d == 0; return deep($n, $d - 1) + 1 }
+sub cnt { my $n = $_[0]; my $c = 0; my @a = (1) x 3; for my $i (1 .. $n) { $a[$i % 3] = 2; $c = $c + $i * $i } $c + $a[0] }
+my @acc; BEGIN { @acc = (1.5, 2.5) }
+sub bump { my $i = $_[0]; my $j = $i + 1; $acc[0] = 0.5 if $i > 2; $j }
+sub tfib { my $n = $_[0]; return fib($n + 1) }
+my ($x, $y) = (6, 2);
+my %h = (k => 5, s => "7", f => 2.5);
+print join(" ", fact(20), fact(21), fact($h{k}), fact($h{s}), fact($h{f})), "\n";
+print join(" ", fib(20), fib("15"), fib($x), tfib(9), tfib("11")), "\n";
+print join(" ", deep($x, $y), deep(4000000000, 3), deep(3037000499, 1)), "\n";
+print join(" ", map( { deep(4000000000 + $_, 2) } 1 .. 6 ), deep(5, 2)), "\n";
+print join(" ", cnt(10), cnt(3000000), cnt(0)), "\n";
+print bump(1), " ";
+print $acc[0], " ", bump(9223372036854775807), " ";
+print bump(3), " ", $acc[0], "\n";
+EOF
+my $checked_out = <<'EOF';
+2432902008176640000 5.10909421717094e+19 120 5040 2.5
+6765 610 8 55 144
+38 16000000000000000003 9223372030926249002
+16000000008000000003 16000000016000000006 16000000024000000011 16000000032000000018 16000000040000000027 16000000048000000038 27
+387 9000004500000500002 1
+2 1.5 9223372036854775808 4 0.5
+EOF
+chomp $checked_out;
+ctest(21, '^'.quotemeta($checked_out).'$', "CC,-O2", $base,
+      $checked, "direct subs with overflow checks and guarded calls");
+
+my $yfile = "${base}_y";
+open my $yfh, '>', "$yfile.pl" or die "$yfile.pl: $!";
+print $yfh $checked;
+close $yfh;
+my $X = $^X =~ m/\s/ ? qq{"$^X"} : $^X;
+my $Mblib = Mblib;
+my ($result, $out, $stderr) =
+  run_cmd("$X $Mblib -MO=-qq,CC,-O2,-Dy,-o$yfile.c $yfile.pl", 300);
+my $c = '';
+if (open my $cfh, '<', "$yfile.c") { local $/; $c = <$cfh>; close $cfh }
+my @direct = sort $c =~ m{/\* direct sub (\w+: (?:direct\d+_\w+\(\), overflow checked|no, overflow check and a store into an array)) \*/}g;
+s/direct\d+_/direct_/ for @direct;
+is( "@direct",
+    join( " ", "bump: no, overflow check and a store into an array",
+          map { "$_: direct_$_(), overflow checked" } qw(cnt deep fact fib tfib) ),
+    "-Dy: the overflow checked direct subs" )
+  or diag($stderr);
+unlink "$yfile.pl", "$yfile.c";

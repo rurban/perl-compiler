@@ -1515,6 +1515,10 @@ my %ipo_holders;       # $$cv => { the stash entries and references to it }
 my %ipo_mark;          # $$entersub => the pushmark of a direct call
 my %ipo_callops;       # $$cv => [ the entersubs of its direct calls ]
 my %ipo_variant_of;    # $$entersub => the variant of the sub for its arguments
+my %ipo_guess;         # $$entersub => 1 if the C types of its arguments are guessed
+my %ipo_callop;        # $$entersub => the op of a direct call
+my %direct_guard;      # $$entersub => the variant of a guarded call, see direct_guarded
+my %ipo_callee;        # $$entersub => the variant which the variant being inferred calls
 my %ipo_failed;        # $$cv => 1 for a function with unknown types
 my $ipo_variant;       # a variant of a sub is being inferred
 my %direct_mark;       # $$pushmark => [ entersub, sub, arg ops ] of their calls
@@ -2049,6 +2053,56 @@ sub flow_native_proven {
   return $ends && flow_nonneg( $ends->[0] ) && flow_below( $ends->[1], $n ) ? 1 : 0;
 }
 
+# If ++ or -- of an integer lexical cannot overflow: it is a statement of
+# the body of a while or for (;;) loop which only runs while the lexical is
+# below, for --: above, an integer, and nothing else in the loop stores
+# into it. With <= or >= only of a constant, which is never IV_MAX.
+sub flow_step_safe {
+  my $op  = shift;
+  my $kid = $flow_kids{$$op}->[0];
+  return 0 unless $kid and $kid->name eq 'padsv';
+  my $ix   = $kid->targ;
+  my $skip = sub {    # the parent, below the null ops
+    my $p = $flow_parent{ ${ $_[0] } };
+    $p = $flow_parent{$$p} while $p and $p->name eq 'null';
+    return $p;
+  };
+  my $body = $skip->($op);
+  return 0 unless $body and $body->name eq 'lineseq';
+  my $and = $skip->($body);
+  return 0 unless $and and $and->name eq 'and';
+  my $loop = $skip->($and);
+  return 0 unless $loop and $loop->name eq 'leaveloop';
+  my ( $cond, $block ) = @{ $flow_kids{$$and} || [] };
+  return 0 unless $cond and $block and $$block == $$body;
+  $cond = flow_leaf($cond) or return 0;
+  my ($cmp) = $cond->name =~ /^(?:i_)?(lt|gt|le|ge)\z/ or return 0;
+  my @operands = map { flow_leaf($_) } @{ $flow_kids{$$cond} || [] };
+  return 0 if @operands != 2 or grep { !$_ } @operands;
+  my ( $small, $large ) = $cmp eq 'lt' || $cmp eq 'le' ? @operands : reverse @operands;
+  my ( $lex, $bound ) = $op->name =~ /inc/ ? ( $small, $large ) : ( $large, $small );
+  return 0
+    unless $lex->name eq 'padsv' and $lex->targ == $ix
+    and join( ",", flow_ts($bound)->members ) eq FT_INT
+    and ( $cmp eq 'lt' or $cmp eq 'gt' or $bound->name eq 'const' );
+  my @todo = ($and);
+  while ( my $o = pop @todo ) {
+    next if $$o == $$op;
+    push @todo, @{ $flow_kids{$$o} || [] };
+    my $name = $o->name;
+    if ( $name eq 'padsv' ) {
+      return 0
+        if $o->targ == $ix
+        and ( $o->flags & ( OPf_MOD | OPf_REF ) or $o->private & OPpLVAL_INTRO );
+    }
+    else {
+      my $target = flow_target( $o, $name );
+      return 0 if defined $target and $target == $ix;
+    }
+  }
+  return 1;
+}
+
 # The rules of the ops of a native array. Returns false for the other ops.
 sub flow_native_op {
   my ( $op, $kids ) = @_;
@@ -2254,6 +2308,13 @@ sub flow_infer {
       # function, 9x slower.
       flow_result( $op, FT_NUM ) if @{ $sets[1] };
     }
+    elsif ( $ipo_variant and $name ne 'divide'
+            and !grep { !@$_ or grep { $_ >= FT_NUM } @$_ } @sets ) {
+      # Speculated for the C function of a variant: the integer of two
+      # integers, bools, or elements outside of their native array. With
+      # an overflow the direct sub is left, see ipo_speculated.
+      flow_result( $op, FT_INT );
+    }
     elsif ( !grep { !@$_ } @sets ) {    # else not yet known
       flow_result( $op, FT_ANY );
     }
@@ -2289,7 +2350,11 @@ sub flow_infer {
     my $limit = $name eq 'negate' ? FT_STR : FT_ANY;
     my $plain = @$kids
       && !grep { $_ >= $limit } map { flow_ts($_)->members } @$kids;
-    flow_result( $op, $plain ? @$types : FT_ANY );
+    # Speculated for the C function of a variant, as + above: - and ** of
+    # integers are an integer. It is left with any other value.
+    my $int = $plain && $ipo_variant && ( $name eq 'negate' or $name eq 'pow' )
+      && !grep { my @m = flow_ts($_)->members; !@m or grep { $_ != FT_INT } @m } @$kids;
+    flow_result( $op, $int ? FT_INT : $plain ? @$types : FT_ANY );
   }
   elsif ( $flow_alloc{$name} ) {
     flow_result( $op, flow_site_type( $flow_alloc{$name}, $op ) );
@@ -2495,6 +2560,7 @@ sub flow_solve {
 
   $ipo_self    = $variant || $ipo{$$cv};
   $ipo_variant = $variant ? 1 : 0;
+  %ipo_callee = ();
   ( %flow_ts, %flow_parent, %flow_kids, %flow_queued, %flow_unread ) = ();
   ( @flow_var, @flow_users, @flow_ops, @flow_stack ) = ();
   %flow_native_users = ();
@@ -2552,6 +2618,13 @@ sub flow_solve {
     }
     ipo_return($root) if $ipo_self;
   } while $flow_again;
+  if ($variant) {
+    my $spec = !$flow_unknown && ipo_speculated() ? 1 : 0;
+    if ( $spec != ( $variant->{spec} || 0 ) ) {
+      $variant->{spec} = $spec;
+      $native_changed = 1;
+    }
+  }
   return !$flow_unknown;
 }
 
@@ -3165,8 +3238,12 @@ only: C<sq(3)> and C<sq(1.5)> call different variants of C<sq>. Each
 variant is inferred with the types of the arguments of its calls only,
 and has its own return type. With one type set for all calls C<sq("7")>
 would make the argument of C<sq> a C<str>, and no call could use a C
-function. Only the direct subs use the variants, see L</direct_analysis>.
-The sub compiled as every other sub has the types of all its calls.
+function. A call with an argument of an unknown type, as C<sq($h{x})>,
+has the variant with an C<IV> for it, and checks the argument at
+run-time. Only the direct subs use the variants, see L</direct_analysis>.
+The sub compiled as every other sub has the types of all its calls. In a
+variant C<+>, C<->, C<*> and C<**> of two integers are an integer, for
+any other function they are of any type: a double with an overflow.
 
 =cut
 
@@ -3561,6 +3638,7 @@ sub ipo_analysis {
       my ( $op, $callee, $args, $lex, $mark ) = @$call;
       my $closed = $ipo{$$callee} or next;
       $ipo_call{$$op} = [ $closed, $args ];
+      $ipo_callop{$$op} = $op;
       $ipo_mark{$$op} = [ $mark, $op ] if $mark and ipo_is_mark($mark);
       if ( $closed->{reads} ) {
         $ipo_arg{$$_} = 1 for @$lex;
@@ -3585,23 +3663,71 @@ sub ipo_param_types {
 }
 
 # The C types of the arguments of a call which the sub reads, if they are
-# all numbers, with their types
+# all numbers, with their types. With $guess also of a call with any other
+# arguments, which may be numbers: an unknown value is guessed as IV, and
+# the third value is true. Such a call checks its arguments at run-time,
+# see direct_guarded.
 sub ipo_signature {
-  my ( $sub, $args ) = @_;
+  my ( $sub, $args, $guess ) = @_;
   my $n = $sub->{nparams};
-  return unless $sub->{reads} and @$args >= $n;
-  my ( @ctypes, @sets );
+  return unless $sub->{reads};
+  my ( @ctypes, @sets, $guessed );
   foreach my $arg (@$args) {
     my $value = flow_leaf($arg);
-    return
-      unless $value and $flow_scalar{ $value->name }
-      and !( $value->name eq 'padsv' and $value->private & OPpLVAL_INTRO );
+    unless ( $value and $flow_scalar{ $value->name }
+             and !( $value->name eq 'padsv' and $value->private & OPpLVAL_INTRO ) ) {
+      $guessed = 1;    # a list, with any number of values
+      last;
+    }
     next if @sets >= $n;
     my @types = flow_ts($arg)->members;
-    push @sets, \@types;
-    push @ctypes, direct_ctype(@types) || return;
+    return unless @types;    # not yet known
+    my $ctype = direct_ctype(@types);
+    unless ($ctype) {
+      $ctype = grep( { $_ == FT_ANY or $_ == FT_INT } @types ) ? 'IV'
+             : grep( { $_ == FT_NUM } @types )                 ? 'NV'
+             :                                                   return;
+      @types   = ( $ctype eq 'IV' ? FT_INT : FT_NUM );
+      $guessed = 1;
+    }
+    push @sets,   \@types;
+    push @ctypes, $ctype;
   }
-  return ( join( ",", @ctypes ), \@sets );
+  while ( @sets < $n ) {    # less arguments, or after a list
+    push @sets,   [FT_INT];
+    push @ctypes, 'IV';
+    $guessed = 1;
+  }
+  return if $guessed and !$guess;
+  return ( join( ",", @ctypes ), \@sets, $guessed );
+}
+
+# If the variant which was inferred has an integer op which may overflow,
+# or calls such a variant: its C function may be left then, see
+# direct_analysis. These are the ops which direct_expr compiles with an
+# overflow check: + - * ** with an integer as value, which only flow_infer
+# speculates, ++ and -- of an integer lexical, and - of an integer.
+sub ipo_speculated {
+  return 1 if grep { $_ and $_->{spec} } values %ipo_callee;
+  foreach my $op (@flow_ops) {
+    my $name = $op->name;
+    my $kids = $flow_kids{$$op} || [];
+    if ( $flow_arith{$name} or $name eq 'pow' ) {
+      return 1 if $name ne 'divide' and join( ",", flow_ts($op)->members ) eq FT_INT;
+    }
+    elsif ( $flow_incdec{$name} ) {
+      my $kid = $kids->[0];
+      return 1
+        if $name !~ /^i_/ and $kid and $kid->name eq 'padsv' and $flow_var[ $kid->targ ]
+        and direct_ctype( $flow_var[ $kid->targ ]->members ) eq 'IV'
+        and !flow_step_safe($op);
+    }
+    elsif ( $name eq 'negate' ) {
+      return 1
+        if grep { $_ == FT_INT or $_ == FT_UNDEF } map { flow_ts($_)->members } @$kids;
+    }
+  }
+  return 0;
 }
 
 # The variant of a closed sub for the calls with arguments of these C types.
@@ -3666,17 +3792,27 @@ sub ipo_call {
     $changed = 1;
   }
   $flow_again = $native_changed = 1 if $changed;
-  # not from a function with unknown types
-  my $variant;
+  # Not from a function with unknown types. A direct sub calls only with
+  # numbers, any other function may guess them.
+  my ( $variant, $guessed );
   unless ( $ipo_failed{$$flow_curcv} ) {
-    my ( $sig, $sets ) = ipo_signature( $sub, $args );
+    my ( $sig, $sets );
+    ( $sig, $sets, $guessed ) = ipo_signature( $sub, $args, !$ipo_variant );
     $variant = ipo_variant( $sub, $sig, $sets, 1 ) if defined $sig;
   }
-  $ipo_variant_of{$$op} = $variant unless $ipo_variant;
-  flow_result( $op,
-    ( $op->flags & OPf_WANT ) == OPf_WANT_SCALAR
-    ? ( $variant || $sub )->{ret}->members
-    : FT_ANY );
+  my $scalar = ( $op->flags & OPf_WANT ) == OPf_WANT_SCALAR;
+  my @types  = $scalar ? ( $variant || $sub )->{ret}->members : (FT_ANY);
+  if ($ipo_variant) {
+    $ipo_callee{$$op} = $variant;    # it is left with its callee
+  }
+  else {
+    $ipo_variant_of{$$op} = $variant;
+    $ipo_guess{$$op}      = $guessed;
+    # with other arguments, or an overflow, the sub itself is called
+    push @types, $sub->{ret}->members
+      if $scalar and $variant and ( $guessed or $variant->{spec} );
+  }
+  flow_result( $op, @types );
 }
 
 # The types of the value of the last statement of a sub, or of a return, in
@@ -3703,8 +3839,11 @@ sub ipo_value {
   if ( $name eq 'and' or $name eq 'or' or $name eq 'dor' ) {
     return @kids == 2 ? ( flow_ts( $kids[0] )->members, ipo_value( $kids[1] ) ) : (FT_ANY);
   }
-  # a tail call, in the context of our caller
-  return $ipo_call{$$op}->[0]->{ret}->members if $name eq 'entersub' and $ipo_call{$$op};
+  # a tail call, in the context of our caller: of a variant by a variant
+  if ( $name eq 'entersub' and $ipo_call{$$op} ) {
+    my $callee = $ipo_variant && $ipo_callee{$$op} || $ipo_call{$$op}->[0];
+    return $callee->{ret}->members;
+  }
   return $flow_scalar{$name} ? flow_ts($op)->members : (FT_ANY);
 }
 
@@ -3745,7 +3884,7 @@ C types of its arguments in its name, if there are several:
 
     static NV direct1_advance(pTHX_ NV a0);
     static NV direct2_eval_A(pTHX_ IV a0, IV a1);
-    static NV direct3_fib_IV(pTHX_ IV a0);
+    static IV direct3_fib_IV(pTHX_ IV a0);
     static NV direct4_fib_NV(pTHX_ NV a0);
 
 Its calls are compiled to calls of this C function, without the perl
@@ -3779,9 +3918,26 @@ The errors of perl are kept, with the line of their statement: the
 integer division by zero, the modulus zero, the square root of a negative
 number and a range outside of the integers. C</> by zero is infinite, as
 with every C</> inlined by B::CC. A number is computed as in perl, as
-C<NV> or as C<IV>, with the integer overflow of C<use integer>. But
+C<NV> or as C<IV>. Only C<++> and C<--> of an element of a native array of
+integers wrap, as with C<use integer>. But
 integers beyond 2**53 in a lexical typed C<num> lose their precision, as
 with every lexical typed by B<-ftype-infer>.
+
+C<+>, C<->, C<*> and C<**> of two integers are an integer, computed as
+C<IV> with an overflow check: C<fib> and C<fact> are C functions of
+integers. So are C<++> and C<--> of an integer lexical and C<-> of an
+integer. C<++> and C<--> need no check as a statement of a C<while> or
+C<for (;;)> loop which only runs while the lexical is below, or above, an
+integer, as in C<for (my $i = 0; $i E<lt> $n; $i++)>, if nothing else in
+the loop assigns to it. Perl
+continues with an unsigned integer or a double after an overflow. The C
+function is left then, as all direct subs which called it, and the call in
+the function which is not a direct sub calls the sub compiled as every
+other sub instead, with the same arguments, which computes as perl. The sub
+is run twice up to the overflow. So such a direct sub, I<overflow checked>
+with C<-Dy>, stores into no native array of another function, what the
+second run would see: else it is no direct sub. After 4 overflows its C
+function is not called anymore.
 
 An element of a native array with an index which is not proven to be in
 the array is checked as described in L</native_analysis>, but not with
@@ -3797,8 +3953,18 @@ calls, as a direct sub and as any other compiled sub.
 The arguments of a direct call are numeric constants, typed lexicals,
 elements of native arrays which are proven to be in the array, C<+>, C<->,
 C<*>, C</> of them, and every other lexical or C<$_> which holds a number.
-Any other call uses the sub compiled as every other sub. C<-Dy> prints
-the variants and their C functions, or why a variant is none.
+
+Any other call from a function which is not a direct sub is B<guarded>:
+with arguments whose types are not known at compile-time, as
+C<fib($ARGV[0])>, an element of a hash or the value of another call, and
+every call of an overflow checked sub. Its arguments are pushed on the perl
+stack as for every call. Then the variant with an C<IV> for each unknown
+argument is called, if they are all plain integers at run-time, and plain
+doubles for its C<NV> arguments: no string, bool, unsigned integer,
+reference or value with get magic. Its value is pushed as a new scalar.
+With any other argument the sub compiled as every other sub is called.
+C<-Dy> prints the variants and their C functions, or why a variant is
+none.
 
 =cut
 
@@ -3882,6 +4048,26 @@ direct_pow_nv(IV left, IV right)
     case 2: return (NV)(UV)iv;
     }
     return nv;
+}
+
+/* If it is an integer. The power of a power of 2 is a double in perl:
+   below 1e15 it prints and computes as the integer. */
+__attribute__unused__ static bool
+direct_pow_int(IV left, IV right, IV *res)
+{
+    IV iv = 0;
+    NV nv = 0.0;
+    switch (direct_ipow(left, right, &iv, &nv)) {
+    case 1:
+	*res = iv;
+	return TRUE;
+    case 0:
+	if (nv > -1e15 && nv < 1e15 && (NV)(IV)nv == nv) {
+	    *res = (IV)nv;
+	    return TRUE;
+	}
+    }
+    return FALSE;
 }
 
 /* as SvIV of it */
@@ -4221,12 +4407,29 @@ sub direct_copied {
 
 my %direct_cmp = ( lt => '<', gt => '>', le => '<=', ge => '>=', eq => '==', ne => '!=' );
 
+# Leaves a direct sub which computed an integer with an overflow, or which
+# called one: the caller runs the sub compiled as every other sub instead.
+sub direct_leave {
+  my ( $c, $overflow ) = @_;
+  $c->{spec} = 1;
+  return sprintf( "{ %s%sreturn 0; }", $overflow ? "bc_deopt = 1; " : "", $c->{enter} ? "LEAVE; " : "" );
+}
+
 # The C expression of an arithmetic op of two values, as its pp function
-# computes it
+# computes it. $checked: the integer of two integers, as flow_infer
+# speculated it.
 sub direct_binop {
-  my ( $name, $l, $r, $c, $want ) = @_;
+  my ( $name, $l, $r, $c, $want, $checked ) = @_;
   my $nonzero = defined $r->[2] && $r->[2] != 0;
   if ( $name eq 'add' or $name eq 'subtract' or $name eq 'multiply' ) {
+    if ($checked) {
+      die "$name of an int\n" if $l->[1] eq 'NV' or $r->[1] eq 'NV';
+      my $var = direct_var( $c, 'IV' );
+      my $ovf = { add => 'BC_ADD_OVF', subtract => 'BC_SUB_OVF', multiply => 'BC_MUL_OVF' }->{$name};
+      direct_line( $c, sprintf( "if (UNLIKELY(%s(%s, %s, &%s))) %s",
+                                $ovf, direct_iv($l), direct_iv($r), $var, direct_leave( $c, 1 ) ) );
+      return [ $var, 'IV' ];
+    }
     my $operator = { add => '+', subtract => '-', multiply => '*' }->{$name};
     return [ sprintf( "%s %s %s", direct_nv($l), $operator, direct_nv($r) ), 'NV' ];
   }
@@ -4238,6 +4441,14 @@ sub direct_binop {
     direct_die( $c, direct_iv($r) . " == 0", '"Illegal division by zero"' )
       unless $nonzero or $l->[1] eq 'NV' or $r->[1] eq 'NV';
     return [ sprintf( "%s / %s", direct_nv($l), direct_nv($r) ), 'NV' ];
+  }
+  if ( $name eq 'pow' and $checked ) {    # an integer, or the sub is left
+    die "$name of an int\n" if $l->[1] eq 'NV' or $r->[1] eq 'NV';
+    $direct_helper{pow} = 1;
+    my $var = direct_var( $c, 'IV' );
+    direct_line( $c, sprintf( "if (UNLIKELY(!direct_pow_int(%s, %s, &%s))) %s",
+                              direct_iv($l), direct_iv($r), $var, direct_leave( $c, 1 ) ) );
+    return [ $var, 'IV' ];
   }
   if ( $name eq 'pow' and !( $l->[1] eq 'IV' and $r->[1] eq 'IV' ) ) {
     $direct_helper{pow} = 1;
@@ -4314,15 +4525,19 @@ sub direct_expr {
     return direct_lvalue( $op, $c );
   }
   if ( $name =~ /^(?:i_)?(?:add|subtract|multiply|divide|modulo|pow)\z/ and @$kids == 2 ) {
+    # the integer of + - * ** of two integers, with an overflow check
+    my $checked = ( $flow_arith{$name} && $name ne 'divide' or $name eq 'pow' )
+      && join( ",", flow_ts($op)->members ) eq FT_INT;
     if ( $op->flags & OPf_STACKED ) {
       my $lvalue = direct_lvalue( $kids->[0], $c );
       my $right  = direct_expr( $kids->[1], $c );
-      return direct_store( $lvalue, direct_binop( $name, $lvalue, $right, $c, $lvalue->[1] ), $c );
+      return direct_store( $lvalue,
+        direct_binop( $name, $lvalue, $right, $c, $lvalue->[1], $checked ), $c );
     }
     my $int   = $name =~ /^i_/ ? 'IV' : undef;
     my $left  = direct_expr( $kids->[0], $c, $int );
     my $right = direct_expr( $kids->[1], $c, $int );
-    my $value = direct_binop( $name, $left, $right, $c, $want );
+    my $value = direct_binop( $name, $left, $right, $c, $want, $checked );
     return direct_tmp( $c, $value->[1], $value->[0], $op );
   }
   if ( $name =~ /^(i_)?(lt|gt|le|ge|eq|ne)\z/ and @$kids == 2 ) {
@@ -4346,7 +4561,12 @@ sub direct_expr {
   if ( ( $name eq 'negate' or $name eq 'i_negate' ) and @$kids == 1 ) {
     my $value = direct_expr( $kids->[0], $c, $name eq 'i_negate' ? 'IV' : $want );
     if ( $name eq 'i_negate' or $value->[1] eq 'IV' ) {
-      return direct_tmp( $c, 'IV', "(IV)(0 - (UV)" . direct_iv($value) . ")", $op );
+      my $v = direct_iv($value);
+      if ( $name eq 'negate' ) {    # of IV_MIN it is a double
+        $v = direct_tmp( $c, 'IV', $v )->[0];
+        direct_line( $c, "if (UNLIKELY($v == IV_MIN)) " . direct_leave( $c, 1 ) );
+      }
+      return direct_tmp( $c, 'IV', "(IV)(0 - (UV)$v)", $op );
     }
     # - of the integer 0 is 0, not -0.0
     my @types = flow_ts( $kids->[0] )->members;
@@ -4366,9 +4586,20 @@ sub direct_expr {
       direct_line( $c, "$old->[0] = $lvalue->[0];" );
     }
     my $operator = $name =~ /inc/ ? '+' : '-';
-    direct_line( $c, $lvalue->[1] eq 'IV'
-      ? "$lvalue->[0] = (IV)((UV)$lvalue->[0] $operator 1);"
-      : "$lvalue->[0] $operator= 1.0;" );
+    if ( $lvalue->[1] eq 'IV' and $name !~ /^i_/ and $kids->[0]->name eq 'padsv'
+         and !flow_step_safe($op) ) {
+      # an integer lexical: with an overflow it is a double, see direct_binop
+      my $var = direct_var( $c, 'IV' );
+      direct_line( $c,
+        sprintf( "if (UNLIKELY(%s(%s, 1, &%s))) %s", $name =~ /inc/ ? 'BC_ADD_OVF' : 'BC_SUB_OVF',
+                 $lvalue->[0], $var, direct_leave( $c, 1 ) ),
+        "$lvalue->[0] = $var;" );
+    }
+    else {
+      direct_line( $c, $lvalue->[1] eq 'IV'
+        ? "$lvalue->[0] = (IV)((UV)$lvalue->[0] $operator 1);"
+        : "$lvalue->[0] $operator= 1.0;" );
+    }
     return $old || $lvalue;
   }
   if ( $flow_logop{$name} and @$kids == ( $name eq 'cond_expr' ? 3 : 2 ) ) {
@@ -4430,7 +4661,10 @@ sub direct_expr {
     my @values = map { direct_expr( $_, $c ) } @$args;
     my @args   = map { direct_as( $values[$_], $sub->{ptypes}->[$_] ) } 0 .. $sub->{nparams} - 1;
     $c->{deps}->{ $sub->{direct} } = $sub;
-    return direct_tmp( $c, $sub->{rtype}, direct_call_expr( $sub, @args ) );
+    my $value = direct_tmp( $c, $sub->{rtype}, direct_call_expr( $sub, @args ) );
+    # left with an overflow: its value is not the one of the sub
+    direct_line( $c, "if (UNLIKELY(bc_deopt)) " . direct_leave($c) ) if $sub->{spec};
+    return $value;
   }
   die "$name\n";
 }
@@ -4729,6 +4963,13 @@ sub direct_compile {
   my $why;
   eval { direct_stmt( $root, \%c, 1 ); 1 } or chomp( $why = $@ );
   return $why if defined $why;
+  return "overflow check" if $c{spec} and !$sub->{spec};    # not inferred
+  # A store which its caller sees: into a native array of another function
+  $sub->{writes} = 1
+    if grep {
+      my $r = $native_op{$$_};
+      $r and !$r->{n}->{local} and ( $r->{lvalue} or $r->{role} eq 'push' or $r->{role} eq 'assign' )
+    } @flow_ops;
   $sub->{dies} = $c{dies};    # with an error of perl
   $sub->{deps} = $c{deps};    # the direct subs it calls
   $sub->{body} = [ $c{vars}, $c{lines}, $c{enter} ];
@@ -4804,6 +5045,48 @@ sub direct_arg {
   return;
 }
 
+# A call of a direct sub whose arguments are not known to be numbers, or
+# which may be left with an integer overflow, at its entersub: the
+# arguments and the sub are on the perl stack. With plain numbers of the C
+# types of the variant its C function is called, and its value is pushed
+# for the op after the call. With any other arguments, or if it was left,
+# the sub compiled as every other sub is called, with the same arguments:
+# such a direct sub has stored nothing which that sees. After 4 overflows
+# the C function is not tried anymore, each one ran it for nothing.
+sub direct_guarded {
+  my ( $op, $sub ) = @_;
+  my $next   = $op->next;
+  return unless $$next and $leaders->{$$next};    # with its label, see cc
+  my @ptypes = @{ $sub->{ptypes} };
+  my $spec   = $sub->{spec};
+  my $gimme  = gimme($op);
+  my @guard  = ( sprintf( "sp - a_ > %d", scalar @ptypes ),
+                 map { sprintf( "BC_PLAIN_%s(a_[%d])", $ptypes[$_], $_ + 1 ) } 0 .. $#ptypes );
+  unshift @guard, "LIKELY($sub->{direct}_ok > 0)" if $spec;
+  my $call = direct_call_expr( $sub,
+    map { sprintf( "Sv%sX(a_[%d])", $ptypes[$_], $_ + 1 ) } 0 .. $#ptypes );
+  my $push = sprintf( "PUSHs(sv_2mortal(%s(r_)));", $sub->{rtype} eq 'IV' ? 'newSViv' : 'newSVnv' );
+  $push = !defined $gimme ? "if (block_gimme() != G_VOID) $push" : $gimme == G_VOID ? undef : $push;
+  runtime( "{ SV ** const a_ = PL_stack_base + TOPMARK;\t/* $sub->{name} */",
+           "if (" . join( " && ", @guard ) . ") {",
+           "$sub->{rtype} r_;",
+           $spec ? "bc_deopt = 0;" : (),
+           "r_ = $call;",
+           $spec ? "if (LIKELY(!bc_deopt)) {" : (),
+           "(void)POPMARK;",
+           "sp = a_;",
+           defined $push ? $push : () );
+  # the loads for the state at the op after the call only on this path
+  my @flags = map { ref($_) ? $_->{flags} : undef } @pad;
+  save_or_restore_lexical_state($$next);
+  runtime( sprintf( "goto %s;", label($next) ) );
+  for my $i ( 0 .. $#pad ) {
+    $pad[$i]->{flags} = $flags[$i] if ref $pad[$i];
+  }
+  runtime( "}", "$sub->{direct}_ok--;" ) if $spec;
+  runtime( "}", "}" );
+}
+
 # A call of a direct sub, at its pushmark. Returns the op after the call,
 # or nothing for a call with other arguments.
 my $direct_calls = 0;
@@ -4860,8 +5143,19 @@ sub direct_analysis {
       elsif ( !$sub->{dies} and grep { $_->{dies} } @deps ) {
         $sub->{dies} = $again = 1;
       }
+      elsif ( !$sub->{writes} and grep { $_->{writes} } @deps ) {
+        $sub->{writes} = $again = 1;
+      }
+      elsif ( $sub->{spec} and $sub->{writes} ) {
+        # it would be run again, by the sub, after its store
+        $sub->{why} = "overflow check and a store into an array";
+        delete $sub->{direct};
+        $again = 1;
+      }
     }
   }
+  $decl->add("static int bc_deopt;\t/* a direct sub was left with an integer overflow */")
+    if grep { $_->{direct} and $_->{spec} } @cand;
   foreach my $sub ( grep { $_->{direct} } @cand ) {
     my @ptypes = @{ $sub->{ptypes} };
     my $proto = sprintf( "static %s %s(%s)", $sub->{rtype}, $sub->{direct},
@@ -4869,10 +5163,20 @@ sub direct_analysis {
     $decl->add("$proto;");
     push @direct, [ $proto, @{ $sub->{body} } ];
   }
-  # the calls from the functions which are not direct subs
-  foreach my $key ( keys %ipo_variant_of ) {
+  # The calls from the functions which are not direct subs. With guessed
+  # arguments, or of a sub with an overflow check, guarded at the entersub.
+  my %counted;
+  foreach my $key ( sort keys %ipo_variant_of ) {
     my $sub = $ipo_variant_of{$key};
     next unless $sub and $sub->{direct};
+    if ( $ipo_guess{$key} or $sub->{spec} ) {
+      my $op = $ipo_callop{$key};
+      next unless $op and ${ $op->next };
+      $direct_guard{$key} = $sub;
+      $decl->add("static int $sub->{direct}_ok = 4;")
+        if $sub->{spec} and !$counted{ $sub->{direct} }++;
+      next;
+    }
     my ( $mark, $op ) = @{ $ipo_mark{$key} || [] } or next;
     $direct_mark{$$mark} = [ $op, $sub, $ipo_call{$key}->[1] ];
   }
@@ -4886,7 +5190,8 @@ sub direct_analysis {
       foreach my $variant (@variants) {
         debug sprintf( "direct sub %s%s: %s\n", $sub->{name},
           @variants > 1 ? "($variant->{sig})" : "",
-          $variant->{direct} ? "$variant->{direct}()" : "no, $variant->{why}" );
+          !$variant->{direct} ? "no, $variant->{why}"
+          : "$variant->{direct}()" . ( $variant->{spec} ? ", overflow checked" : "" ) );
       }
     }
   }
@@ -7886,6 +8191,7 @@ sub pp_entersub {
   $curcop->write_back if $curcop;
   write_back_lexicals( REGISTER | TEMPORARY );
   write_back_stack();
+  direct_guarded( $op, $direct_guard{$$op} ) if %direct_guard and $direct_guard{$$op};
   # A next/last LABEL in the sub may continue at an outer loop, which may run
   # until the end of the program, leaving our context.
   runtime("{ const I32 cxix_entersub = cxstack_ix;") if ${$op->next};
@@ -8818,6 +9124,13 @@ sub cc {
   }
   local $B::Bblock::expr_roots = $opt_type_infer;
   $leaders = find_leaders( $root, $start );
+  # the fast path of a guarded direct call continues at the op after it
+  if ( %direct_guard and $$root and $flow_cv{$$root} ) {
+    foreach my $call ( grep { $direct_guard{$$_} } @{ $ipo_callops{ ${ $flow_cv{$$root} } } || [] } ) {
+      my $next = $call->next;
+      $leaders->{$$next} = $next;
+    }
+  }
   my @leaders = keys %$leaders;
   if ( $#leaders > -1 ) {
     # Don't add basic blocks of dead code.

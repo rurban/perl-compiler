@@ -74,6 +74,14 @@ bc_num(SV *sv, IV *iv, NV *nv)
     return -1;
 }
 
+/* An argument of a guarded call of a direct sub, see direct_guarded in
+   B::CC: only an IV, or only an NV. Not a string or a bool with a number,
+   a UV, a reference, or a value with get magic. */
+#define BC_PLAIN_IV(sv) \
+    ((SvFLAGS(sv) & (SVf_IOK|SVf_NOK|SVf_POK|SVf_ROK|SVs_GMG|SVf_IVisUV)) == SVf_IOK)
+#define BC_PLAIN_NV(sv) \
+    ((SvFLAGS(sv) & (SVf_IOK|SVf_NOK|SVf_POK|SVf_ROK|SVs_GMG)) == SVf_NOK)
+
 #if (defined(__GNUC__) && __GNUC__ >= 5) || defined(__clang__)
 # define BC_ADD_OVF(a, b, res) __builtin_add_overflow(a, b, res)
 # define BC_SUB_OVF(a, b, res) __builtin_sub_overflow(a, b, res)
