@@ -463,7 +463,10 @@ sub B::Stackobj::Const::new {
     elsif ( $svflags & SVf_NOK ) {
       $obj->{flags} = VALID_INT | VALID_NUM;
       $obj->{type}  = T_NUM;
-      $obj->{iv}    = $obj->{nv} = $sv->NV;
+      $obj->{iv}    = $sv->NV;
+      # the C literal with all its digits: as string it has only 15, and
+      # $x == 0.30000000000000004 was false
+      $obj->{nv}    = nvx( $sv->NV );
     }
     elsif ( $svflags & SVf_POK ) {
       $obj->{flags} = VALID_STR;
@@ -525,7 +528,7 @@ sub B::Stackobj::Const::load_double {
     $obj->{nv} = sprintf( "SvNV(%s)", $obj->{obj}->save );
   }
   else {
-    $obj->{nv} = $obj->{obj}->PV + 0.0;
+    $obj->{nv} = nvx( $obj->{obj}->PV + 0.0 );
   }
   $obj->{flags} |= VALID_NUM;
 }
