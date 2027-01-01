@@ -190,14 +190,14 @@ cperl with the fix for the NV fast path of + and * (cperl #469).
     nbody              3.44   3.63    3.75              0.046
     spectral-norm      4.38   2.69    2.72              0.46
   perl5.44.0
-    nbody              3.50   3.11    2.91              0.057
-    spectral-norm      4.10   2.92    2.92              0.48
+    nbody              3.56   3.17    3.13              0.053
+    spectral-norm      4.15   3.03    3.06              0.48
 
-nbody with -O2 is 61-75x faster than perl: its seven arrays are native C
+nbody with -O2 is 67-75x faster than perl: its seven arrays are native C
 arrays, its typed lexicals and temporaries are only C variables, without
 any store to their SVs, and its three subs are C functions which are
 called directly.
-spectral-norm is 8.5-9.5x faster than perl: eval_A, with use integer, is
+spectral-norm is 8.6-9.5x faster than perl: eval_A, with use integer, is
 a C function with IV arguments, called with the $_ and the lexical of
 the two loops over a range. These loops over $_ iterate in C, and $_[$_]
 is fetched inline. It is any scalar, so its product and the sum are

@@ -614,20 +614,22 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       `.git` (passes in the repo), with cperl `t/issue201.t` (the
       warning of its `version.pm`) and block 167 of `t/c_o3.t`, a gcc
       timeout after 300s, now 1200s.
-- [ ] Before the release once more, with the commits since: running at
-      `4c3ac89a` (`bcc-txrel`). With CC at `4c3ac89a`: `t/cc_infer.t` 22,
-      and 20 core tests with `-O2` through the harness pass with both
-      perls. The blocks 109-395 with `t/cc_o3.t` at `b6f9f948`: perl 5.44
-      253 pass, 142 TODO, cperl 275 and 120.
+- [ ] Before the release once more, with the commits since. At
+      `4c3ac89a`: all 143 `t/*.t` with perl 5.44, 3813 pass
+      (`/var/tmp/bcc/txrel-544.sum`), only `t/manifest.t` fails, in the
+      build dir. `t/c_o4.t` has 9 TODO failures of 50, before 8: the ones
+      of the corpus run of 12-31, -O4 is flaky. The two TODO tests of
+      `t/perldoc.t` pass. With cperl it is running (`bcc-txrel`,
+      `txrel-c532.sum`). 20 core tests with CC `-O2` through the harness
+      pass with both perls, and the blocks 109-395 with `t/cc_o3.t`: perl
+      5.44 253 pass, 142 TODO, cperl 275 and 120.
 - [x] Benchmarks with the LTO perls, gated at a 1 minute load below 3
       (`GATE=3 GATEMAX=8640 dev/bench2.sh`, `/var/tmp/bcc/bench7.out`).
       The sound arithmetic costs: `-O1` and `-O2,-fno-type-infer` are as
-      slow as perl with nbody (3.63 and 3.11, before 1.07 and 1.55),
-      spectral-norm with `-O2` 0.46 (0.26), fib(32) 0.012 and 0.018
-      (0.005), the sieve of the main program 0.30 and 0.35 (0.19). The
-      rows of nbody and spectral-norm with perl 5.44 are of earlier gated
-      runs, with the same C code for them: `bench7` still waits for the
-      load.
+      slow as perl with nbody (3.63 and 3.17, before 1.07 and 1.55),
+      spectral-norm with `-O2` 0.46 and 0.48 (0.26), fib(32) 0.012 and
+      0.018 (0.005), the sieve of the main program 0.30 and 0.35 (0.19).
+      All rows are of `4c3ac89a`.
 - [x] README: the benchmarks, without the column of the version before
       the native arrays.
 - [ ] Blog post, with the credit to Stalin for the flow analysis. A
