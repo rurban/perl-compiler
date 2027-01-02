@@ -991,7 +991,9 @@ sub B::PVMG::domagic($$) {
   # Nor the utf8 cache w, its offsets are no string: it was loaded with
   # the length 0 and the position -1 (panic: sv_len_utf8 cache with cperl).
   # not % of a restricted hash: the loader counts its placeholders
-  my @mglist = grep { ord($_->TYPE) and $_->TYPE !~ /^[D<\]w%]\z/ } $sv->MAGIC;
+  # Nor U, uvar: its data are the C functions of a module, as of fieldhash
+  # of Hash::Util::FieldHash, which the loaded program called (SEGV).
+  my @mglist = grep { ord($_->TYPE) and $_->TYPE !~ /^[D<\]w%U]\z/ } $sv->MAGIC;
   my ( @mgix, @namix );
   for my $mg (@mglist) {
     push @mgix, $mg->OBJ->ix;
