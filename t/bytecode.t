@@ -75,7 +75,7 @@ push @todo, (157,275,276,279,280,285,289,291,293,
              297,298,300,302,303,305,308,310..313,321,324,330,
              333..336,345..347,350,352,356..358,361,363,370,
              373..380,383,385,387..390,393,394);
-push @todo, $Config{usecperl} ? (253,281,317,386)
+push @todo, $Config{usecperl} ? (253,317,386)
                               : (269,286,287,294..296,299,306,309,315,319);
 # The each warning of a hash of BEGIN. They depend on the hash seed, and
 # are skipped when perl itself does not warn.

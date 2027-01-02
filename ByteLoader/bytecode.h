@@ -1579,6 +1579,20 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
 #define BSET_unop_aux_multiparam(op)                                    \
     Perl_croak(aTHX_ "unop_aux_multiparam not supported in this perl")
 #endif
+/* The root of a sub with a body. The stub of a sub defined after a BEGIN
+   block which is run again may be the XSUB of a module of this block by
+   now, as for sub ceil in package POSIX after BEGIN { require POSIX }:
+   newXS takes the stub. Its body replaces the XSUB, so it is none anymore.
+   The flags of a plain sub, 0, are not stored: it was called as XSUB, and
+   CvPADLIST asserts that it is none. */
+#ifdef CvISXSUB_off
+#define BSET_xcv_root(cv, arg) STMT_START {	\
+	CvISXSUB_off((CV*)(cv));		\
+	CvROOT((CV*)(cv)) = arg;		\
+    } STMT_END
+#else
+#define BSET_xcv_root(cv, arg)	(CvROOT((CV*)(cv)) = arg)
+#endif
 /* the features of a COP: a U32 until 5.36, then a struct cop_feature_t of
    COP_FEATURE_SIZE U32s, which is 1 so far */
 #ifdef COP_FEATURE_SIZE

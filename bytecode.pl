@@ -973,7 +973,7 @@ __END__
 50 <13	xcv_stash	CvSTASH(bstate->u.bs_sv)	svindex
 50 13	xcv_stash	bstate->u.bs_sv			svindex		x
 51 0 	xcv_start	CvSTART(bstate->u.bs_sv)        opindex
-52 0 	xcv_root	CvROOT(bstate->u.bs_sv)		opindex
+52 0 	xcv_root	bstate->u.bs_sv			opindex		x
 53 0	xcv_gv		bstate->u.bs_sv			svindex		x
 #  <8   xcv_filegv	*(SV**)&CvFILEGV(bstate->u.bs_sv)	svindex
 54 0 	xcv_file	CvFILE(bstate->u.bs_sv)		pvindex
