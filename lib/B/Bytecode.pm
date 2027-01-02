@@ -844,7 +844,9 @@ sub B::RV::bsave($$) {
   $sv->B::NULL::bsave($ix);
   # RV with DEBUGGING already requires sv_flags before SvRV_set
   my $flags = $sv->FLAGS;
-  $flags &= ~0x8000 if $flags & $SVt_PVGV and $PERL522; # no SVpgv_GP
+  # no SVpgv_GP. Not with another type: there it is SVprv_PCS_IMPORTED until
+  # 5.42, the mark of the reference of an imported constant in its stash.
+  $flags &= ~0x8000 if ($flags & 0xff) == $SVt_PVGV and $PERL522;
   # A weak reference is loaded as strong one, and weakened then: with the
   # backref of its referent.
   my $weak = $PERL510 && $flags & 0x80000000 && $flags & SVf_ROK;
