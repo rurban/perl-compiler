@@ -112,16 +112,17 @@ TODO: {
   like($mak, qr{^\Q$exe\E: \Q$d/app.pl\E .*BccT/Base/Base\.\Q$dlext\E .*BccT/Mod/Mod\.\Q$dlext\E}m,
        "the executable depends on the script and the compiled modules");
 
-  # nothing changed
+  # nothing changed. The built files are not made older: the executable
+  # depends on the core modules of the script too, and a perl which was
+  # installed a minute ago, as in a CI job, would be newer than them.
   my @built = ($exe, $base_so, $mod_so, "$pcc/BccT/Base.pm", "$pcc/BccT/Mod.pm");
-  age(200, @built);
   my %old = map { $_ => mtime($_) } @built;
+  sleep 2; # a file which is built again has another mtime
   run_ok("$buildcc -m --pccdir $pcc -o $exe $d/app.pl", "buildcc -m again");
   is_deeply({ map { $_ => mtime($_) } @built }, \%old, "nothing to do");
 
-  # one module changed
+  # one module changed, 2 seconds after it was compiled
   base_pm("hi");
-  age(100, "$d/lib/BccT/Base.pm");
   run_ok("$buildcc -m --pccdir $pcc -o $exe $d/app.pl", "buildcc -m with a changed module");
   ok(mtime($base_so) > $old{$base_so}, "recompiled the changed module");
   is(mtime($mod_so), $old{$mod_so}, "but not the unchanged module");
