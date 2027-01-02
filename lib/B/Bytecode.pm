@@ -306,9 +306,73 @@ sub B::SPECIAL::ix($) {
   }
 }
 
+# With ithreads the globs of the ops of the main program are in its pad,
+# and this pad is saved with the first BEGIN block which is run again, as
+# its outside: before the blocks run. Without threads these globs are
+# saved with the ops, after all blocks. Loaded before the module of a block
+# *alias = \&List::Util::max kept the stub of the XSUB, a declaration with
+# attributes found no XSUB, and a sub of the program in the package of a
+# module was redefined by it or became its XSUB. So for this pad a glob is
+# only fetched, and gets its slots after the blocks, or when a block needs
+# it.
+my ( $begin_main_pad, %late_sv, @late_svs );
+
+sub gv_late_ix {
+  my $gv = shift;
+  my $ix = $svtab{$$gv};
+  return $ix if defined $ix;
+  # not a glob copy, which is not fetched by its name
+  return $gv->ix
+    unless $gv->isGV_with_GP and ref( $gv->STASH ) eq 'B::HV' and !gv_is_copy($gv);
+  my $name = $gv->STASH->NAME . "::" . $gv->NAME;
+  $name =~ s/^main::(?=.+::\z)//;
+  # nor the tied %!, %+ and %-, fetched as hash
+  return $gv->ix if $name =~ /^main::[!+-]\z/ and ${ $gv->HV };
+  nice "[GV $tix of the main pad]";
+  B::Assembler::maxsvix($tix) if $debug{A};
+  asm_gv_fetch($name);
+  $late_sv{$$gv} = 1;
+  push @late_svs, $gv;
+  $svtab{$$gv} = $varix = $tix++;
+}
+
+# The same for the reference to a sub of the program, the stash entry of
+# a sub without glob, which the gv op of a call has in the pad: a new SV,
+# which gets its sub after the blocks.
+sub rv_late_ix {
+  my $sv = shift;
+  my $ix = $svtab{$$sv};
+  return $ix if defined $ix;
+  nice "[" . B::class($sv) . " $tix of the main pad]";
+  B::Assembler::maxsvix($tix) if $debug{A};
+  asm "newsvx", $sv->FLAGS & 0xff;
+  $late_sv{$$sv} = 1;
+  push @late_svs, $sv;
+  $svtab{$$sv} = $varix = $tix++;
+}
+
+# The sub of a pad entry which is the stash entry of this sub, a reference
+# to it: since 5.22 a sub has no glob until one is needed, and with
+# ithreads the gv op of a call has this stash entry in the pad.
+sub pad_stash_entry_cv {
+  my $sv = shift;
+  return unless ref($sv) eq 'B::IV' and $sv->FLAGS & SVf_ROK;
+  my $cv = $sv->RV;
+  return unless $cv->isa('B::CV');
+  my $name  = $cv->NAME_HEK;
+  my $stash = $cv->STASH;
+  return unless defined $name and $$stash and $stash->can('NAME');
+  no strict 'refs';
+  my $hv = \%{ $stash->NAME . "::" };
+  return unless exists $hv->{$name} and ${ B::svref_2object( \$hv->{$name} ) } == $$sv;
+  $cv;
+}
+
 sub B::SV::ix($) {
   my $sv = shift;
   my $ix = $svtab{$$sv};
+  # only made for the main pad, see rv_late_ix
+  $sv->bsave($ix) if defined $ix and %late_sv and delete $late_sv{$$sv};
   defined($ix) ? $ix : do {
     nice '[' . B::class($sv) . " $tix]";
     B::Assembler::maxsvix($tix) if $debug{A};
@@ -427,7 +491,9 @@ sub gv_named {
 sub B::GV::ix {
   my ( $gv, $desired ) = @_;
   my $ix = $svtab{$$gv};
-  defined($ix) ? $ix : do {
+  # only fetched for the main pad, see gv_late_ix: now with its slots
+  my $late = ( defined $ix and %late_sv ) ? delete $late_sv{$$gv} : 0;
+  ( defined $ix and !$late ) ? $ix : do {
     if ( $debug{G} and !$PERL510 ) {
       select *STDERR;
       eval "require B::Debug;";
@@ -482,7 +548,7 @@ sub B::GV::ix {
         $copy_stashix = $gv->STASH->ix
           if $gv->FLAGS & 0x01000000 and ( !$real or $$real != $$gv );    # SVf_FAKE
       }
-      nice "[GV $tix]";
+      nice $late ? "[GV $ix of the main pad]" : "[GV $tix]";
       B::Assembler::maxsvix($tix) if $debug{A};
       # The tied %!, %+ and %- are made by the fetch of their glob as hash,
       # which loads Errno or Tie::Hash::NamedCapture. Saved as they are
@@ -496,11 +562,13 @@ sub B::GV::ix {
       elsif ($tiedhash) {
         asm "newpv", pvstring $name;
         asm "gv_fetchpvn_flags", ( 1 << 7 ) | B::SVt_PVHV();    # GV_ADD
+      } elsif ($late) {
+        asm "ldsv", $varix = $ix unless $ix == $varix;
       } else {
         asm_gv_fetch($name);
       }
       asm "stsv", $tix if $PERL56;
-      $svtab{$$gv} = $varix = $ix = $tix++;
+      $svtab{$$gv} = $varix = $ix = $tix++ unless $late;
       asm "sv_flags",  $gv->FLAGS, as_hex($gv->FLAGS);
       asm "xmg_stash", $stashix if $stashix;
       asm "sv_refcnt", $gv->REFCNT;
@@ -1562,7 +1630,19 @@ sub B::FM::bsave($$) {
 sub B::PAD::bsave($$) {
   my ( $av, $ix ) = @_;
   my @array = $av->ARRAY;
-  $_ = $_->ix for @array; # save the elements
+  # save the elements
+  if ( ITHREADS and $PERL522 ) {
+    my $late = $begin_main_pad && $$av == $begin_main_pad;
+    for my $sv (@array) {
+      if ( my $cv = pad_stash_entry_cv($sv) ) {
+        $sv = $late ? rv_late_ix($sv) : $sv->ix;
+      } else {
+        $sv = ( $late and ref($sv) eq 'B::GV' ) ? gv_late_ix($sv) : $sv->ix;
+      }
+    }
+  } else {
+    $_ = $_->ix for @array;
+  }
   $av->B::NULL::bsave($ix);
   my $fill = scalar @array;
   asm "av_extend", $fill if @array;
@@ -2792,6 +2872,11 @@ sub save_begin {
   asm "ucd_scripts"
     if $Config{usecperl} and $] >= 5.031006 and $INC{'Unicode/UCD.pm'};
   save_inc;
+  if ( ITHREADS and $PERL522 ) {
+    my $padlist = main_cv->PADLIST;
+    my $pad = $$padlist ? ( $padlist->ARRAY )[1] : undef;
+    $begin_main_pad = $$pad if $pad and $$pad;
+  }
   if ( ( $av = begin_av )->isa("B::AV") and $av->ARRAY) {
     nice '<push_begin>';
     if ($savebegins) {
@@ -2840,6 +2925,8 @@ sub save_begin {
       }
     }
   }
+  $begin_main_pad = 0;
+  for my $sv ( splice @late_svs ) { $sv->ix }
 }
 
 sub save_init_end {
