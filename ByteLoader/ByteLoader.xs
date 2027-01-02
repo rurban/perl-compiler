@@ -339,6 +339,23 @@ unimport(...)
   PPCODE:
     filter_del(byteloader_filter);
 
+#if defined(SvIsBOOL) && PERL_VERSION < 38
+
+# A boolean, for the address of an SV of B: 1 if true, 2 if false, else 0.
+# B::SV::IsBOOL and TRUE came with 5.38, the booleans with 5.36.
+
+int
+sv_bool(addr)
+    UV addr
+  PREINIT:
+    SV * const sv = INT2PTR(SV*, addr);
+  CODE:
+    RETVAL = (sv && SvIsBOOL(sv)) ? (SvTRUE_nomg(sv) ? 1 : 2) : 0;
+  OUTPUT:
+    RETVAL
+
+#endif
+
 #ifdef BL_COMPILE_HOOKS
 
 void

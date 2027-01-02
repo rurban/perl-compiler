@@ -856,7 +856,11 @@ sub B::RV::bsave($$) {
   asm "rv_weaken" if $weak and $rvix;
 }
 
-my $is_bool = B::SV->can('IsBOOL') ? 1 : 0;
+# A boolean: 1 if true, 2 if false, else 0. B::SV::IsBOOL and TRUE came
+# with 5.38, the booleans with 5.36: there ByteLoader tells.
+my $sv_bool = B::SV->can('IsBOOL') ? sub { $_[0]->IsBOOL ? ( $_[0]->TRUE ? 1 : 2 ) : 0 }
+  : eval { require ByteLoader; ByteLoader->can('sv_bool') }
+  ? sub { ByteLoader::sv_bool( ${ $_[0] } ) } : undef;
 
 sub B::PV::bsave($$) {
   my ( $sv, $ix ) = @_;
@@ -867,9 +871,9 @@ sub B::PV::bsave($$) {
   return unless $sv;
   # A boolean of 5.36, the copy of !!1 or !!0 with the string of
   # PL_sv_yes or PL_sv_no. With its own string builtin::is_bool was false.
-  if ( $is_bool and $sv->IsBOOL ) {
+  if ( my $bool = $sv_bool ? $sv_bool->($sv) : 0 ) {
     my $flags = $sv->FLAGS;
-    asm "sv_bool", $sv->TRUE ? 1 : 2;    # asm skips an arg of 0
+    asm "sv_bool", $bool;    # asm skips an arg of 0
     asm "sv_flags", $flags, as_hex($flags);
     return;
   }
