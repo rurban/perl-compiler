@@ -1605,6 +1605,15 @@ sub B::GV::desired {
     || tied_handle($gv);
 }
 
+# True for an XSUB under another name than the one of its glob.
+sub xsub_alias {
+  my ( $cv, $name ) = @_;
+  return 0 unless $PERL510 and $$cv and $cv->can('XSUB') and $cv->XSUB and !$cv->CONST;
+  my $cvgv = $cv->GV;
+  my $orig = eval { $cvgv->STASH->NAME . "::" . $cvgv->NAME };
+  return ( defined $orig and $orig ne $name and $orig !~ /^__ANON__::/ ) ? 1 : 0;
+}
+
 # BEGIN { tie *STDIN, "Class" }: the glob is one of perl, not of a file of
 # the program, but its handle has the tie of it.
 sub tied_handle {
@@ -1688,7 +1697,10 @@ sub B::HV::bwalk {
         if ($v->FLAGS & SVf_ROK) {
           my $rv = $v->RV;
           if ($rv->isa('B::CV')) {
-            next unless $files{ $rv->FILE };
+            # or BEGIN { $main::{u} = \&List::Util::max }, the XSUB of
+            # another glob: a stub with this glob, as for *u = \&XS::sub
+            next unless $files{ $rv->FILE }
+              or xsub_alias( $rv, $hv->NAME . "::" . $k );
           } else {
             (my $file = $hv->NAME . ".pm") =~ s{::}{/}g;
             next if $INC{$file} and !$includeall;

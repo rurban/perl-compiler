@@ -387,21 +387,19 @@ bl_name_utf8n(const char *name, STRLEN len)
 #define BSET_av_native(sv, arg)	\
     Perl_croak(aTHX_ "No native arrays in this perl")
 #endif
+static void bl_hv_store(pTHX_ HV *hv, const char *key, I32 klen, SV *val);
 #define BSET_hv_store(sv, arg)                                          \
     STMT_START {                                                        \
-      if (SvREADONLY(sv)) {                                             \
-        SvREADONLY_off(sv);                                             \
-	hv_store((HV*)(sv), bstate->bs_pv.pv, bstate->bs_pv.cur, arg, 0); \
-        SvREADONLY_on(sv);                                              \
-      } else {                                                          \
-        hv_store((HV*)(sv), bstate->bs_pv.pv, bstate->bs_pv.cur, arg, 0); \
-      }                                                                 \
+      const bool ro = cBOOL(SvREADONLY(sv));                            \
+      if (ro) SvREADONLY_off(sv);                                       \
+      bl_hv_store(aTHX_ (HV*)(sv), bstate->bs_pv.pv, (I32)bstate->bs_pv.cur, arg); \
+      if (ro) SvREADONLY_on(sv);                                        \
     } STMT_END
 #define BSET_hv_store_utf8(sv, arg)                                     \
     STMT_START {                                                        \
       const bool ro = cBOOL(SvREADONLY(sv));                            \
       if (ro) SvREADONLY_off(sv);                                       \
-      (void)hv_store((HV*)(sv), bstate->bs_pv.pv, -(I32)bstate->bs_pv.cur, arg, 0); \
+      bl_hv_store(aTHX_ (HV*)(sv), bstate->bs_pv.pv, -(I32)bstate->bs_pv.cur, arg); \
       if (ro) SvREADONLY_on(sv);                                        \
     } STMT_END
 #define BSET_pv_free(sv)	Safefree(sv.pv)
@@ -481,6 +479,24 @@ bl_xsub_alias(pTHX_ CV *cv, GV *gv) {
 #  define BSET_gp_cv(sv, arg)	(*(SV**)&GvCV(bstate->u.bs_sv) = arg)
 # endif
 #endif
+/* A sub as stash entry, since 5.22 a reference to it without a glob. The
+   reference to an XSUB of another glob, BEGIN { $main::{u} =
+   \&List::Util::max }, is one to its stub: to the XSUB, when loaded. */
+static void
+bl_hv_store(pTHX_ HV *hv, const char *key, I32 klen, SV *val)
+{
+#if PERL_VERSION >= 22
+    if (val && SvROK(val) && SvTYPE(SvRV(val)) == SVt_PVCV && HvNAME_get(hv)) {
+# if PERL_VERSION > 16 && defined(CvGV_set)
+        CV * const stub = (CV*)SvRV(val);
+        CV * const xsub = bl_xsub_alias(aTHX_ stub, NULL);
+        if (xsub != stub)	/* the stub stays, as loaded object */
+            SvRV_set(val, (SV*)xsub);
+# endif
+    }
+#endif
+    (void)hv_store(hv, key, klen, val, 0);
+}
 #if PERL_VERSION > 13 || defined(CvSTASH_set)
 # define BSET_xcv_stash(sv, arg)	(CvSTASH_set((CV*)bstate->u.bs_sv, (HV*)arg))
 #else
