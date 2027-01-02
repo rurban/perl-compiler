@@ -1347,6 +1347,10 @@ sub save_pv_or_rv {
         $pv  = pack "a*", $sv->PVBM;
         $cur = $sv->CUR;
         $pok = 1;
+        # But -fcow does not make it a COW string: the copy of an integer
+        # with IsCOW and without POK asserted in sv_setsv_cow with the
+        # first match on it, the plan of Test::More with -O3 and DEBUGGING.
+        $iscow = 0 unless IsCOW($sv);
       } else {
 	($pv,$cur) = ("",0);
       }
