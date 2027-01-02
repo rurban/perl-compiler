@@ -479,20 +479,36 @@ bl_xsub_alias(pTHX_ CV *cv, GV *gv) {
 #  define BSET_gp_cv(sv, arg)	(*(SV**)&GvCV(bstate->u.bs_sv) = arg)
 # endif
 #endif
-/* A sub as stash entry, since 5.22 a reference to it without a glob. The
-   reference to an XSUB of another glob, BEGIN { $main::{u} =
-   \&List::Util::max }, is one to its stub: to the XSUB, when loaded. */
+/* A sub as stash entry, since 5.22 a reference to it without a glob. A
+   BEGIN block which is run again while the program is loaded may have made
+   the glob already: BEGIN { eval 'sub f { g() }' } for a sub g defined
+   before it. The ops of f have this glob, so it gets the sub: as new stash
+   entry the reference left them a glob without sub, Undefined subroutine
+   &main::g. The reference to an XSUB of another glob, BEGIN { $main::{u}
+   = \&List::Util::max }, is one to its stub: to the XSUB, when loaded. */
 static void
 bl_hv_store(pTHX_ HV *hv, const char *key, I32 klen, SV *val)
 {
 #if PERL_VERSION >= 22
     if (val && SvROK(val) && SvTYPE(SvRV(val)) == SVt_PVCV && HvNAME_get(hv)) {
+        SV ** const svp = hv_fetch(hv, key, klen, 0);
 # if PERL_VERSION > 16 && defined(CvGV_set)
         CV * const stub = (CV*)SvRV(val);
         CV * const xsub = bl_xsub_alias(aTHX_ stub, NULL);
         if (xsub != stub)	/* the stub stays, as loaded object */
             SvRV_set(val, (SV*)xsub);
 # endif
+        if (svp && *svp && isGV_with_GP(*svp)) {
+            GV * const gv = (GV*)*svp;
+            CV * const old = GvCV(gv);
+            if (old != (CV*)SvRV(val)) {
+                GvCV_set(gv, (CV*)SvREFCNT_inc_simple_NN(SvRV(val)));
+                GvCVGEN(gv) = 0;
+                SvREFCNT_dec(old);
+                mro_method_changed_in(hv);
+            }
+            return;
+        }
     }
 #endif
     (void)hv_store(hv, key, klen, val, 0);
