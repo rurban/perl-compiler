@@ -1100,7 +1100,9 @@ sub begin_state_sub {
 
 # The compile-time side of ByteLoader.xs sees what the regex compiler did:
 # the results of a charnames handler and the origin of the code blocks.
+# The hooks for the charnames are of 5.28, the code blocks of 5.22.
 my $bl_hooks = eval { require ByteLoader; ByteLoader->can('compile_hooks') } ? 1 : 0;
+my $bl_code_blocks = ByteLoader->can('re_code_blocks') ? 1 : 0;
 ByteLoader::compile_hooks(1) if $bl_hooks;
 
 # A \N{name} left in a pattern, as with m'\N{name}', was resolved by the
@@ -1130,7 +1132,7 @@ sub charnames_resolved {
 # overload::constant, not to be concatenated again.
 sub regexp_code_info {
   my $rx = shift;
-  return unless $bl_hooks and $rx->can('qr_anoncv');
+  return unless $bl_code_blocks and $rx->can('qr_anoncv');
   my $cv = $rx->qr_anoncv;
   return unless $cv and $$cv and ref($cv) eq 'B::CV' and ${ $cv->ROOT };
   my $inner = $cv->ROOT->first;
@@ -2148,7 +2150,7 @@ sub B::PMOP::bsave {
     # again, in an eval in the scope of the pattern, since a concat overload
     # of its constants changed the text. The object is compiled with the
     # flags of the op, and the pattern from it.
-    my @cb = $bl_hooks ? ByteLoader::re_code_blocks( $$op, 1 ) : ();
+    my @cb = $bl_code_blocks ? ByteLoader::re_code_blocks( $$op, 1 ) : ();
     if ( @cb and defined $cb[2] ) {
       my $qr = B::svref_2object( $cb[2] );
       my $same = 1;

@@ -20,12 +20,24 @@
      results are recorded here, for the regexp of the PMOP which is
      compiled.
    - The code blocks of a regexp, with the qr object they came from. */
-#if PERL_VERSION >= 28 && !defined(PERL_RC_STACK)
-# define BL_COMPILE_HOOKS
+#if PERL_VERSION >= 22
+# define BL_CODE_BLOCKS
 # ifndef PERL_EXT_RE_BUILD
 #  define PERL_EXT_RE_BUILD	/* since 5.37.1 regcomp.h is for the core and ext/re */
 # endif
 # include "regcomp.h"
+/* the list of the blocks got a struct of its own with 5.25.10 */
+# if PERL_VERSION >= 26
+#  define BL_RI_CB(ri)		(ri)->code_blocks->cb
+#  define BL_RI_CB_COUNT(ri)	(ri)->code_blocks->count
+# else
+#  define BL_RI_CB(ri)		(ri)->code_blocks
+#  define BL_RI_CB_COUNT(ri)	(ri)->num_code_blocks
+# endif
+#endif
+/* the regex compiler resolves a \N{name} since 5.28, before only the lexer */
+#if PERL_VERSION >= 28 && !defined(PERL_RC_STACK)
+# define BL_COMPILE_HOOKS
 
 static HV *bl_cn_calls = NULL;	/* the address of a regexp => AV of name, value, ... */
 static AV *bl_cn_keep = NULL;	/* these regexps: their addresses are not used again */
@@ -150,7 +162,9 @@ bl_compile_hooks(pTHX_ int on)
             PL_check[bl_cn_optypes[i]] = bl_cn_ck[i];
     }
 }
+#endif
 
+#ifdef BL_CODE_BLOCKS
 /* the regexp of a PMOP or REGEXP address of B */
 static REGEXP *
 bl_addr_rx(pTHX_ UV addr, int is_op)
@@ -159,8 +173,10 @@ bl_addr_rx(pTHX_ UV addr, int is_op)
     if (!addr)
         return NULL;
     if (is_op) {
+#ifdef BL_COMPILE_HOOKS
         if (INT2PTR(PMOP*, addr) == bl_cn_pm)
             bl_cn_done(aTHX);
+#endif
         rx = PM_GETRE(INT2PTR(PMOP*, addr));
     }
     else
@@ -386,6 +402,10 @@ re_charnames(addr, is_op)
             PUSHs(sv_2mortal(newSVsv(AvARRAY(av)[i])));
     }
 
+#endif
+
+#ifdef BL_CODE_BLOCKS
+
 # The code blocks of such a regexp: the offsets of the start and the end in
 # the pattern, and a reference to the qr object with the block or undef.
 # Without the offsets if it is not the regexp of a qr.
@@ -419,9 +439,9 @@ re_code_blocks(addr, is_op)
         }
         else if (ri && ri->code_blocks) {
             int i;
-            EXTEND(SP, 3 * ri->code_blocks->count);
-            for (i = 0; i < ri->code_blocks->count; i++) {
-                const struct reg_code_block * const cb = &ri->code_blocks->cb[i];
+            EXTEND(SP, 3 * BL_RI_CB_COUNT(ri));
+            for (i = 0; i < BL_RI_CB_COUNT(ri); i++) {
+                const struct reg_code_block * const cb = &BL_RI_CB(ri)[i];
                 mPUSHu(cb->start);
                 mPUSHu(cb->end);
                 PUSHs(cb->src_regex
