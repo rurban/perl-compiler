@@ -248,9 +248,10 @@ static int bget_swab = 0;
     } STMT_END
 
 /* New GV's are stored as HE+HEK, which is alloc'ed anew */ 
-/* $# and $* croak as scalars since 5.30, @# and @* are valid */
+/* $# and $* croak as scalars since 5.30 and warn as not supported since
+   5.10: the compiler did so already. @# and @* are valid, $#[0] is of @# */
 #define BL_GV_NOSCALAR(name)                                            \
-    (PERL_VERSION >= 30 && (strEQ(name, "#") || strEQ(name, "*")        \
+    (PERL_VERSION >= 10 && (strEQ(name, "#") || strEQ(name, "*")        \
                             || strEQ(name, "main::#") || strEQ(name, "main::*")))
 /* A name with a unicode character is written as UTF-8. Without SVf_UTF8 its
    glob or stash got the name of these bytes, and was not found by the
