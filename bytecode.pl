@@ -315,7 +315,8 @@ byterun(pTHX_ struct byteloader_state *bstate)
     U32 isjit = 0;
     U32 ix;
 EOT
-printf BYTERUN_C "    SV *specialsv_list[%d];\n", scalar @specialsv_name;
+# and after the special SVs of B the placeholder of a restricted hash
+printf BYTERUN_C "    SV *specialsv_list[%d];\n", 1 + scalar @specialsv_name;
 print BYTERUN_C <<'EOT';
 
     bytecode_header_check(aTHX_ bstate, &isjit); /* croak if incorrect platform,
@@ -339,6 +340,7 @@ EOT
 for my $i ( 0 .. $#specialsv_name ) {
     print BYTERUN_C "        specialsv_list[$i] = $specialsv_name[$i];\n";
 }
+printf BYTERUN_C "        specialsv_list[%d] = &PL_sv_placeholder;\n", scalar @specialsv_name;
 
 print BYTERUN_C <<'EOT';
 

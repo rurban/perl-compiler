@@ -628,6 +628,29 @@ sub B::GV::ix {
   }
 }
 
+# The keys of a restricted hash which are allowed, but not there, as of
+# lock_keys(%h, @keys): placeholders, which B does not show. Stored with
+# the placeholder as value, the special SV after the ones of B, the loader
+# counts them in the magic of the hash. Without them, but with this magic,
+# keys %h was -1 and a list of it Out of memory.
+my $placeholder_ix;
+sub hv_hidden_keys {
+  my $hv = shift;
+  return unless $PERL510 and $hv->MAGICAL and grep { $_->TYPE eq '%' and $_->LENGTH > 0 } $hv->MAGIC;
+  local ( $@, $! );
+  return unless defined &Hash::Util::hidden_ref_keys
+    or eval { require Hash::Util; defined &Hash::Util::hidden_ref_keys };
+  return Hash::Util::hidden_ref_keys( $hv->object_2svref );
+}
+
+sub placeholder_ix {
+  $placeholder_ix ||= do {
+    nice "[SPECIAL $tix]";
+    asm "ldspecsvx", scalar(@specialsv_name), '&PL_sv_placeholder';
+    $varix = $tix++;
+  };
+}
+
 sub B::HV::ix {
   my $hv = shift;
   my $ix = $svtab{$$hv};
@@ -672,6 +695,8 @@ sub B::HV::ix {
         next if $i = not $i;
         $_ = $_->ix;
       }
+      my @hidden = hv_hidden_keys($hv);
+      push @array, map { $_, placeholder_ix() } @hidden;
       nice1 "-HV-", asm "ldsv", $varix = $ix unless $ix == $varix;
       # a key with a unicode character is written as UTF-8: hv_store_utf8
       my $utf8key;
@@ -965,7 +990,8 @@ sub B::PVMG::domagic($$) {
   # of the sub crashed in newUNOP. So the call is checked as of any sub.
   # Nor the utf8 cache w, its offsets are no string: it was loaded with
   # the length 0 and the position -1 (panic: sv_len_utf8 cache with cperl).
-  my @mglist = grep { ord($_->TYPE) and $_->TYPE !~ /^[D<\]w]\z/ } $sv->MAGIC;
+  # not % of a restricted hash: the loader counts its placeholders
+  my @mglist = grep { ord($_->TYPE) and $_->TYPE !~ /^[D<\]w%]\z/ } $sv->MAGIC;
   my ( @mgix, @namix );
   for my $mg (@mglist) {
     push @mgix, $mg->OBJ->ix;
