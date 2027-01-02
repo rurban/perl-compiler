@@ -1059,6 +1059,39 @@ sub B::OBJ::bsave($$) {
   asm "xobj_field", $_ for @fields;
 }
 
+# What the BEGIN blocks changed in the process, not in the data of the
+# program: the environment, the umask and the selected handle, compared
+# with the state when the compiler was loaded. Returns a sub which does it
+# again, to run when the program is loaded, after its BEGIN blocks which
+# are run again.
+my %begin_env   = %ENV;
+my $begin_umask = umask;
+
+sub begin_state_sub {
+  my $out = shift;    # the selected handle, its name or a reference to the glob
+  my ( %set, @del );
+  for my $k ( keys %ENV ) {
+    my ( $old, $new ) = ( $begin_env{$k}, $ENV{$k} );
+    next if exists $begin_env{$k} and !defined $old and !defined $new;
+    $set{$k} = $new
+      unless exists $begin_env{$k} and defined $old and defined $new and $old eq $new;
+  }
+  @del = grep { !exists $ENV{$_} } keys %begin_env;
+  my $umask = umask;
+  undef $umask if defined $umask and defined $begin_umask and $umask == $begin_umask;
+  undef $out if defined $out and !ref $out and $out eq 'main::STDOUT';
+  return unless %set or @del or defined $umask or defined $out;
+  package main;
+  no strict;
+  no warnings;
+  return sub {
+    delete @ENV{@del} if @del;
+    $ENV{$_} = $set{$_} for keys %set;
+    umask $umask if defined $umask;
+    select $out if defined $out;
+  };
+}
+
 # A qr object made at compile-time, BEGIN { $re = qr/x/i }. It is compiled
 # again by the loader, the body of a REGEXP is nothing to store.
 sub B::REGEXP::bsave($$) {
@@ -2779,6 +2812,8 @@ use ByteLoader '$ByteLoader::VERSION';
   return sub {
     # BEGIN { $_ = 'foo' }, before the loops below use it
     my $defsv = $_;
+    # BEGIN { select STDERR }: the bytecode is printed to STDOUT
+    my $selected = select STDOUT;
     if ($debug{-S}) {
       my $header = B::Assembler::gen_header_hash;
       asm sprintf("#%-10s\t","magic").sprintf("0x%x",$header->{magic});
@@ -2858,6 +2893,10 @@ use ByteLoader '$ByteLoader::VERSION';
       no strict 'refs';
       B::svref_2object( \*{"utf8::SCRIPTS"} )->ix(1)
         if grep { !/^(?:Common|Inherited|Latin)\z/ } keys %{"utf8::SCRIPTS"};
+    }
+    if ( $PERL510 and !$module and my $sub = begin_state_sub($selected) ) {
+      nice '<begin_state>';
+      asm "push_begin", B::svref_2object($sub)->ix;
     }
     save_init_end;
 
