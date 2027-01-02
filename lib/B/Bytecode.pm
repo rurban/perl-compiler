@@ -2107,7 +2107,7 @@ sub B::LOGOP::bsave {
 
 sub B::PMOP::bsave {
   my ( $op, $ix ) = @_;
-  my ( $rrop, $rrarg, $rstart );
+  my ( $rrop, $rrarg, $rstart, $oncestash );
 
   # my $pmnextix = $op->pmnext->ix;	# XXX
   bwarn( B::peekop($op), " ix: $ix" ) if $debug{M} or $debug{o};
@@ -2216,9 +2216,10 @@ sub B::PMOP::bsave {
         asm "op_pmstashpv", pvix $op->pmstashpv;
       }
       else {
-        # XXX crash in 5.10, 5.11. Only used in OP_MATCH, with PMf_ONCE set
-        if ( $op->name eq 'match' and $op->op_pmflags & 2) {
-          asm "op_pmstashpv", pvix $op->pmstashpv;
+        # Only of a match-once pattern, m?pat?: set after its flags, as
+        # PmopSTASH_set asserts PMf_ONCE.
+        if ( $op->pmflags & B::PMf_ONCE() ) {
+          $oncestash = $op->pmstashpv;
         } else {
           bwarn("op_pmstashpv ignored") if $debug{M};
         }
@@ -2266,6 +2267,7 @@ sub B::PMOP::bsave {
     # Since PMf_BASE_SHIFT we need a U32, which is a new bytecode for
     # backwards compat
     asm "op_pmflags", $op->pmflags;
+    asm "op_pmstashpv", pvix $oncestash if defined $oncestash;
     bwarn("PMOP op_pmflags: ", $op->pmflags) if $debug{M};
     my $pv = $op->precomp;
     if ( defined $codeix ) {
