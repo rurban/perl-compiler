@@ -716,7 +716,13 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       `t/manifest.t` fails in the build dir only
       (`txrel-c532.sum`). The Bytecode commits up to `b392be74` with
       the 15 dist tests which use Bytecode or the ByteLoader and both
-      perls: no failure (`bcv-c532.sum`, `bcv-544.sum`). Not run again
-      with perl 5.44: the full dist and core tests.
+      perls: no failure (`bcv-c532.sum`, `bcv-544.sum`).
+- [x] Full runs with perl 5.44 at `4a15b6a7`, after the merge: the 552
+      core tests, with the 12 of `t/class`, with CC `-O2`
+      (`/var/tmp/bcc/g544CC/sum.txt`) and with C `-O3` (`g544C`), 550
+      clean each, `re/overload` 86 and `re/pat_advanced` 800, 801 are
+      the TODO of both. Bytecode 527 of 542 (`g544BC`), the 15 are
+      COMPAT. All 143 `t/*.t`: 3857 pass, `t/manifest.t` fails in the
+      build dir only (`txrel-544.sum`). Nothing to fix.
 - [ ] Blog post, with the credit to Stalin for the flow analysis. A
       draft is in `/var/tmp/bcc/blog-1.58_04.md`, not in the repo.
