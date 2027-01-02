@@ -73,7 +73,12 @@ jobs:
       - run: make
       - name: Bytecode, ByteLoader tests
         run: prove -b t/bytecode.t t/issue438.t t/asmdata.t t/assembler.t
+      - name: the failed Bytecode tests, with what they got
+        if: failure()
+        run: perl -Mblib t/bytecode.t | perl -ne "print if /^not ok/ and not /TODO/"
       - name: make test
+        # also after a failed Bytecode test
+        if: ${{ !cancelled() }}
         # a runaway test must not take down the runner (exit code 143, no log)
         run: |
           ulimit -v 6000000
@@ -127,7 +132,11 @@ jobs:
       - run: make
       - name: Bytecode, ByteLoader tests
         run: prove -b t/bytecode.t t/issue438.t t/asmdata.t t/assembler.t
+      - name: the failed Bytecode tests, with what they got
+        if: failure()
+        run: perl -Mblib t/bytecode.t | perl -ne "print if /^not ok/ and not /TODO/"
       - name: make test
+        if: ${{ !cancelled() }}
         run: make test
         env:
           TEST_JOBS: 4
@@ -171,9 +180,12 @@ jobs:
         run: ${{ startsWith(matrix.os, 'windows') && 'gmake' || 'make' }}
       - name: Bytecode, ByteLoader tests
         run: prove -b t/bytecode.t t/issue438.t t/asmdata.t t/assembler.t
+      - name: the failed Bytecode tests, with what they got
+        if: failure()
+        run: perl -Mblib t/bytecode.t | perl -ne "print if /^not ok/ and not /TODO/"
       # B::C and B::CC are not ported to Windows, the tests run into the timeout
       - name: make test
-        if: ${{ !startsWith(matrix.os, 'windows') }}
+        if: ${{ !cancelled() && !startsWith(matrix.os, 'windows') }}
         run: make test
         env:
           HARNESS_OPTIONS: j4
