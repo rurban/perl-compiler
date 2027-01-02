@@ -1056,7 +1056,7 @@ __END__
 116 0 	op_sv		cSVOP->op_sv			svindex
 0   <6  op_gv		*(SV**)&cGVOP->op_gv		svindex
 117 0 	op_padix	cPADOP->op_padix		PADOFFSET
-118 0 	op_pv		cPVOP->op_pv			pvcontents
+118 0 	op_pv		PL_op				pvcontents	x
 119 0 	op_pv_tr	cPVOP->op_pv			op_tr_array
 120 0 	op_redoop	cLOOP->op_redoop		opindex
 121 0 	op_nextop	cLOOP->op_nextop		opindex

@@ -168,6 +168,30 @@ static int bget_swab = 0;
 	do { arg = BGET_FGETC(); } while (arg != '\n' && arg != EOF)
 #endif
 
+/* The pv of an op, the table of tr or the label of a loop exit, is freed by
+   op_clear with PerlMemShared_free since 5.10: not the memory of New. With
+   PERL_TRACK_MEMPOOL, as of DEBUGGING with ithreads, that one has a header:
+   free(): invalid pointer when the ops are freed at the end. And with
+   PERL_IMPLICIT_SYS it is of another heap. */
+#if PERL_VERSION >= 10
+#define BGET_op_tr_array(arg) do {			\
+	unsigned short *ary, len;			\
+	BGET_U16(len);					\
+	ary = (unsigned short*)PerlMemShared_malloc(len * sizeof(unsigned short)); \
+	BGET_FREAD(ary, sizeof(unsigned short), len);	\
+	arg = (char *) ary;				\
+    } while (0)
+#define BSET_op_pv(o, arg) STMT_START {					\
+	char *bl_pv = NULL;						\
+	if (arg) {							\
+	    bl_pv = (char*)PerlMemShared_malloc(bstate->bs_pv.len);	\
+	    Copy(arg, bl_pv, bstate->bs_pv.len, char);			\
+	    Safefree(bstate->bs_pv.pv);					\
+	    bstate->bs_pv.pv = NULL;					\
+	}								\
+	cPVOPx(o)->op_pv = bl_pv;					\
+    } STMT_END
+#else
 #define BGET_op_tr_array(arg) do {			\
 	unsigned short *ary, len;			\
 	BGET_U16(len);					\
@@ -175,6 +199,8 @@ static int bget_swab = 0;
 	BGET_FREAD(ary, sizeof(unsigned short), len);	\
 	arg = (char *) ary;				\
     } while (0)
+#define BSET_op_pv(o, arg)	(cPVOPx(o)->op_pv = arg)
+#endif
 
 #define BGET_pvcontents(arg)	arg = bstate->bs_pv.pv
 /* read until \0. optionally limit the max stringsize for buffer overflow attempts */
