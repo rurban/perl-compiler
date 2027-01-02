@@ -1157,7 +1157,10 @@ sub B::IO::bsave($$) {
   my $bottomix = $io->BOTTOM_GV->ix;
   # not the method: the handle may be blessed into any class
   my $o  = $PERL56 ? undef : $io->object_2svref();
-  my $fd = $PERL56 ? undef : fileno($o);
+  # A tied handle, BEGIN { tie *FH, "T" }: fileno would call its FILENO
+  # method, which it may not have. The PerlIO below it is not asked.
+  my $tied = ( !$PERL56 and $io->MAGICAL and grep { $_->TYPE eq 'q' } $io->MAGIC ) ? 1 : 0;
+  my $fd = ( $PERL56 or $tied ) ? undef : fileno($o);
   # An in-memory handle to read from, BEGIN { open $fh, '<', \$text }, is
   # opened again on the rest of its text. The variable is not known.
   my $textix;
@@ -1598,7 +1601,17 @@ sub B::GV::desired {
   $files{ $gv->FILE } && $gv->LINE
     || ${ $cv   = $gv->CV }   && $files{ $cv->FILE }
     || ${ $form = $gv->FORM } && $files{ $form->FILE }
-    || program_glob($gv);
+    || program_glob($gv)
+    || tied_handle($gv);
+}
+
+# BEGIN { tie *STDIN, "Class" }: the glob is one of perl, not of a file of
+# the program, but its handle has the tie of it.
+sub tied_handle {
+  my $gv = shift;
+  return 0 unless $PERL510 and $gv->isGV_with_GP;
+  my $io = $gv->IO;
+  return ( $$io and $io->MAGICAL and grep { $_->TYPE eq 'q' } $io->MAGIC ) ? 1 : 0;
 }
 
 # use vars qw($x @y); the glob is made by vars.pm, not in a file of the
