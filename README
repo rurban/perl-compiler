@@ -169,37 +169,52 @@ for my $i (0 .. $#a) { $s += $a[$i] }. Such a loop over a range is a C
 loop without an SV for $i. The lexical arrays of a sub are C arrays too,
 with a new one for each call.
 
+The arithmetic of B::CC is sound since 1.58_04, it computes what perl
+computes: two integers give an integer, or a double with an overflow, an
+operand which is not known to be a number is checked at run-time, and
+strings, tied values and objects with overloading are computed by perl.
+Before all numbers were C doubles. The integers are C integers with an
+overflow check. With an overflow a direct sub is left, and its call runs
+the sub as perl does. Any other function, as the main program, stores
+its C integers into their scalars then and computes with them as perl
+for the rest of its call (-fspeculate). A call whose arguments
+are not known at compile-time, as fib($ARGV[0]), checks them at
+run-time, and calls the C function with plain integers.
+
 Benchmarks of t/nbody.pl 500000 and t/spectralnorm.pl 1200, user CPU
 seconds, best of 5 (perl: of 3), compiled with cc_harness (gcc -O2), at
-a load average below 2. Both perls are non-threaded and built with LTO,
+a load average below 3. Both perls are non-threaded and built with LTO,
 cperl with the fix for the NV fast path of + and * (cperl #469).
-"before" is CC -O2 of B::C 5e69d96d82, before the native arrays and the
-fixes for map and the cperl iter op.
 
-                       perl   CC -O2  CC -O1  CC -O2,       CC -O2
-                              before          -fno-type-infer
+                       perl   CC -O1  CC -O2,           CC -O2
+                                      -fno-type-infer
   cperl5.32.0
-    nbody              3.70   panic   1.07    1.08          0.041
-    spectral-norm      4.52   panic   2.57    2.65          0.26
+    nbody              3.47   3.71    3.71              0.046
+    spectral-norm      4.23   2.61    2.65              0.46
   perl5.44.0
-    nbody              3.50   1.81    1.55    1.53          0.042
-    spectral-norm      4.40   panic   2.48    2.54          0.27
+    nbody              3.51   2.92    3.02              0.050
+    spectral-norm      3.94   2.80    2.82              0.46
 
-nbody with -O2 is 83-90x faster than perl and 26-37x faster than -O1:
-its seven arrays are native C arrays, its typed lexicals and
-temporaries are only C variables, without any store to their SVs, and
-its three subs are C functions which are called directly.
-spectral-norm is 16-17x faster than perl and 9.2-9.9x faster than -O1:
-eval_A, with use integer, is a C function with IV arguments, called
-with the $_ and the lexical of the two loops over a range. These loops
-over $_ iterate in C, and $_[$_] is fetched inline, which made it 3x
-faster than with B::C 5b862dae (0.78 and 0.81).
-t/cc_bench.t tests both with smaller sizes.
+nbody with -O2 is 70-75x faster than perl: its seven arrays are native C
+arrays, its typed lexicals and temporaries are only C variables, without
+any store to their SVs, and its three subs are C functions which are
+called directly.
+spectral-norm is 8.5-9.2x faster than perl: eval_A, with use integer, is
+a C function with IV arguments, called with the $_ and the lexical of
+the two loops over a range. These loops over $_ iterate in C, and $_[$_]
+is fetched inline. It is any scalar, so its product and the sum are
+checked.
+Without the inferred types, with -O1, every operand is such a checked
+scalar, which is as much work as perl does: nbody is as slow as with
+perl. With the unsound doubles of B::C 4e113b16 it ran in 1.07 and 1.55,
+and spectral-norm with -O2 in 0.26.
+t/cc_bench.t tests both with smaller sizes, and that nbody has its C
+arrays and functions.
 
 Both use neither a recursive sub nor an array which is filled at
 run-time: nbody is unrolled by hand to constant indices, and
 spectral-norm keeps its numbers in @_. Three small programs for these, with
-their size as argument, "previous" is CC -O2 of B::C 5b862dae:
+their size as argument:
 
   sub fib { my $n = $_[0]; return $n if $n < 2;
             return fib($n - 1) + fib($n - 2) }
@@ -229,21 +244,26 @@ their size as argument, "previous" is CC -O2 of B::C 5b862dae:
   my $n = @ARGV ? $ARGV[0] + 0 : 1000;
   print sieve($n), "\n";
 
-                           perl   CC -O2     CC -O2
-                                  previous
+                           perl   CC -O2
   cperl5.32.0
-    fib 32                 1.24   1.07       0.005
-    sieve 3000000          1.61   1.17       0.19
-    sieve as sub 3000000   1.34   1.11       0.096
+    fib 32                 1.45   0.011
+    sieve 3000000          1.15   0.21
+    sieve as sub 3000000   1.15   0.10
   perl5.44.0
-    fib 32                 1.26   0.89       0.005
-    sieve 3000000          1.46   1.13       0.19
-    sieve as sub 3000000   1.47   1.16       0.11
+    fib 32                 1.43   0.018
+    sieve 3000000          1.24   0.23
+    sieve as sub 3000000   1.24   0.10
 
-fib is a C function which calls itself, 0.005 seconds is mostly the
-start of the program. @flags is a C array of IV, and the outer loop a C
-loop: the sieve is 7.6-8.5x faster than perl. As a sub it is one C
-function with its own array, and 13-14x faster than perl.
+fib is a C function of an integer which calls itself, 79-132x faster
+than perl. Without the overflow check of its sum it ran in 0.005. A sum
+which overflows is computed by the sub compiled as every other sub, as
+perl does. The sieve as a sub is one C function with its own array of IV,
+11-12x faster than perl. In the main program @flags is a C array, the
+outer loop a C loop, and $k of the inner loop a C integer with an
+overflow check, a speculated integer: with an overflow the main program
+would continue with its scalars. It is 5.5x faster than perl, with $k as
+checked scalar it ran in 0.30 and 0.35. The contexts of its loops and
+its statements are still the ones of perl.
 
 If your program uses classes which define methods (or other subs which
 are not exported and not apparently used until runtime) then you'll

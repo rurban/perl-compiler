@@ -3,6 +3,798 @@
 	The Perl compiler was in CORE from alpha4 until Perl 5.9.4
 	and worked quite fine with Perl 5.6 and 5.8.
 
+1.58_04
+        * ByteLoader 0.14: the bytecode format has new instructions, for
+          cperl extern subs, native classes, class field accessors and more.
+          A .plc of 1.58_04 is not loaded by an older ByteLoader.
+        * CC: rv2gv of open(my $fh, ...) is not its own kid anymore, a hack for
+          5.6. Any walk of the optree did not end with it: a freed closure
+          hung in find_and_forget_pmops (5.32), goto NOWHERE recursed
+          endlessly in the label search.
+        * CC: a failed eval "" or do FILE in a loop cleared the op of the loop
+          context, where the retop of a new eval context would be. A for my
+          loop crashed at its end since 5.38 (cx_poploop), next and redo
+          before.
+        * Bytecode, ByteLoader: unicode names and hash keys. A glob or
+          stash with a unicode name was created with the name of its bytes,
+          a hash key and a constant hash key (5.44) lost the utf8 flag: new
+          instruction hv_store_utf8.
+        * Bytecode: the packages of the compiled file named in a BEGIN block
+          which is run again at load-time are saved before it: use base
+          'Class'; died with "Base class package "Class" is empty".
+        * Bytecode: the call of a sub of a file required in a BEGIN block,
+          as ok() of t/test.pl, called a copy of the sub with its own closed
+          over lexicals, or crashed the compiler: the gv op of such a call
+          holds a reference to the sub since 5.22. Now its glob by name.
+        * Bytecode: a constant closure, sub () { $x }, a handle blessed into
+          a class without a fileno method, and a B::Concise with a developer
+          version under -w died in the compiler.
+        * Bytecode: the former type of a nulled op is saved. A regex code
+          block failed the assertion o->op_targ == OP_LEAVE of a DEBUGGING
+          perl.
+        * Bytecode, ByteLoader: the lexical hints hash %^H of the cops:
+          (caller)[10], use less, no overloading and other pragmas which
+          look into it at run-time. New instructions cop_hints_store,
+          cop_hints_stx and cop_hints_copy.
+        * Bytecode, ByteLoader: utf8 patterns (pregcomp_utf8), run-time
+          patterns with literal code blocks, m?pat? with reset.
+        * Bytecode: $^N, $^W, $^I, ${^PREMATCH}, ${^GLOBAL_PHASE} and the
+          other magical variables with a control character keep their
+          magic. $^W, $^I, $^F set at compile-time are assigned at load.
+        * Bytecode, ByteLoader: __DATA__ of a package, %INC of a package
+          of the compiled file (inc_store), the stash name of an empty
+          package.
+        * Bytecode, ByteLoader: cperl loads its script table for unicode
+          names before the program (ucd_scripts) [cperl #491].
+        * Bytecode, ByteLoader: custom ops of XS modules, as Devel::Peek::Dump:
+          the pp function is found by the name of the op (op_custom).
+          Before: panic: unimplemented op custom.
+        * Bytecode: the method cache of a glob and the call checker magic of
+          a sub are not saved. A string eval with a call of an imported
+          builtin function crashed (5.36).
+        * Bytecode, ByteLoader: the glob of a format is a weak reference of
+          it, as of a sub. A format in a sub died when freed with panic:
+          del_backref.
+        * Bytecode: the tied %!, %+ and %- are made at load-time, with their
+          class: $!{ENOENT} was false.
+        * CC: the inlined arithmetic and comparisons are sound for all
+          scalars. Only operands which are known to be numbers are computed
+          as C doubles or integers. Any other operand of +, -, *, /, % and
+          the numeric comparisons is checked at run-time: plain numbers are
+          computed in C as in perl, two integers as integer, everything
+          else by the perl op: strings, unsigned and overflowing integers,
+          tied values, objects with overloading. The shifts, the ops of use
+          integer and the string comparisons call the perl op for a
+          reference. Before all were C doubles: integers above 2**53 lost
+          precision and overloading was ignored. -ftype-infer follows it.
+        * CC: with -T an assignment checks the taint of its value: SEGV in
+          the first one of op/taint.t.
+        * CC: /o compiles its pattern only once.
+        * CC: %INC is saved after all subs are compiled: a module of the
+          compiled program was loaded again by a run-time use, Subroutine
+          redefined.
+        * CC: lt, gt, le, ge and cmp collate with use locale.
+        * CC: the result of a checked arithmetic op or comparison stays in
+          a C variable, not on the perl stack. The typed lexicals keep
+          their C values over it: they are written back and loaded again
+          only in the branch of the perl op.
+        * CC: the XS encodings of Encode are defined at init, as with C:
+          use open OUT => ":encoding(cp1252)" could not find the encoding.
+        * C, CC: a sub is not saved twice, when the first sub of its package
+          saves all others: \&nil of overload.pm was not the &nil of the
+          glob of a method by name, overload::Method returned it instead of
+          the method.
+        * Bytecode: globs and stashes with a NUL in the name, as
+          *{"Foo\0A::bar"}: "string constant argument contains NUL". New
+          instruction gv_stashpvn.
+        * ByteLoader: op_reflags keeps the flags of the optimizer of the
+          pattern compiled at load-time. With the saved ones qr/\p{Is_q}/
+          of a sub which is not defined yet crashed in re_intuit_start.
+        * Bytecode: a \N{name} left in a pattern, as with m'\N{name}', is
+          resolved at load-time with the charnames handler of its
+          statement, after all modules are loaded. New instruction
+          pregcomp_hh.
+        * Bytecode: a pattern with a user-defined property \p{IsMine} is
+          compiled in the package of its statement, not in main: Unknown
+          user-defined property name \p{main::IsProperty}. New instruction
+          pregcomp_stash.
+        * C, CC, Bytecode: an in-memory handle to read from, opened in a
+          BEGIN block, is opened again on the rest of its text. It was
+          STDOUT: a readline from it set the error flag of STDOUT, and the
+          next print of an integer stopped after it. New instruction
+          xio_scalar.
+        * Bytecode: an empty __DATA__ section: readline() on unopened
+          filehandle DATA, or a closed PerlIO as DATA.
+        * Bytecode: PerlIO/encoding.pm, loaded for a layer by use open, was
+          taken as a file of the main program and not loaded again: Unknown
+          PerlIO layer "encoding".
+        * Bytecode: the lexical of my $x; BEGIN { require Foo; $x = ... } was
+          freed with the BEGIN block, when it ran again at load-time: any
+          other SV in the main program, Bizarre copy of ARRAY, asserts.
+        * ByteLoader: a pattern with a NUL is compiled with its length:
+          split(" \0 ", $s) found no separator.
+        * ByteLoader: the glob of a file is not fetched by name: a ' or ::
+          in the name of a #line directive or a path was taken as package
+          separator, caller returned the rest of the name. Globs and
+          stashes with a name of more than 120 bytes, which overran the
+          128 bytes of a strconst.
+        * Bytecode: a tainted value of a BEGIN block stays tainted: my $p;
+          BEGIN { $p = $ENV{PATH} } under -T.
+        * ByteLoader: the name of a lexical sub with a unicode name is utf8.
+        * Bytecode: $^H at run-time is the one of the end of the
+          compilation, it was 0. New instruction main_hints.
+        * C, CC: every class with a saved @ISA is entered into PL_isarev of
+          its parents, not only one with HvAMAGIC: a method redefined at
+          run-time in a parent was not seen by a class which had it cached,
+          if its objects were tested or compared at compile-time.
+        * Bytecode: the class of a saved @ISA is entered into PL_isarev of
+          its parents too, BEGIN { @ISA = 'Parent' }. New instruction
+          isa_changed.
+        * ByteLoader: a BEGIN block which is run again has always a %^H:
+          use open qw(:utf8 :std) without another pragma before crashed in
+          the assignment to ${^OPEN}.
+        * C, CC, Bytecode: a glob copy in a scalar, my $g; BEGIN { $g = *foo },
+          was the glob of the stash itself: an assignment to the scalar
+          removed the glob of the program, Undefined subroutine &main::5.
+          New instructions gv_copyx and gv_newx.
+        * Bytecode: sub utf8::valid :lvalue :method; the attributes of a
+          declaration for an XSUB. New instruction gp_cv_attrs.
+        * Bytecode: the call checker of a cperl macro is installed again, a
+          string eval called the macro as a sub. New instruction xcv_macro.
+        * Bytecode: the scripts of the unicode identifiers of a cperl
+          program are saved, %utf8::SCRIPTS: a string eval accepted an
+          identifier of any other script.
+        * Bytecode: the pristine optree of an inlinable cperl sub is saved:
+          undef &name was ignored by its inlined calls. New instruction
+          xcv_inline.
+        * Bytecode: op_rettype of cperl is saved, the type of the value of
+          an op with its origin. New instruction op_rettype.
+        * Bytecode: a BEGIN block which is run again sees the subs of its
+          file defined after it as stubs, as at compile-time. They get
+          their bodies after it: BEGIN { require './test.pl'; undef
+          &Regexp::DESTROY } removed the sub of the program.
+        * Bytecode: Opcodes is loaded with CORE::require, not with a
+          CORE::GLOBAL::require of the program (DEBUGGING only).
+        * Bytecode: a glob copy as stash entry, BEGIN { $main::{Q} = *STDOUT }
+          or $main::{x} = *Foo::x, is stored under its key: Can't use an
+          undefined value as a symbol reference.
+        * Bytecode: the type of an LV was 0, the assembler took the char as
+          number: ref \$h{k} of a tied hash was LVALUE, not SCALAR, with
+          Attempt to free unreferenced scalar. And the index of the
+          element of a tied array was 0.
+        * Bytecode: the utf8 cache magic of a string is not saved, the
+          length of a unicode string of a BEGIN block was 0 and its pos -1.
+        * Bytecode: the values of the variables of use vars set in a BEGIN
+          block are saved, use vars qw($x); BEGIN { $x = 5 }.
+        * Bytecode: the alias of a core sub, BEGIN { *myabs = \&CORE::abs },
+          is saved: a string eval died with Undefined subroutine.
+        * Bytecode: a boolean of a BEGIN block stays one for
+          builtin::is_bool, our $b; BEGIN { $b = (1 == 1) }. New instruction
+          sv_bool.
+        * Bytecode: the glob alias of a lexical sub, my sub f { } BEGIN {
+          *alias = \&f }, has the sub of the pad: Undefined subroutine.
+        * Bytecode, ByteLoader: a \N{name} left in a pattern, m'\N{name}' or
+          qr'\N{name}' of a BEGIN block, is compiled with the result of the
+          charnames handler at compile-time, which the compile-time side
+          of ByteLoader.xs records. The handler is not called again at
+          load-time: one with a state gave another character, an alias was
+          an unknown charname. The regexp shows its source. New
+          instruction pregcomp_src.
+        * Bytecode, ByteLoader: a qr object with code blocks made at
+          compile-time, BEGIN { $re = qr/(?{ ... })/ }, keeps its closure:
+          it was compiled again from its string, Eval-group not allowed
+          at runtime when interpolated. Also a pattern which the regex
+          compiler parsed again, in the scope of its lexicals, since a
+          concat overload of its overload::constant qr pieces changed
+          its text. New instructions pregcomp_arg and pregcomp_expr.
+          perl 5.44 has one instruction number left.
+        * Bytecode: the environment, the umask and the selected handle
+          which the BEGIN blocks left are set again when the program is
+          loaded: BEGIN { $ENV{X} = 1 }, BEGIN { umask 027 }. With BEGIN {
+          select STDERR } the bytecode was printed to STDERR.
+        * Bytecode, ByteLoader: a restricted hash of a BEGIN block keeps
+          the keys which are allowed, but not there, lock_keys(%h, @keys):
+          keys %h was -1, a list of it Out of memory.
+        * Bytecode: uvar magic is not saved, its data are C functions:
+          the hash of BEGIN { fieldhash our %h } crashed the program. It
+          is a plain hash there.
+        * Bytecode: a tied handle of a BEGIN block: the compiler died
+          without a FILENO method, the tie of STDIN was lost.
+        * Bytecode, ByteLoader: BEGIN { $main::{u} = \&List::Util::max },
+          the XSUB of another glob as stash entry, was not saved. And the
+          sub of a stash entry is given to the glob which a BEGIN block
+          made when it was run again, BEGIN { eval 'sub f { g() }' }:
+          Undefined subroutine &main::g.
+        * C, CC: the reference to an element of a tied hash or array of a
+          BEGIN block is saved as LV of type t, without its HE: SEGV when
+          it was freed.
+        * CC: -O1, -ffreetmps-each-bblock, does not delay FREETMPS to the end
+          of the basic block anymore: an object held by a temp was
+          destroyed late. It is the same as -ffreetmps-each-loop of -O2.
+        * CC: the init of a :const variable or field of cperl, has Num $x
+          :const = 1.0, is done by pp_sassign: Modification of a read-only
+          value attempted.
+        * CC: the assignment to a constant, as to a folded :const lexical,
+          dies at run-time: the C code 5 = 6; did not compile.
+        * CC: PL_curcop is written before a jump and at the end of a basic
+          block. A block within a statement, as a branch of ?:, ran with
+          the one of a statement before: Carp::longmess and confess had
+          no args, ** Incomplete caller override detected **.
+        * C: the references of the ops to the globs of a perlcc -m compiled
+          module are counted, after the module is loaded: Attempt to free
+          unreferenced scalar at the exit of the program.
+        * C, CC: a qr object of a BEGIN block is a copy of a regexp, with its
+          mother_re: $$qr = "plain" failed an assertion with DEBUGGING.
+        * C, CC: Cwd is booted for the XSUBs of File::Spec::Unix, also when
+          File::Spec is only loaded while the program is saved, as by
+          dbmopen for DB_File: Can't locate object method "canonpath".
+        * CC: require is run as an eval, with its own JMPENV. In a sub called
+          via call_sv, as a TIEHASH or a sort block, the run loop of
+          pp_require ran the rest of the sub and of its callers too:
+          assertion or crash in pp_leavesub.
+        * CC: enterxssub of cperl is compiled as entersub, the sub may be a
+          perl sub at run-time.
+        * CC: the whole optree of each sub is saved, not only with a goto
+          LABEL: caller, warn and die find the line within a statement by
+          the nulled nextstate of an inner block, as in "\n${ f() }".
+        * C: a boolean of compile-time stays one, since 5.36: our $b; BEGIN
+          { $b = 1 == 1 } was saved with a string of its own, so
+          builtin::is_bool($b) was false. It has the string of PL_sv_yes
+          or PL_sv_no again.
+        * CC: a sub which has only its name, CvNAMED, keeps it: the
+          analyses of -O2 asked for its glob, which makes one.
+          B::svref_2object(\&foo)->NAME_HEK was undef (uni/normalize.t).
+        * CC: goto $sub, next $label, last $label and redo $label with
+          Opcodes installed: the op took its argument from below the
+          stack, "Can't find label 1", "Label not found for next 1".
+        * CC: -O2: no C iteration for a loop in a sub with a next, last or
+          redo with a label of run-time: "panic: pp_iter, type=8".
+        * CC: a goto or a last out of an eval "" and of its sub, sub bar {
+          eval "goto $label" }: the sub ends when the run-loop of the eval
+          has run the rest of the program. Its leavesub asserted with a
+          DEBUGGING perl (op/goto.t on cperl).
+        * CC: -O1, -O2: FREETMPS also after a statement which stores into
+          an SV with sv_setsv or sv_setiv. They mortalize the referent of a
+          reference: $obj = "foo"; $string = ""; called DESTROY after the
+          second statement (op/ref.t ran 252 of 254 tests on cperl).
+        * C: cperl: the string of a constant with a static hek is set in
+          the initializer of its SV, not in the init section. A sub called
+          from there, as a user-defined property by the regex compiler,
+          returned such a constant without a string: re/pat_advanced.t
+          crashed in sv_setsv_flags with CC.
+        * CC: the setjmp of an eval "" and a require is in a function of
+          cc_runtime.h, not in the compiled function. gcc -O2 did not
+          compile the main program of op/signatures.t of cperl with 500
+          evals within 50 minutes, now in 4.
+        * CC: a lexical which other code sees, captured by a closure, a
+          named sub or a format, or with a reference to it, has no pending
+          store and no cached C value. my $n; sub FETCH { $n++ } ... $n = 0;
+          ++$tied; print $n printed 0, the store of 0 came after the FETCH.
+        * CC: the package DB of a program which uses DB.pm is compiled. It
+          was skipped as the one of the debugger: local $DB::sub = sub { }
+          died with Modification of a read-only value attempted.
+        * CC: the constant of use constant FOO => 1 in a package block stays
+          a reference in its stash, no glob with a constant sub.
+        * CC: two pseudo-registers of one kind at the same time were the
+          same C variable, when one was used before: ($n != 3) + ($n == 3)
+          with a typed $n compared b0 with b0. Without one before, the
+          compiler hung.
+        * CC: the op after a null, scalar or scope op got the wrong PL_op,
+          Out of memory in the multiconcat of $s .= ' ' with strict.
+        * A sub declaration with a prototype, in a package which is included
+          late, keeps its prototype.
+        * CC: my $x = ($a eq $b); stores PL_sv_no, not 0.
+        * CC: ++my $x->{foo}; vivifies the new lexical.
+        * CC: last $label with the label at run-time left the first loop of
+          the sub.
+        * CC: panic: leaveloop, no cxstack with a loop which is not compiled
+          as C loop, as for (1..10) after a list range of strings.
+        * CC: compiles lib/overload.t (an overloaded UNIVERSAL), and
+          op/magic-27839.t (a __WARN__ handler which dies).
+        * CC: a die which is caught by an eval {} or try within an eval ""
+          does not end the program silently after this eval.
+        * CC: a sub of the main program in a package of the compiler, as
+          sub IO::Handle::self {}, is saved when subs of main are required
+          from another file.
+        * CC: push @{$self->[0]}, $key; vivifies the element, it died with
+          Can't use an undefined value as an ARRAY reference.
+        * CC: a format which closes over a lexical is cloned with each write:
+          SEGV freeing the clone since 5.32, comp/form_scope.t.
+        * CC: BEGIN { $_ = "foo" } is saved as with C.
+        * CC: "$obj" honors no overloading.
+        * CC: no Use of uninitialized value for a lexical which is loaded at
+          the join of two paths, when it is not in scope on one of them, as
+          with each failed test of Test::More 1.3 in Test2::Formatter::TAP.
+        * CC: use integer; my $x = 4.5; $z = $x + 1; left $x as 4.
+        * CC: the dups of STDOUT and STDERR of a BEGIN block are restored as
+          with C, as the handles of Test2 (no test output with Test2::V0),
+          and the layers of use open ':std'.
+        * CC: a compiled format returns the op after its write, also to the
+          run-loop (op/goto.t), and to its top-of-form format.
+        * CC: $x += and $x -= with an undef $x do not warn, as in perl.
+        * CC: given/when: a false when skips its block, leavewhen, break and
+          continue jump to the leave op of their topicalizer. SEGV in
+          op/switch.t.
+        * CC: the replacement code of s///e is run by the run-loop too, after
+          a die caught by try/catch: SEGV in lib/builtin.t with 5.44.
+        * ByteLoader: a BEGIN block which is run again sees $^H and %^H of
+          its compile-time, as use overloading; which looks into them.
+        * ByteLoader: a constant sub is callable, &PI or \&PI: only its
+          value was loaded, not its XSUB.
+        * ByteLoader: only the regex flags of a PMOP for the regex compiler.
+          s/[^[:print:]]/./g crashed in fbm_instr.
+        * ByteLoader: a readonly weak reference, as to the sub in the pad of
+          its closure, aborted the load.
+        * Bytecode: the references of the saved objects are added to the
+          count of their stash, it was freed before its objects at destruct.
+        * Bytecode: a utf8 string with a COW buffer is loaded as such, not as
+          shared hash key.
+        * Bytecode: BEGIN { *is = *main::is } shares the GP of the glob.
+        * Bytecode: the main program with #line directives, and a BEGIN
+          block with a string eval is run again at load-time, as one with
+          a require.
+        * Bytecode: cperl multi subs, method combinations, hash fields;
+          goto ""; a glob without a file after undef *glob.
+        * Bytecode: a shift without args was saved as a COP with a
+          DEBUGGING perl and Opcodes: every sub with my $x = shift crashed.
+        * C, CC: cperl extern subs (ffi), extern sub f() :symbol(), sub f()
+          :native: the C symbol is resolved and the ffi call prepared again
+          at init, with the signature op. \&f was a reference to nothing,
+          and crashed in sv_2cv (op/extern.t, op/externmini.t).
+        * C, CC: cperl native classes, class :native, is repr(CStruct),
+          repr(CUnion), repr(CPointer): their C layout is saved. ffi::sizeof
+          died with "Usage: ffi::sizeof(native class)" (op/classnative.t).
+        * Bytecode: cperl extern subs and native classes, with the new
+          instructions xcv_sigop, xcv_ffi_lib, xcv_ffi_symbol, newpadn_empty
+          (the return type of an extern sub) and xhv_native_*. And the cperl
+          class field accessors, xcv_mu_xsub: pp_enterxssub asserted
+          CvXSUB. A PV with SvOOK is loaded without it, e.g. the "labs" of
+          :symbol("labs"): sv_clear asserted.
+        * t/TESTS 109-395: the test programs of agentzh's
+          B-C-1.57_01-20261221 fork which fail with 1.58_03 on perl 5.44
+          or cperl 5.32, 287 of his 489 blocks, with his block number in
+          the separator and the still failing ones as TODO. 51-108 are
+          holes, 101-108 the CC tests. t/bytecode.t runs them with
+          B::Bytecode, t/c.t and t/c_o3.t with B::C -O0 and -O3 as author
+          tests, with .git or BC_CORPUS=1. A block which fails with the
+          perl itself is skipped.
+        * C, Bytecode: support the perl5 class feature, use feature 'class'
+          since 5.38: classes with their constructor, fields, :param, :isa,
+          ADJUST blocks, methods, and objects, also created in BEGIN.
+          Bytecode died with "Unsupported UNOP_AUX op methstart", C crashed
+          in pp_methstart with an object of a BEGIN block.
+          New instructions xhv_class_new, xhv_class_sv, xhv_class_fields,
+          padn_fieldinfo, padn_field_sv, xobj_new, xobj_field.
+        * Bytecode: a qr object made at compile-time, BEGIN { $re = qr/x/ },
+          is compiled again by the ByteLoader. It crashed in the first
+          match. New pregcomp_sv instruction.
+        * Bytecode: fixed $4, $& and the other capture variables, which
+          lost their magic when the program was walked with them: $4 was
+          undef after a match.
+        * Bytecode: *alias = \&XS::sub at compile-time is kept, the alias
+          was undefined.
+        * Bytecode: fixed BEGIN { $r = \&name } with "Can't locate object
+          method NAME via package B::IV", the gv op holds a reference
+          since 5.22. No formfeed instruction for $^L since 5.18.
+        * Bytecode: a reference to an lvalue made at compile-time, \substr,
+          \vec, \pos, or the element of a tied aggregate, keeps its target,
+          offset and length: a PVLV was saved as glob. The offset of pos
+          is saved with the new mg_len instruction.
+        * Bytecode: fixed eval "" under use feature or use warnings FATAL
+          with a crash in hv_copy_hints_hv or "panic: magic_killbackrefs":
+          the %^H of the hintseval op was loaded with SVf_OOK and with its
+          set magic. A blessed glob keeps its class.
+        * Bytecode: fixed lexical subs, my sub and state sub, without any
+          lexical. The call crashed in pp_entersub: the pad of the proto
+          was loaded empty, and its clone lost its @_.
+        * Bytecode: a constant which is a reference in a PV body, as the
+          folded Math::BigInt objects of use bigint, is saved as
+          reference. print 2**70 crashed.
+        * Bytecode: a literal pattern with a code block, (?{ }) or (??{ }),
+          is compiled by the ByteLoader as with use re "eval". It died
+          with "Eval-group not allowed at runtime".
+        * Bytecode: weak references made at compile-time are loaded as
+          strong ones and weakened by the new rv_weaken instruction. They
+          crashed with "Attempt to free unreferenced scalar", or with
+          "panic: del_backref". A hash is loaded without SVf_OOK.
+        * Bytecode: the signal handlers set at compile-time, BEGIN {
+          $SIG{INT} = sub ... } and $SIG{__DIE__}, are kept, and $|, $/,
+          $\ and $; set at compile-time are assigned with their magic, by
+          the new gv_sv_assign instruction. $$, $0, $! and the other
+          magical punctuation variables keep their magic: kill 0, $$ died
+          with "Can't kill a non-numeric process ID". Not kept are $, and
+          $", which O localizes.
+        * C: a compiled test with Test::More or Test2 prints its TAP and
+          exits with its status. Test2::Formatter::TAP has an empty write
+          with -c, as with -MO=C, so it is loaded again without $^C, and
+          the program starts with a new Test2 instance and its plan.
+        * C: fixed Encode in compiled programs, only utf8 was known:
+          encode("latin1", ...) or ":encoding(latin1)" died with "Unknown
+          encoding". Encode::onBOOT defines the XS encodings again at init.
+        * C: a qr object keeps its class, ref($qr) was REGEXP and not
+          Regexp: the head of the new regexp was copied over its flags.
+          Encode::Alias found no alias with it, as "UTF-8".
+        * C: a const sub which its glob does not hold anymore is not
+          installed by name: "Constant subroutine CAN_FORK redefined".
+        * C: the output of the compiling perl after the C file is written,
+          as of the DESTROY of an object made in a BEGIN block, went into
+          the C file, which did not compile then.
+        * C: fixed a crash at exit in destruct_main with a static string
+          which was freed and reused.
+        * C: since perl 5.35.4 a writable string made at compile-time has
+          no static buffer anymore. our $s; BEGIN { $s = "abc" } chop $s;
+          crashed, as s///, tr, chomp, vec and substr as lvalue, which wrote
+          into the read-only buffer: it has no COW flag since 1.58_03.
+        * C: the string values of %SIG set at compile-time are kept, as
+          BEGIN { $SIG{USR2} = "IGNORE" }, and $\ set at compile-time, which
+          O localizes. \substr, \vec and \pos made at compile-time keep
+          their target.
+        * C: a package sub which is only called directly was not found by
+          its name: since 5.22 it has no glob, its stash holds a reference
+          to it, which was not saved. &$name, ->can, a method name in a
+          variable and keys %main:: missed it: "Undefined subroutine".
+        * C: fixed @- and @+, which had no values or the ones of the
+          compile-time: they were saved as plain arrays without their
+          magic. "$-[0]" was empty after a match.
+        * C: a class inherits the overloading of its parents with use
+          parent or any other @ISA set at compile-time, the + of a subclass
+          gave the address. A package with nothing but its @ISA is saved.
+          use overload in package main works.
+        * C: cperl 5.28+: Unicode::UCD with all it loads, and the script
+          helpers of utf8_heavy.pl, which the parser loads for use utf8
+          qw(Script), are only compiled in if the program has a unicode
+          package, symbol or class name: cperl checks its script at run-time.
+          use utf8 qw(Greek); my $αβγ had 4MB of C, now 36KB.
+        * C: use Tie::Array; tie @a, "Tie::StdArray" failed, also Tie::StdScalar:
+          a package without a file of its own below a namespace of the
+          compiler, as Tie, IO or Net, was not found.
+        * C: cperl: extern subs (XSUB without a GV) and closed classes do not
+          abort the compiler anymore.
+        * C, Bytecode: @# and @* died at startup since 5.30: $# is no longer
+          supported
+        * C, Bytecode: regex code blocks (?{ }) and (??{ }) are compiled with their
+          ops, as perl does it: they see the lexicals and the package of
+          their statement, and a qr// with them can be interpolated. Before
+          they were string evals at init: my $c was not bound, the package
+          was main, and "Eval-group not allowed at runtime" for /^${qr}a/.
+        * C: use English: @LAST_MATCH_START and @LAST_MATCH_END are the same
+          arrays as @- and @+ again.
+        * C, Bytecode: $_ set in BEGIN is kept.
+        * C: use B in the compiled program works: the B classes keep their
+          @ISA, and the methods of the compiler in them, as B::OBJ::save,
+          are not compiled in with the whole state of the compiler.
+          use B; sub foo {} had 294000 lines of C, now 27000, and died with
+          "Can't locate object method REFCNT via package B::GV".
+        * C: fixed no warnings; use warnings 'uninitialized' and any other
+          set of lexical warnings which starts with 8 zero bytes before
+          5.37.6: it was saved as no warnings at all.
+        * C: a glob which holds a sub is saved with the refcount it has: it
+          had one more, and was never freed with delete $Pkg::{name}. Its
+          sub gets an anon glob then, as with perl.
+        * C: use constant FOO => 1 and sub name {...} keep the reference in
+          their stash, without a glob, as with perl since 5.10 and 5.22:
+          ref $Pkg::{FOO} eq 'SCALAR'.
+        * C: constant subs keep their :method and :lvalue attributes and
+          a utf8 name, as XSUBs declared with sub utf8::valid :lvalue;
+        * C: &CORE::abs and the other core subs taken at compile-time
+          crashed when called: their call checker was lost.
+        * C: package Foo { } without any symbol exists at run-time.
+        * C: BEGIN { *The::Count:: = \*Count:: } is kept, the same stash
+          under two names.
+        * C: cperl: the closed @ISA of use base stays readonly: assigning
+          to it died with "Out of memory during array extend".
+        * C: a regex whose optimization differs at run-time, as with a
+          \p{IsMine} whose sub is defined later, crashed in fbm_instr: it
+          got the flags of the optimizer from compile-time. Only the flags
+          of the pattern are passed to the regex compiler now.
+        * C: my $x; BEGIN { $x = ... } in a block is freed at the exit of
+          its scope, with its DESTROY. The BEGIN block was counted as a
+          second owner, and the value was only freed at exit.
+          Also with Bytecode.
+        * C: -i.bak on the #! line or $^I set in BEGIN is kept.
+        * Bytecode: the sub of a glob points back to it with a weak
+          reference again, as perl does it. delete $Pkg::{name} for a sub
+          which is still referenced warned at exit with "Attempt to free
+          unreferenced scalar", and the sub kept the name of the freed glob.
+        * C: the tests which ran in BEGIN with Test::More, use_ok or ok,
+          are reported again by the binary: its plan counts them.
+        * CC: each eval block has a JMPENV of its own. With the single
+          global one an eval in a sub called from an eval block, as with
+          use Carp; eval { croak "x" }, aborted with "longjmp causes
+          uninitialized stack frame". A return, next or last out of an
+          eval block does not leave its JMPENV behind.
+        * CC: *{"name"} = \&sub is not inlined: Exporter::import compiled
+          with CC imported nothing at run-time, a use Carp in a required
+          module or a string eval failed with "String found where operator
+          expected (Do you need to predeclare croak?)".
+        * CC: an inlined numeric conversion warns with the warnings and
+          the line of its statement, and the name of its op: under no
+          warnings 'numeric' it warned "isn't numeric in next statement"
+          with the line of an earlier statement.
+        * CC: Test::More works: the state of Test2 is reset as with C,
+          PL_curcop is written before every pp function (a SUPER:: method
+          was searched in the package of an earlier statement), a sub or
+          closure can be freed at run-time (dynamic padlists as with C),
+          and sub () { $x } closures keep their ops for cv_clone.
+        * C: cperl: fixed a reference to an array which is saved while the
+          elements of that array are saved, as from a closure in it: it
+          pointed to an unrelated SV when one of the elements was not
+          static ("Not an ARRAY reference").
+        * CC: fixed the compiler dying with: Can't locate object method
+          "first" via package "B::OP" (&$code; with the outer @_), "pv" via
+          "B::UNOP" (next or last with a label from an expression), "FLAGS"
+          via "B::SPECIAL" (!1 + 1), and on the closed classes of cperl.
+        * CC: fixed "unknown type name PV" in the C code, after a string
+          operation with a lexical.
+        * CC: an eval block in a sub which is called from C, as the FETCH
+          of a tied variable or a sort block, crashed when it died.
+        * CC: the three dot flip-flop ($x...$y) was never true, and the
+          flip-flop with a line number crashed without a read handle.
+        * CC: an object whose DESTROY is an AUTOLOAD crashed at exit.
+        * CC: -O2, -ffreetmps-each-loop: the temps are freed with every
+          statement again, as in perl, only not after a statement of
+          inlined ops. Delayed to the end of the loop an object which was
+          held by a temp, as the result of a new, was destroyed much later:
+          my $o = C->new; undef $o; did not call DESTROY.
+        * CC: stacked filetests, -f -w $file, skip the rest when one is
+          false. sort { -d -d } crashed.
+        * CC: a string constant as condition, after it was pushed, gave the
+          C error "expected expression before ')'": if (!).
+        * CC: last in a block at the end of a sort block gave "label lab_0
+          used but not defined".
+        * CC: a custom op, as the Dump of Devel::Peek, is called via its
+          op_ppaddr: "implicit declaration of Perl_pp_Devel_Peek_Dump".
+        * CC: fixed more compiler dies: a global aelemfast with OPf_SPECIAL,
+          a method call without a name, cperl "Invalid script" with unicode
+          package names of several scripts.
+        * CC: next, last or redo LABEL in a sub, to a loop or block of its
+          caller, continues there in the compiled code: the skip() of
+          test.pl with last SKIP. Before the rest of the caller was run by
+          the run-loop, which crashed with a s///e or a sort block in it.
+        * CC: grep, map and format lines do not change their ops anymore.
+          They crashed when they were run by the run-loop, and a die in a
+          format recursed endlessly for its line number.
+        * CC: any sub as destructor: an anon sub assigned to *DESTROY
+          crashed when the object was freed.
+        * CC: cperl: prototype(\&sub) of a sub with a signature was undef,
+          the signature op of the sub was not set.
+        * CC: $x //= 1 with an undef $x which had a value before did not
+          assign.
+        * CC: % has the sign of its right operand as in perl, not as in C:
+          3 % -10 is -7. % and / by zero die, also with use integer,
+          instead of a floating point exception or inf.
+        * CC: << and >> as in perl: a count of 64 or more gives 0, a
+          negative count shifts the other way, and << is signed with use
+          integer. 1 << 64 was 1.
+        * CC: signals are checked with every statement and in every loop,
+          after the inlined nextstate, and, or, cond_expr and unstack, as
+          perl does. A loop without a call never saw its alarm, and the
+          handler of a signal which interrupted a sleep ran too late.
+        * CC: a loop without loop op and condition, as 1 while 1;, did not
+          end the compiler. And the code after an eval with such a loop,
+          only reached by a die, is compiled.
+        * CC: with a goto LABEL the whole optrees of all subs are saved:
+          pp_goto searches the label in them. It was not found in a sub, or
+          a DEBUGGING perl failed with S_dofindlabel: Assertion has_kids.
+        * CC: redo continues after the enter of a loop body with a scope, as
+          pp_redo: it pushed a second block context with every redo.
+        * CC: ++ is only inlined for a plain IV, as pp_preinc. A tied
+          scalar was not fetched, IV_MAX wrapped, a readonly value changed.
+        * cc_harness: the -I of the caller come before CORE, for the
+          cc_runtime.h of a build dir instead of an installed one.
+        * C: the stash entry of a sub without a glob is the SV of the ops
+          which call it, as in perl: undef *name, local *name and a
+          redefinition at run-time reach the direct calls.
+        * C: a sub declaration without a glob, sub name; or sub name($$);
+          is saved as such, -1 or the prototype in its stash. It was
+          upgraded to a glob, and the prototype in an otherwise empty
+          package was lost.
+        * C: the stash $main::{"::"}, as with sub main::::flomp {}, is
+          walked by its glob. By its name it was taken for main, and its
+          subs were only saved by accident.
+        * C: CvMETHOD_on for perl 5.38 and later: a constant sub with the
+          :method attribute did not compile.
+        * C, CC: the class of a method call is not created if it does not
+          exist: with CC Foo->can("x") made the package Foo.
+        * C, CC: a name which is only the prefix of a package of the
+          compiler, as Class of Class::XSAccessor, is no package of the
+          compiler: a package Class of the program was not saved by CC.
+        * C: B::C does not load Errno anymore. Any program which used $!
+          got Errno and its tied %! compiled in. Now only one which uses %!.
+        * C: a \N{name} left in a pattern, as with m'\N{name}', is resolved
+          at init with the charnames handler and aliases of its statement.
+          It died with "Unknown charname" for a custom handler or alias.
+        * C: cperl: the inline cache CvINLINE of an inlinable sub is saved.
+          undef &name disables the inlined calls, and an eval at run-time
+          inlines.
+        * CC: the @ISA of all saved packages is saved and their method and
+          overload caches are refreshed at init, as with B::C. A class
+          with use base or use parent did not inherit the overloading.
+        * CC: an inlined += -= *= ... to a value on the stack calls the set
+          magic: $_ *= 2 in for ($#a), a tied scalar or a substr via an alias.
+        * C: a glob saved by its package got GvREFCNT 2. A sub assigned to
+          it at run-time did not invalidate the method cache of the package.
+        * CC: a sub with a non-ASCII name got a C function with this name,
+          a stray byte for gcc. The name is mangled to ASCII now.
+        * CC: the cperl native ops (int_multiply, int_gt, ...) are called
+          with the stack synced. cperl unrolls small loops to these ops, and
+          OA_BOXRET shares its bit with the stackless flag of Opcodes.
+        * CC: the -w and -T of the command-line or the #! line are honored,
+          as with B::C.
+        * CC: cperl: a sub with a default expression in its signature,
+          sub ($a = do { ... }), crashed when it was called.
+        * CC: a number assigned to a lexical which holds an object destroys
+          it at once: my $o = bless []; $o = 1; called DESTROY later.
+        * C, CC: the packages below main were saved a second time as
+          main::Name with CC -O2. caller and __PACKAGE__ returned
+          main::Name, and a run-time load of PerlIO::scalar, as with
+          open $fh, "<", \$str, failed with: Unknown PerlIO layer "scalar".
+        * CC: scalar(keys %h) crashed in pp_padhv with cperl 5.32: the
+          unused keys op, which has the targ, was not saved.
+        * C: a user-defined property \p{IsMine} in a pattern of another
+          package than main is found: the pattern is compiled in the
+          package of its statement.
+        * C: __DATA__ in a package with a unicode name: the binary died at
+          startup with "Unrecognized character".
+        * t/CORE: new CC-COMPILED for v5.32c and v5.44, the core tests
+          with B::CC -O2.
+        * t/programs.t: 65 one-line programs of ordinary usage, compared
+          with perl for B::C -O0, -O3 and B::Bytecode.
+        * C, CC: an array tied in a BEGIN block, our @a; BEGIN { tie @a,
+          'T' }, crashed the compiler or the program: the elements were
+          read by its FETCHSIZE, and its EXTEND method was called at
+          startup. New B::AV::FILLp and ARRAYp.
+        * C, CC: a string with an offset (OOK), as after substr($s, 0, 20,
+          "") or s/^abcd// in a BEGIN block, was saved with the flag
+          but without the offset: the next growth of the string moved
+          its start in front of the buffer.
+        * C, CC: the arguments of XSLoader::load after the module are kept
+          for the boot at startup: use Math::BigInt::FastCalc died with
+          "Usage: Math::BigInt::FastCalc::BOOT(package, version, base_len,
+          base)".
+        * The memory of gcc for the compiled C code. use Math::BigInt with
+          B::CC is 21 MB of C code, for which cc1 of gcc 16 needed 2.1 GB
+          and the assembler 1 GB at the same time, with the -O2 -g -pipe of
+          perl. Now 800 MB and 480 MB, and 20% less time:
+          - Makefile.PL: with gcc the code is compiled with
+            -ftrack-macro-expansion=0 (a million macro expansions, 580 MB
+            for their places), --param ggc-min-expand=20 --param
+            ggc-min-heapsize=131072 (the heap doubled before a garbage
+            collection, 500 MB), and with -g1 instead of the -g of perl (the
+            assembler needed 970 MB for 36 MB of debug info). -g1 keeps
+            the functions and lines of a backtrace. perlcc --Wc=-g and
+            cc_harness -d keep the full debug info. And with -fno-tree-pta:
+            the points-to analysis needed 700 MB for a main program of
+            28000 lines of C (lib/overload.t with B::CC).
+          - CC: -fppaddr is the default as with C -O1, the op_ppaddr of
+            the saved ops are set in a loop per op type, not with a line
+            of code per op: 59494 of 85000 lines of perl_init.
+          - C, CC: perl_init was not split anymore into functions of 10000
+            lines after the check for a %SIG entry of BEGIN, when there was
+            none: the rest was a single function, of 37000 lines here.
+        * C, CC: a weak reference to a substr, vec or pos lvalue made in a
+          BEGIN block, $x = \substr($s,1,2); weaken($w = $x), let the
+          compiler save the lvalue again and again via its backref magic,
+          until it was out of memory.
+        * CC: try/catch is compiled. A die in the try block continues at
+          the catch block in the C code of the function, as with an eval
+          block. It left the function to the run loop of the caller,
+          which ran the catch block and the rest of the sub with the ops.
+        * CC: the class feature of perl 5.38. A class had no fields, no
+          ADJUST blocks and no superclass: Cannot create an object of
+          incomplete class "Foo".
+        * Bytecode: a glob of a package of the program which a string
+          eval made in a BEGIN block is saved with its values, as @C::ISA
+          of a class whose first definition failed in an eval.
+        * ByteLoader: the alias of an XSUB, *alias = \&POSIX::floor in a
+          BEGIN block, is the XSUB itself when its module is loaded, not
+          a stub for the call: defined &alias was false, and cperl with
+          DEBUGGING failed the assertion CvXSUB(cv) in pp_enterxssub.
+        * C, CC: a writable string is never saved with a static buffer. With
+          -fconst-strings and without -fcow, as B::CC has it, a string of
+          BEGIN which is not COW, $t = "e_"; $t .= "f", was: $t =~ s/_//
+          crashed in the memmove of pp_subst.
+        * CC: goto &xsub in a sub called from C, as a __WARN__ handler,
+          returns: the function continued after the goto and left the sub
+          once more (SEGV).
+        * CC: a constant which is a reference is taken as number at
+          run-time: with use bigint $r->[1] was the element 0.
+        * C, CC: the sub in the method cache of a glob, from Kid->m in a
+          BEGIN block, is not saved as the sub of the glob: defined
+          &Kid::m was true.
+        * C, CC: use constant R => \"7" did not compile, Can't locate
+          object method "IVX" via package "B::PV".
+        * C: no warning of gcc -Waddress in my_curse with the new flags.
+        * C -O3, CC (-fno-destruct): the DESTROY methods at the exit. After
+          the first object which the fast destruction destroyed itself,
+          one referenced by a static scalar as our $x, no other object of
+          its class was destroyed anymore, since perl 5.24: the DESTROY
+          cache of the class was set as before 5.24, which perl reads as
+          "no DESTROY". And such an object lost its class before the
+          objects which use it in their DESTROY: only static objects, of
+          BEGIN blocks, are destroyed there now, the last ones first.
+        * C, CC: the __DATA__ handle of a package is not closed at the exit
+          when the program tied it: its CLOSE method was called.
+        * CC: output of the compiling perl after the C file was written,
+          as of the DESTROY of an object of a BEGIN block, was appended to
+          the C file.
+        * CC with cperl: an entersub is called via its op_ppaddr. cperl
+          changes the op to enterxssub for an XSUB and back, and pp_entersub
+          relies on it: map { $_->() } with constant subs and closures lost
+          results.
+        * CC -O3 (-fno-magic): an assignment to a scalar which is not a
+          lexical calls its set-magic. $SIG{__WARN__} = sub { } and
+          $SIG{USR1} = ... installed no handler, $ENV{X} = ... did not
+          reach the environment.
+        * CC -O2: nbody was 30x slower than in the README, as fast as perl:
+          none of its arrays was a C array and no sub a C function. The
+          references of the BEGIN blocks, which B::C omits from REFCNT,
+          were counted as holders of a lexical array, a reference to a sub
+          in its stash twice, the integer 0 among the doubles of an array
+          made its elements integers or doubles, and sqrt, sin, cos, exp
+          and log were integers or doubles: with the sound arithmetic of
+          1.58_04 an operation of two such values is an SV. nbody 500000
+          runs in 0.054s again. t/cc_bench.t checks its C arrays and
+          functions.
+        * CC -O2: 1 / $i with an integer constant is a double, as in perl,
+          which divides integers below 2**53 as doubles. With it eval_A of
+          spectral-norm is a C function again, 0.5s instead of 2.5s for
+          1200. Such a division by zero in a direct sub dies as in perl.
+          An array of integers and doubles holds doubles: documented.
+        * CC -O2: direct subs with integers are sound, and C functions
+          again. With the sound arithmetic + - * of two integers had no C
+          type, they overflow to a double: fib was no C function, 1.06s
+          instead of 0.005s for fib(32), as slow as perl. Now they are an
+          integer in a direct sub, with an overflow check, as ** of two
+          integers, ++ and -- of an integer lexical and - of an integer.
+          With an overflow the C function is left, and its call runs the
+          sub compiled as every other sub instead, which computes as perl.
+          Such a sub stores into no array of another function. fib(32)
+          0.018s, the sieve as sub 0.10s (0.36s).
+        * CC -O2: guarded calls of direct subs. A call with arguments of
+          unknown types, as fib($ARGV[0]) or sq($h{x}), checks at run-time
+          if they are plain integers, and calls the C function of the sub
+          for integers then: before only a call with numbers known at
+          compile-time was direct.
+        * CC -O2: f($x, $y) with lexicals as first arguments is a direct
+          call. Their padrange op was not taken as the mark of the call:
+          "direct sub f: no, arguments".
+        * perlcc: no "Subroutine &version masks new package version" with
+          cperl, and no "Use of uninitialized value $B::C::REVISION" for
+          perlcc --version of a build without git.
+        * CC: a double constant was inlined with 15 digits, as its string:
+          $x == 0.30000000000000004 was false for 0.1 + 0.2, and 2.5 *
+          3.141592653589793 was not the product of perl. Also with -O0.
+        * CC: a die of inlined code in an eval block or a try, as % or / by
+          zero with integers, a negative index of a native array, or of a
+          signal handler, lost the numbers which were stored into lexicals
+          in the block before: my $i = 0; eval { $i++; $x = 7 % $zero };
+          left $i as 0 with -O2. The stores into the C variables were
+          pending. In these blocks they are stored into the SVs at once.
+        * CC -O2: new -fspeculate, speculated integers. In the main program
+          and in every sub which is no C function + - * % ++ and -- of
+          two integers are C integers with an overflow check now, and a
+          lexical which only holds integers and such results stays in a C
+          variable, also across the iterations of a loop: {xint} => int,
+          checked with -Dy. Since the sound arithmetic these were checked
+          scalars, as an overflow gives a double. With the first overflow
+          the function stores its C integers into their scalars and
+          computes as perl for the rest of its call (bc_gen): each such
+          op has both branches. Not for a lexical which is tied, captured,
+          referenced or read as undef, and not in a function with goto.
+          -fno-speculate is the code as before.
+        * CC -O2: for my $i (2 .. $n) with any $n is a C loop with an
+          integer $i: with a number as one end perl takes the other end as
+          integer too. It was a loop of perl with a scalar of unknown type
+          for each $i.
+        * CC -O2, cperl: my (...) = @_; as first statement of a sub is a
+          signature op of cperl, its lexicals are the parameters of a
+          direct sub now. Every function with a signature op had no
+          inferred types at all. Also a signature with mandatory scalars
+          only, sub add($x, $y), is a C function. And the sub of a call
+          which cperl inlines itself (cvcheck) is closed: its C function
+          is called instead. add in a loop 3.2x faster.
+
 1.58_03 2026-12-23 rurban
         * CC: new -ftype-infer. A flow analysis as in the Stalin Scheme
           compiler infers the int and num lexicals of each sub from the

@@ -315,7 +315,8 @@ byterun(pTHX_ struct byteloader_state *bstate)
     U32 isjit = 0;
     U32 ix;
 EOT
-printf BYTERUN_C "    SV *specialsv_list[%d];\n", scalar @specialsv_name;
+# and after the special SVs of B the placeholder of a restricted hash
+printf BYTERUN_C "    SV *specialsv_list[%d];\n", 1 + scalar @specialsv_name;
 print BYTERUN_C <<'EOT';
 
     bytecode_header_check(aTHX_ bstate, &isjit); /* croak if incorrect platform,
@@ -339,6 +340,7 @@ EOT
 for my $i ( 0 .. $#specialsv_name ) {
     print BYTERUN_C "        specialsv_list[$i] = $specialsv_name[$i];\n";
 }
+printf BYTERUN_C "        specialsv_list[%d] = &PL_sv_placeholder;\n", scalar @specialsv_name;
 
 print BYTERUN_C <<'EOT';
 
@@ -409,7 +411,7 @@ for (@data) {
 	}
     }
     # warn "unsupported $idx\t$ver\t$insn\n" if $unsupp;
-    if (!$unsupp or ($] >= 5.007 and $insn !~ /pad|cop_seq|xcv_name_hek|unop_aux|xhv_aux|xhv_field/)) {
+    if (!$unsupp or ($] >= 5.007 and $insn !~ /pad|cop_seq|xcv_name_hek|unop_aux|xhv_aux|xhv_field|xhv_class|xhv_native|xcv_sigop|xcv_ffi|xcv_mu_xsub|newpadn_empty|xobj_/)) {
 	$insn_name[$insn_num] = $insn;
 	push @insndata, [$insn_num, $unsupp, $insn, $lvalue, $rvalcast, $argtype, $flags];
 	# Find the next unused instruction number
@@ -967,7 +969,7 @@ __END__
 46 <10 	xio_subprocess 	IoSUBPROCESS(bstate->u.bs_sv)	short
 47 0 	xio_type	IoTYPE(bstate->u.bs_sv)		char
 48 0 	xio_flags	IoFLAGS(bstate->u.bs_sv)	char
-49 8 	xcv_xsubany	*(SV**)&CvXSUBANY(bstate->u.bs_sv).any_ptr svindex
+49 8 	xcv_xsubany	bstate->u.bs_sv				svindex		x
 50 <13	xcv_stash	CvSTASH(bstate->u.bs_sv)	svindex
 50 13	xcv_stash	bstate->u.bs_sv			svindex		x
 51 0 	xcv_start	CvSTART(bstate->u.bs_sv)        opindex
@@ -1013,7 +1015,7 @@ __END__
 87 <9 	gp_file		GvFILE(bstate->u.bs_sv)			pvindex
 87 9 	gp_file		bstate->u.bs_sv				pvindex		x
 88 0 	gp_io		*(SV**)&GvIOp(bstate->u.bs_sv)		svindex
-89 0 	gp_form		*(SV**)&GvFORM(bstate->u.bs_sv)		svindex
+89 0 	gp_form		bstate->u.bs_sv				svindex		x
 90 0 	gp_cvgen	GvCVGEN(bstate->u.bs_sv)	        U32
 91 0 	gp_line		GvLINE(bstate->u.bs_sv)			line_t
 92 0 	gp_share	bstate->u.bs_sv				svindex		x
@@ -1092,7 +1094,7 @@ __END__
 153 9-17 op_attached	PL_op->op_attached		U8
 # 5.10.0 misses the RX_EXTFLAGS macro
 154 10-10.5 op_reflags  PM_GETRE(cPMOP)->extflags	U32
-154 11  op_reflags  	RX_EXTFLAGS(PM_GETRE(cPMOP))	U32
+154 11  op_reflags  	RX_EXTFLAGS(PM_GETRE(cPMOP))	U32		x
 155 10-25.005	cop_seq_low	((XPVNV*)(SvANY(bstate->u.bs_sv)))->xnv_u.xpad_cop_seq.xlow  U32
 156 10-25.005	cop_seq_high	((XPVNV*)(SvANY(bstate->u.bs_sv)))->xnv_u.xpad_cop_seq.xhigh U32
 157 8	gv_fetchpvn_flags bstate->u.bs_sv			U32		x
@@ -1153,3 +1155,120 @@ __END__
 
 # cperl #14: my int @a, the SVpav_NATIVE_* type
 0   32	av_native	bstate->u.bs_sv				U32		x
+# A qr object made at compile-time: compiles the preceding newpv with these
+# compflags into the REGEXP
+0   22	pregcomp_sv	bstate->u.bs_sv				U32		x
+# the offset of pos
+0   8	mg_len		SvMAGIC(bstate->u.bs_sv)->mg_len		IV
+# weakens the reference, which was loaded as strong one
+0   10	rv_weaken	bstate->u.bs_sv				none		x
+# assigns to the scalar of the GV, with set magic: $|, $/, $,
+0   10	gv_sv_assign	bstate->u.bs_sv				svindex		x
+# The perl5 class feature. xhv_class_new makes the stash a class with
+# its constructor (arg: next_fieldix, bit 31: sealed), xhv_class_sv sets by
+# type the superclass (a stash), the initfields CV, the ADJUST blocks AV
+# or the param map HV. padn_fieldinfo adds the fieldinfo to a field name
+# (arg: fieldix, bit 30: def_if_undef, bit 31: def_if_false), padn_field_sv
+# sets its fieldstash or paramname. xobj_new allocates the fields of an
+# object, xobj_field sets the next.
+0   37.009	xhv_class_new	bstate->u.bs_sv				U32		x
+0   37.009	xhv_class_sv	bstate->u.bs_sv				svindex		x
+0   37.009	xhv_class_fields bstate->u.bs_sv			svindex		x
+0   37.009	padn_fieldinfo	bstate->u.bs_padn			U32		x
+0   37.009	padn_field_sv	bstate->u.bs_padn			svindex		x
+0   37.009	xobj_new	bstate->u.bs_sv				U32		x
+0   37.009	xobj_field	bstate->u.bs_sv				svindex		x
+# A pattern with literal code blocks, (?{ }) and (??{ }), is compiled with
+# their ops: pregcomp_code with the list of them, which op_code_list keeps
+# in the PMOP. A qr// has them in the QR op of its anon sub, re_qr_anoncv.
+# pregcomp_code_eval: compiled with use re 'eval'.
+0   18	op_code_list	cPMOP->op_code_list			opindex
+0   18	pregcomp_code	PL_op					opindex		x
+0   18	pregcomp_code_eval PL_op				opindex		x
+0   18	re_qr_anoncv	PL_op					svindex		x
+# cperl native classes: the C layout. xhv_native_new allocates it with the
+# number of fields, xhv_native_field selects the field the next ones set.
+0   22	xhv_native_new	bstate->u.bs_sv				U32		x
+0   22	xhv_native_size	bstate->u.bs_sv				U32		x
+0   22	xhv_native_align	bstate->u.bs_sv				U32		x
+0   22	xhv_native_field	bstate->u.bs_sv				U32		x
+0   22	xhv_native_offset	bstate->u.bs_sv				U32		x
+0   22	xhv_native_fsize	bstate->u.bs_sv				U32		x
+0   22	xhv_native_ftype	bstate->u.bs_sv				U32		x
+0   22	xhv_native_klass	bstate->u.bs_sv				svindex		x
+# cperl extern subs: the signature op, the library of :native($lib), and
+# the C symbol, resolved with the ffi call prepared, unless already found
+0   22	xcv_sigop	bstate->u.bs_sv				opindex		x
+0   22	xcv_ffi_lib	bstate->u.bs_sv				pvindex		x
+0   22	xcv_ffi_symbol	bstate->u.bs_sv				pvindex		x
+# the nameless typed [0] of a cperl extern sub, not &PL_padname_const
+0   22	newpadn_empty	bstate->u.bs_padn				none		x
+# cperl class field accessor: the XSUB Mu_sv_xsub or Mu_av_xsub (bit 0) with
+# the field index (arg >> 1)
+0   22	xcv_mu_xsub	bstate->u.bs_sv				U32		x
+# hv_store with a utf8 key: the preceding newpv has SVf_UTF8
+0   8	hv_store_utf8	bstate->u.bs_sv				svindex		x
+# The lexical hints hash %^H of a cop, as of use less or no overloading.
+# cop_hints_store adds the pair of the preceding newpv and the value,
+# cop_hints_stx keeps the hash of the cop as new object, which
+# cop_hints_copy shares with another cop.
+0   14	cop_hints_store	PL_op					svindex		x
+0   14	cop_hints_stx	PL_op					none		x
+0   14	cop_hints_copy	PL_op					svindex		x
+# pregcomp of a utf8 pattern
+0   10	pregcomp_utf8	PL_op				pvcontents	x
+# %INC of a package of the compiled file, BEGIN { $INC{"Foo.pm"} = 1 }: the
+# key is the preceding newpv. For the use Foo; which is run again at load-time.
+0   8	inc_store	bstate->u.bs_sv				svindex		x
+# Load Unicode::UCD and its script table before the program runs: for the
+# script check of unicode names with cperl, which the parser had loaded.
+0   8	ucd_scripts	bstate->u.bs_sv				none		x
+# cperl: rebuild the dispatcher of a multi proto from its candidates, once
+# they are loaded
+0   22	xcv_multi_rebuild	bstate->u.bs_sv			none		x
+# The pp function of a custom op, as of Devel::Peek::Dump: found by its name
+# among the registered custom ops, once its module is loaded.
+0   14	op_custom	PL_op					strconst	x
+# The stash with the name of the preceding newpv: a name with a NUL is no
+# strconst. Its globs are fetched with newpv and gv_fetchpvn_flags.
+0   8	gv_stashpvn	bstate->u.bs_sv				none		x
+# The package of the next pregcomp, if not main: a user-defined property
+# \p{IsMine} is a sub of the package of the pattern.
+0   14	pregcomp_stash	PL_op					svindex		x
+# An in-memory handle to read from, BEGIN { open $fh, '<', \$text }: opened
+# again on the reference to its text.
+0   8	xio_scalar	bstate->u.bs_sv				svindex		x
+# A glob copy in a scalar, my $g = *foo: a new SV with the GP of the glob.
+# With a GP of its own, if the glob got another one since: the name is the
+# preceding newpv, the arg its stash.
+0   10	gv_copyx	bstate->u.bs_sv				svindex		x
+0   16	gv_newx		bstate->u.bs_sv				svindex		x
+# The :lvalue and :method of a sub declaration for the XSUB of the glob
+0   10	gp_cv_attrs	bstate->u.bs_sv				U32		x
+# cperl: the call checker of a macro, with its name in bs_pv
+0   10	xcv_macro	bstate->u.bs_sv				none		x
+# cperl: the pristine optree of an inlinable sub
+0   10	xcv_inline	bstate->u.bs_sv				opindex		x
+# cperl: the type of the value of an op, with its origin
+0   10	op_rettype	PL_op					U8		x
+# A boolean of 5.36: the copy of PL_sv_yes (1) or PL_sv_no (2)
+0   10	sv_bool		bstate->u.bs_sv				U8		x
+# A saved @ISA: its set magic enters the class into PL_isarev of its
+# parents, for the method caches.
+0   10	isa_changed	bstate->u.bs_sv				none		x
+# $^H at run-time: the hints at the end of the compilation of the program
+0   10	main_hints	PL_hints				U32
+# The %^H for the next pregcomp of this op, with the charnames handler of
+# the statement: for a \N{name} left in the pattern, as with m'\N{name}'.
+# At the end, it replaces the first pattern of the op.
+0   14	pregcomp_hh	PL_op					svindex		x
+# The source of the next pattern, the preceding newpv: the pattern is
+# compiled with each \N{name} as resolved at compile-time.
+0   18	pregcomp_src	PL_op				pvcontents	x
+# A qr object with code blocks made at compile-time: pregcomp_sv compiles it
+# with the list of pregcomp_expr and the array of pregcomp_arg, its closure
+# and the texts. pregcomp_code with the op itself as list compiles its
+# pattern from such an object, the pregcomp_arg.
+# Note: an instruction is a byte, 0 to 255: perl 5.44 has one left.
+0   22	pregcomp_arg	PL_op					svindex		x
+0   22	pregcomp_expr	PL_op					opindex		x

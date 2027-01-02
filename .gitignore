@@ -58,3 +58,4 @@ x*.p
 .gdb_history
 lib/B/C/Config.pm
 lib/B/C/Config.bak
+/agentzh-B-C-*.tar.gz

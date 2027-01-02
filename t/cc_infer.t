@@ -14,7 +14,7 @@ use Test::More;
 if ($] < 5.010) {
   plan skip_all => "-ftype-infer tests need state";
 }
-plan tests => 19;
+plan tests => 30;
 my $base = "ccode_infer";
 
 my $loops = <<'EOF';
@@ -583,3 +583,241 @@ print join(" ", tot(100), nest(), refs(), clos(), modi(), ctl(), call(), strv(),
 EOF
 ctest(19, '^'.quotemeta("5050 1314123242 1,2,3 1,2,3 12 134 12 2x3x 8 e e56 12 30 2 keep Range iterator outside integer range").'$',
       "CC,-O2", $base, $defloops, "C iteration over \$_");
+
+# A lexical which other code sees has no pending store and no cached value:
+# the FETCH of a tied operand of an inlined op runs without a call.
+my $shared = <<'EOF';
+my $n;
+package T; sub TIESCALAR { bless [] } sub FETCH { $n++; 5 } sub STORE {}
+package main;
+tie my $t, "T";
+$n = 0; ++$t; print "$n ";
+$n = 1.5; my $x = $t + $n; print $n + 1, " $x ";
+my $c = 0; my $f = sub { $c += 2 }; $c = 1; $f->(); $c = $c * 2 + $t; print "$c ";
+my $r = 0; my $ref = \$r; $r = 3; $$ref++; print $r + 1, "\n";
+EOF
+ctest(20, '^1 3\.5 7\.5 11 5$', "CC,-O2", $base, $shared, "store into a captured lexical before magic");
+
+# Direct subs with integers of any size, and with any arguments: +, - and *
+# of two integers are an integer, with an overflow check. The call checks
+# its arguments, and with other ones than plain integers, or an overflow,
+# it calls the sub as every other sub. After 4 overflows always. Such a
+# C function stores nothing into an array of the main program.
+my $checked = <<'EOF';
+use strict;
+sub fact { my $n = $_[0]; return 1 if $n < 2; return $n * fact($n - 1) }
+sub fib { my $n = $_[0]; return $n if $n < 2; return fib($n - 1) + fib($n - 2) }
+sub deep { my $n = $_[0]; my $d = $_[1]; return $n * $n if $d == 0; return deep($n, $d - 1) + 1 }
+sub cnt { my $n = $_[0]; my $c = 0; my @a = (1) x 3; for my $i (1 .. $n) { $a[$i % 3] = 2; $c = $c + $i * $i } $c + $a[0] }
+my @acc; BEGIN { @acc = (1.5, 2.5) }
+sub bump { my $i = $_[0]; my $j = $i + 1; $acc[0] = 0.5 if $i > 2; $j }
+sub tfib { my $n = $_[0]; return fib($n + 1) }
+my ($x, $y) = (6, 2);
+my %h = (k => 5, s => "7", f => 2.5);
+print join(" ", fact(20), fact(21), fact($h{k}), fact($h{s}), fact($h{f})), "\n";
+print join(" ", fib(20), fib("15"), fib($x), tfib(9), tfib("11")), "\n";
+print join(" ", deep($x, $y), deep(4000000000, 3), deep(3037000499, 1)), "\n";
+print join(" ", map( { deep(4000000000 + $_, 2) } 1 .. 6 ), deep(5, 2)), "\n";
+print join(" ", cnt(10), cnt(3000000), cnt(0)), "\n";
+print bump(1), " ";
+print $acc[0], " ", bump(9223372036854775807), " ";
+print bump(3), " ", $acc[0], "\n";
+EOF
+my $checked_out = <<'EOF';
+2432902008176640000 5.10909421717094e+19 120 5040 2.5
+6765 610 8 55 144
+38 16000000000000000003 9223372030926249002
+16000000008000000003 16000000016000000006 16000000024000000011 16000000032000000018 16000000040000000027 16000000048000000038 27
+387 9000004500000500002 1
+2 1.5 9223372036854775808 4 0.5
+EOF
+chomp $checked_out;
+ctest(21, '^'.quotemeta($checked_out).'$', "CC,-O2", $base,
+      $checked, "direct subs with overflow checks and guarded calls");
+
+my $yfile = "${base}_y";
+open my $yfh, '>', "$yfile.pl" or die "$yfile.pl: $!";
+print $yfh $checked;
+close $yfh;
+my $X = $^X =~ m/\s/ ? qq{"$^X"} : $^X;
+my $Mblib = Mblib;
+my ($result, $out, $stderr) =
+  run_cmd("$X $Mblib -MO=-qq,CC,-O2,-Dy,-o$yfile.c $yfile.pl", 300);
+my $c = '';
+if (open my $cfh, '<', "$yfile.c") { local $/; $c = <$cfh>; close $cfh }
+my @direct = sort $c =~ m{/\* direct sub (\w+: (?:direct\d+_\w+\(\), overflow checked|no, overflow check and a store into an array)) \*/}g;
+s/direct\d+_/direct_/ for @direct;
+is( "@direct",
+    join( " ", "bump: no, overflow check and a store into an array",
+          map { "$_: direct_$_(), overflow checked" } qw(cnt deep fact fib tfib) ),
+    "-Dy: the overflow checked direct subs" )
+  or diag($stderr);
+unlink "$yfile.pl", "$yfile.c";
+
+# The inferred types of a program, with -Dy
+sub dy_types {
+  my ( $name, $prog ) = @_;
+  my $file = "${base}_$name";
+  open my $fh, '>', "$file.pl" or die "$file.pl: $!";
+  print $fh $prog;
+  close $fh;
+  my ( $result, $out, $stderr ) =
+    run_cmd( "$X $Mblib -MO=-qq,CC,-O2,-Dy,-o$file.c $file.pl", 300 );
+  my $c = '';
+  if ( open my $cfh, '<', "$file.c" ) { local $/; $c = <$cfh>; close $cfh }
+  unlink "$file.pl", "$file.c";
+  return ( $c, $stderr );
+}
+
+# The integers of the main program and of the subs which are no C functions
+# are speculated, -fspeculate: C integers with an overflow check, also
+# across the iterations of a loop. With the first overflow the function
+# continues with its scalars. Not the lexicals which may hold anything
+# else, which are tied, captured or referenced, or which are read as
+# undef. In an eval block the values are in the scalars before a die.
+# A range with a number as one end iterates over integers.
+my $spec = <<'EOF';
+use strict;
+package Ov; use overload '+' => sub { Ov->new($_[0]{v} + (ref $_[1] ? $_[1]{v} : $_[1]) + 1000) },
+  '*' => sub { Ov->new($_[0]{v} * 2) }, '""' => sub { "Ov($_[0]{v})" }, '0+' => sub { $main::nums++; $_[0]{v} };
+sub new { bless { v => $_[1] }, $_[0] }
+package Tie; sub TIESCALAR { my $v = 5; bless \$v } sub FETCH { ${$_[0]}++ } sub STORE { ${$_[0]} = $_[1] * 2 }
+package main;
+our $nums = 0;
+my $x = 1; my $y = 0; my $z = 2;
+for my $i (1 .. 70) { $x = $x * 2; $y = $y + $x; $z = $z - $x * 3; }
+print "$x $y $z\n";
+my $p = 9223372036854775700 + 100; my $q = 0;
+for (my $j = 0; $j < 20; $j++) { $p += 1; $q = $q - $p; }
+print "$p $q\n";
+my $m = 1; my $t = 0; my @a = (10 .. 20);
+for my $i (1 .. 22) { $m = $m * $i; $t = $m + 1; }
+print "$m $t ", $a[$t - $m], " ", ($m ? "t" : "f"), " ", $m > $t ? "gt" : "le", " ", $m <=> 1e20, "\n";
+my $dec = -9223372036854775806; my $inc = 9223372036854775805;
+for my $i (1 .. 4) { --$dec; ++$inc; print "$dec $inc " } print "\n";
+my $u = 3; my $v = 5;
+for my $i (1 .. 40) { my $w = $u * $v; $u = $v % 1000003; $v = $w - $u; }
+print "$u $v\n";
+my $s = 0; my $f = 0.5; my $str = "12"; my $o = Ov->new(5); my $r;
+for my $i (1 .. 10) { $s = $s + $i; $f = $f + $s * 0.25; $str = $str + $i; $r = $o + $i; $o = $o * 2 }
+print "$s $f $str $r $o\n";
+tie my $ts, 'Tie'; my $tsum = 0;
+for my $i (1 .. 3) { $tsum = $tsum + $ts; $ts = $tsum + 1; }
+my $cl = 0; my $add = sub { $cl = $cl + $_[0]; $cl };
+my $ref = 0; my $rr = \$ref;
+for my $i (1 .. 5) { $add->($i); $cl = $cl * 2; $ref = $ref + $i; $$rr = "x" if $i == 5; }
+print "$tsum $cl $ref\n";
+for my $i (1 .. 3) { my $e; { no warnings; $e = $e + $i for 1 .. 2; } my $w; $w++ if $i > 1; print defined $w ? $w : "undef", " $e " }
+print "\n";
+sub tri { my $n = shift; my @l = (1); return $n if $n < 2; my $s = $n + tri($n - 1); $s }
+sub big { my $n = $_[0]; my $s = 1; my @l = (1); for my $i (1 .. $n) { $s = $s * 10 + $i } return "$s" }
+sub ev { my $n = $_[0]; my $e = 1; my $c = 0;
+  eval { for my $i (1 .. $n) { $e = $e * 2; $c = $c + 1; die "big\n" if $e > 1e19 } };
+  $e = $e + 1; $c = $c * 2; chomp(my $err = $@); "$e $c $err" }
+print tri(50), " ", big(5), " ", big(25), " ", big(3), " ", ev(3), " ", ev(70), "\n";
+my $ez = 0; my $ej = 0;
+eval { $ej = $ej + 5; my $eq = 7 % $ez; $ej = 99 };
+$ej = $ej * 3; print "$ej ", $@ ? "died" : "no", "\n";
+for my $n ("5", "3abc", undef, 4.7, "-2", "") {
+  my $s = 0; my $t = 0;
+  { no warnings; for my $i (1 .. $n) { $s = $s + $i } for my $i ($n .. 3) { $t = $t + $i * 2 } }
+  print defined $n ? "[$n]" : "undef", " $s $t ";
+}
+print "\n";
+my $ob = Ov->new(4); my $os = 0;
+for my $i (1 .. $ob) { $os += $i } print "$os $nums ";
+for my $n (9223372036854775807, "9223372036854775808", 1e30) {
+  my $c = 0;
+  eval { for my $i (9223372036854775805 .. $n) { $c++ } };
+  print "$c ", $@ ? $@ =~ /^(Range iterator outside integer range)/ : "ok", " ";
+}
+my $lim = 3; my $tot = 0;
+for my $i (1 .. $lim) { $lim = 10; $tot += $i } print "$tot\n";
+EOF
+my $spec_out = <<'EOF';
+1.18059162071741e+21 2.36118324143482e+21 -7.08354972430447e+21
+9223372036854775820 -1.84467440737096e+20
+1.12400072777761e+21 1.12400072777761e+21 10 t le 1
+-9223372036854775807 9223372036854775806 -9223372036854775808 9223372036854775807 -9.22337203685478e+18 9223372036854775808 -9.22337203685478e+18 9223372036854775809 
+690279 2.94945673927228e+196
+55 55.5 67 Ov(3570) Ov(5120)
+53 114 x
+undef 2 1 4 1 6 
+1275 112345 1.12345679012346e+25 1123 9 6  1.84467440737096e+19 128 big
+15 died
+[5] 15 0 [3abc] 6 6 undef 0 12 [4.7] 10 0 [-2] 0 6 [] 0 12 
+10 3 3 ok 0 Range iterator outside integer range 0 Range iterator outside integer range 6
+EOF
+chomp $spec_out;
+ctest(23, '^'.quotemeta($spec_out).'$', "CC,-O2", $base, $spec,
+      "speculated integers of the main program, with overflows");
+ctest(24, '^'.quotemeta($spec_out).'$', "CC,-O2,-fno-speculate", $base, $spec,
+      "the same without -fspeculate");
+( $c, $stderr ) = dy_types( "s", $spec );
+my %checked = map { $_ => 1 } $c =~ m{/\* flow type \$(\w+): \{(?:int,)?xint\} => int, checked \*/}g;
+# not the large integers, which are doubles for the inference
+is( join( " ", grep { $checked{$_} }
+            qw(c cl dec e ej f inc m o os p q r ref s str t tot ts tsum u v w x y z) ),
+    "c e ej m os s t tot u v w x y z",
+    "-Dy: the speculated lexicals" )
+  or diag($stderr);
+
+# A die of inlined code in an eval block, as of % with integers: the
+# function continues behind the block with the values which were stored
+# into its typed lexicals before.
+ctest(30, '^1 2 died 1 died$', "CC,-O2", $base, <<'EOF', "typed lexicals after a die of inlined code in an eval block");
+my $i = 0; my $z = 0; my $f = 0.5;
+eval { $i++; $f = $f + 1.5; my $q = 7 % $z; $i = 99 };
+print "$i $f ", $@ ? "died" : "no", " ";
+my @a = (1, 2, 3); my $k = 0;
+eval { for my $n (1 .. 3) { $k++; $a[-5 - $k] = 1 } };
+print "$k ", $@ ? "died" : "no";
+EOF
+
+# A double constant is inlined with all its digits
+ctest(26, '^7\.8539816339744828 eq eq eq eq 0$', "CC,-O1", $base, <<'EOF', "double constants in C");
+my $y = 2; $y = $y + 0.5;
+my $z = $y * 3.141592653589793;
+printf "%.17g %s ", $z, $z == 7.853981633974483 ? "eq" : "ne";
+my $b = 73786976294838206464; my $c = @ARGV + 73786976294838206464;
+print $c == 73786976294838206464 ? "eq" : "ne", " ", $b == $c ? "eq" : "ne", " ";
+my $t = 0.1 + 0.2; print $t == 0.30000000000000004 ? "eq" : "ne", " ", $t - 0.30000000000000004;
+EOF
+
+# my (...) = @_; as first statement is the signature op of cperl, which
+# inlines the calls of small subs itself. They are direct subs too.
+( $c, $stderr ) = dy_types( "a", <<'EOF' );
+sub add { my ($x, $y) = @_; return $x + $y }
+sub mul3 { my ($x, $y, $z) = @_; my $p = $x * $y; return $p * $z }
+sub dist { my ($x, $y) = @_; return sqrt($x * $x + $y * $y) }
+my $s = 0; my $d = 0.0;
+for my $i (1 .. 10) { $s = add($s, $i); $d = $d + dist($i, 2.5); }
+print "$s ", mul3(2, 3, 4), " $d\n";
+EOF
+@direct = sort $c =~ m{/\* direct sub (\w+): direct\d+_\w+\(\)}g;
+is( "@direct", "add dist mul3", "-Dy: direct subs with my (...) = \@_" ) or diag($stderr);
+
+# A signature of cperl with mandatory scalars only: its call with another
+# number of arguments dies. Not with a type or a default.
+SKIP: {
+  skip "signatures of cperl", 2 unless $Config::Config{usecperl};
+  my $sigs = <<'EOF';
+sub add($x, $y) { return $x + $y }
+sub dist($x, $y) { return sqrt($x * $x + $y * $y) }
+sub typed(int $x, $y) { $x * $y }
+sub opt($x, $y = 2) { $x * $y }
+sub fib($n) { return $n if $n < 2; return fib($n - 1) + fib($n - 2) }
+my $s = 0; my $d = 0.0; my $t = 0; my $o = 0;
+for my $i (1 .. 10) { $s = add($s, $i); $d = $d + dist($i, 2.5); $t = $t + typed($i, 2); $o = $o + opt($i) + opt($i, 3); }
+print "$s $d $t $o ", fib(20), " ";
+print eval { &add(1, 2, 3) } // $@ =~ /^(Too many arguments for subroutine add)/, " ";
+print eval { &add(1) } // $@ =~ /^(Not enough arguments for subroutine add)/, " ";
+print add(9223372036854775807, 1), " ", add("3", 4), " ", add(1.5, 2);
+EOF
+  ctest(28, '^'.quotemeta("55 62.069526460973 110 275 6765 Too many arguments for subroutine add"
+                          . " Not enough arguments for subroutine add 9223372036854775808 7 3.5").'$',
+        "CC,-O2", $base, $sigs, "signatures of cperl");
+  ( $c, $stderr ) = dy_types( "g", $sigs );
+  @direct = sort $c =~ m{/\* direct sub (\w+)(?:\(\w+,\w+\))?: direct\d+_\w+\(\)}g;
+  is( "@direct", "add add dist fib", "-Dy: direct subs with a signature" ) or diag($stderr);
+}

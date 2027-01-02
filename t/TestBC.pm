@@ -805,14 +805,22 @@ sub cc_harness {
     }
 }
 
+# The blocks of t/TESTS by their number - 1. A block ends with its separator
+# line, which starts with its number. 1-50 are the basic tests, 101-108
+# the CC tests of run_c_tests. 109-395 are the blocks of agentzh's
+# B-C-1.57_01-20261221 fork which failed with 1.58_03, with his number in the
+# separator. 51-108 are holes.
 sub tests {
     my $in = shift @ARGV || "t/TESTS";
     $in = "TESTS" unless -f $in;
-    undef $/;
+    local $/;
     open TEST, "< $in" or die "Cannot open $in";
-    my @tests = split /\n####+.*##\n/, <TEST>;
+    my $all = <TEST>;
     close TEST;
-    delete $tests[$#tests] unless $tests[$#tests];
+    my @tests;
+    while ($all =~ /\G(.*?)\n####+[^\n\d]*(\d+)[^\n]*##\n/gs) {
+        $tests[$2 - 1] = $1;
+    }
     @tests;
 }
 
@@ -856,6 +864,18 @@ sub run_cc_test {
     my $exe = $fnbackend."code".$cnt.$opt.$Config{exe_ext};
     unlink ($test, $cfile, $exe, @obj);
     open T, ">", $test; print T $script; close T;
+    # A block of agentzh's fork may need another perl
+    if ($cnt > 108) {
+        $got = run_perl(nolib    => $ENV{PERL_CORE} ? 0 : 1,
+                        stderr   => 1,
+                        timeout  => 30,
+                        progfile => $test);
+        unless (! $? and $got =~ /^$expect$/) {
+            ok(1, "skip $cnt not with perl $]");
+            unlink $test;
+            return 1;
+        }
+    }
     # Being able to test also the CORE B in older perls
     my $Mblib = $] >= 5.009005 ? Mblib() : "";
     my $useshrplib = $Config{useshrplib} =~ /^(true|yes)$/;
@@ -868,8 +888,9 @@ sub run_cc_test {
     } else {
         $backend = "-qq,$backend,-q" if !$ENV{TEST_VERBOSE} and $] > 5.007;
     }
-    $backend .= ",-fno-warnings" if $] >= 5.013005;
-    $backend .= ",-fno-fold" if $] >= 5.013009;
+    # the blocks of agentzh's fork test warnings and case folding too
+    $backend .= ",-fno-warnings" if $] >= 5.013005 and $cnt <= 108;
+    $backend .= ",-fno-fold" if $] >= 5.013009 and $cnt <= 108;
     $got = run_perl(switches => [ "$Mblib -MO=$backend,-o${cfile}" ],
                     verbose  => $ENV{TEST_VERBOSE}, # for debugging
                     nolib    => $ENV{PERL_CORE} ? 0 : 1, # include ../lib only in CORE
@@ -976,7 +997,11 @@ sub run_cc_test {
             $cmdline = "$Config{ld} $Config{optimize} $linkargs -out:$exe $obj[0] $command";
         }
 	diag ($cmdline) if $ENV{TEST_VERBOSE} and $ENV{TEST_VERBOSE} == 2;
-        run_cmd($cmdline, 300);
+        # B::CC with Test::More or Math::BigInt is 20 MB of C code, 3
+        # minutes of gcc on an idle machine (blocks 167 and 371). And C -O3
+        # optimizes the init functions: 167 needed more than 5 minutes with
+        # a DEBUGGING perl at a load of 16.
+        run_cmd($cmdline, 1200);
         unless (-e $exe) {
             if ($ENV{PERL_CORE}) {
                 if ($^O =~ /^(MSWin32|hpux)/) {
@@ -985,18 +1010,18 @@ sub run_cc_test {
                     return 1;
                 }
             }
-            if ($todo and $todo =~ /TODO /) {
-                $todo =~ s/TODO //g;
+            if ($todo and $todo =~ /TODO/) { # "#TODO"
+                $todo =~ s/#?TODO ?//g;
               TODO:
                 {
-                    local $TODO = $todo;
-                    ok(0, "$todo failed $cmdline");
+                    local $TODO = $todo ? $todo : $];
+                    ok(0, "failed $cmdline");
                 }
             } else {
                 ok(0, "failed $cmdline");
             }
             print STDERR "# ",system("$Config{cc} $command"), "\n";
-            #unlink ($test, $cfile, $exe, @obj) unless $keep_c_fail;
+            unlink ($test, $cfile, $exe, @obj) unless $keep_c_fail;
             return 0;
         }
         $exe = "./".$exe unless $is_mswin;
@@ -1102,6 +1127,13 @@ sub run_c_tests {
     my %todo = map { $_ => 1 } @todo;
     my %skip = map { $_ => 1 } @skip;
     my @tests = tests();
+    # The blocks of agentzh's fork from 109 on take long, 25 minutes: only
+    # with C and C,-O3 as author, or with BC_CORPUS=1. The other backends
+    # have no TODO lists for them.
+    $#tests = 49
+      unless $#tests < 49
+        or $ENV{BC_CORPUS}
+        or ($backend =~ /^C(,-O3)?$/ and $AUTHOR);
 
     # add some CC specific tests after 100
     # perl -lne "/^\s*sub pp_(\w+)/ && print \$1" lib/B/CC.pm > ccpp
@@ -1164,9 +1196,10 @@ CCTESTS
     my $cnt = 1;
     for (@tests) {
         my $todo = $todo{$cnt} ? "#TODO" : "#";
-        # skip empty CC holes to have the same test indices in STATUS and t/testcc.sh
+        # skip the holes before the CC tests and the blocks of agentzh's fork,
+        # to have the same test indices in STATUS and t/testcc.sh
         unless ($_) {
-            ok(1, "skip hole for CC");
+            ok(1, "skip hole");
             $cnt++;
             next;
         }
@@ -1191,8 +1224,10 @@ CCTESTS
             if ($cnt == 4 and $] >= 5.017005) {
                 $expect = 'zzz2y2y2';
             }
+            # not the 3 files of each failing block of agentzh's fork
             run_cc_test($cnt, $backend.($cnt == 46 ? ',-fstash' : ''),
-			$script, $expect, $keep_c, $keep_c_fail, $todo);
+			$script, $expect, $keep_c,
+                        $cnt > 108 ? 0 : $keep_c_fail, $todo);
         }
         $cnt++;
     }
@@ -1401,6 +1436,44 @@ sub ccompileok {
     }
 }
 
+# The blocks of agentzh's fork, 109-395, which still fail with perl 5.44
+# and cperl 5.32. c.t and c_o3.t run them as author, the other drivers of
+# B::C and B::CC with BC_CORPUS=1. The same ones fail with all levels of
+# B::C but -O4.
+sub corpus_todo {
+    my $what  = shift;
+    my $CPERL = $Config{usecperl};
+    my @todo = (146,157,161,185,186,189..191,199,200,
+                218,220,224..226,229,236..240,242,245,246,251..254,
+                257..269,272,274..277,280..283,285,290..293,297,298,
+                300,302,303,305,310..314,316,317,321..330,332..347,
+                349..355,357,360,361,363,367,369,370,373..375,
+                378..381,383,385..391,393..395);
+    push @todo, $CPERL
+      ? (216)
+      : (193,195,248,271,273,278,284,286,287,294..296,299,304,
+         306,307,309,315,319,320);
+    # The each warning of a hash of BEGIN. They depend on the hash
+    # seed, and are skipped when perl itself does not warn.
+    push @todo, (382,384);
+    # -O4, static padlists and no cops: "very unsafe, rarely works".
+    # Most of these crash, as with a string eval.
+    push @todo, (115,133,134,137,139,141,142,144,145,153,167,173..178,
+                 181,184,188,234,288,359),
+                $CPERL ? (136,158,160,162..164,168,196,271)
+                       : (110,112,127,128,180,198,331,362)
+      if $what eq 'c_o4';
+    if ($what =~ /^cc/) {
+        # B::CC saves a glob with all its slots, where B::C defers some
+        # to run-time: these pass. And the order of the DESTROY of two
+        # global objects at the exit is the one of the arenas (216).
+        my %pass = map { $_ => 1 } (242,322,325,327,337,338,339);
+        @todo = grep { !$pass{$_} } @todo;
+        push @todo, 216 unless $CPERL;
+    }
+    return @todo;
+}
+
 sub todo_tests_default {
     my $what = shift;
     my $DEBUGGING = ($Config{ccflags} =~ m/-DDEBUGGING/);
@@ -1426,15 +1499,15 @@ sub todo_tests_default {
         push @todo, (8,18,19,25,26,28)  if $what eq 'c_o4' and !$ITHREADS;
         push @todo, (12,14,38)
           if $] >= 5.021006 and $what eq 'c_o4' and !$ITHREADS;
+        push @todo, corpus_todo($what);
     } elsif ($what =~ /^cc/) {
+        push @todo, corpus_todo($what);
 	push @todo, (22,41,45,103) if $] < 5.007; #regressions
 	push @todo, (104,105) if $] < 5.007; # leaveloop, no cxstack
         push @todo, (42,43)   if $] > 5.008 and $] <= 5.008005 and !$ITHREADS;
 
 	#push @todo, (33,45) if $] >= 5.010 and $] < 5.012;
 	push @todo, (10,16,50) if $what eq 'cc_o2' and $] < 5.014;
-	# -O3 implies -fno-magic: no set-magic on lexical stores, so tied lexicals are not updated
-	push @todo, (108)   if $what eq 'cc_o3';
 	push @todo, (29)    if $] < 5.008008;
 	push @todo, (22)    if $] < 5.010 and !$ITHREADS;
 	# solaris also. I suspected nvx<=>cop_seq_*

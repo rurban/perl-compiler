@@ -14,12 +14,12 @@ our $VERSION = '1.14';
 use Exporter ();
 @ISA       = qw(Exporter);
 our @EXPORT_OK = qw(set_callback T_UNKNOWN T_NUM T_INT T_STR VALID_UNSIGNED
-  VALID_INT VALID_NUM VALID_STR VALID_SV REGISTER TEMPORARY);
+  VALID_INT VALID_NUM VALID_STR VALID_SV REGISTER TEMPORARY SHARED VALID_SPEC);
 our %EXPORT_TAGS = (
   types => [qw(T_UNKNOWN T_NUM T_INT T_STR)],
   flags => [
     qw(VALID_INT VALID_NUM VALID_STR VALID_SV
-      VALID_UNSIGNED REGISTER TEMPORARY)
+      VALID_UNSIGNED REGISTER TEMPORARY SHARED VALID_SPEC)
   ]
 );
 
@@ -46,6 +46,18 @@ sub TEMPORARY ()      { 0x40 }    # no implicit write-back needed at all
 sub SAVE_INT ()       { 0x80 }    # if int part needs to be saved at all
 sub SAVE_NUM ()       { 0x100 }   # if num part needs to be saved at all
 sub SAVE_STR ()       { 0x200 }   # if str part needs to be saved at all
+# A lexical which other code sees: captured by a closure, a named sub or a
+# format, or with a reference to it. Magic, as the FETCH of a tied operand
+# of an inlined op, runs such code without a call: no store into its SV
+# is pending, and its value is read from the SV each time.
+sub SHARED ()         { 0x400 }
+# A speculated integer: the C variable iv holds the value as long as the
+# function runs its integers in C, bc_gen is 0. After the first integer
+# overflow, or with any other value than an IV, bc_gen is 1, and the SV
+# holds the value, any number. Without VALID_SV the SV is only written
+# with bc_gen. Not together with VALID_INT, which is an exact integer.
+# Only of an untyped lexical or an op target, see spec_binop in B::CC.
+sub VALID_SPEC ()     { 0x800 }
 
 # no backtraces to avoid compiler pollution
 #use Carp qw(confess);
@@ -62,6 +74,15 @@ sub confess {
 #
 
 my $runtime_callback = sub { confess "set_callback not yet called" };
+# Returns the C code which leaves the speculated integers, set by B::CC
+our $spec_deopt = sub { confess "spec_deopt not set" };
+# Set by B::CC for the ops of an eval block or a try: a store into a lexical
+# is not pending there. A die in the block, also of inlined code, continues
+# behind it without the C variables which were set in the block.
+our $in_try;
+# Set while the left arg of += or -=, or a lexical at the join of two paths
+# is loaded: undef is 0 without a warning
+our $no_uninit;
 sub set_callback (&) { $runtime_callback = shift }
 sub runtime { &$runtime_callback(@_) }
 
@@ -76,11 +97,11 @@ sub runtime { &$runtime_callback(@_) }
 sub write_back { confess "stack object does not implement write_back" }
 
 sub invalidate {
-  shift->{flags} &= ~( VALID_INT | VALID_UNSIGNED | VALID_NUM | VALID_STR );
+  shift->{flags} &= ~( VALID_INT | VALID_UNSIGNED | VALID_NUM | VALID_STR | VALID_SPEC );
 }
 
 sub invalidate_int {
-  shift->{flags} &= ~( VALID_INT | VALID_UNSIGNED );
+  shift->{flags} &= ~( VALID_INT | VALID_UNSIGNED | VALID_SPEC );
 }
 
 sub invalidate_double {
@@ -104,20 +125,41 @@ sub as_obj {
   return shift->{obj};
 }
 
+# 'i' for an exact C integer, see num_kind. 'x' for a speculated one: its
+# iv is the integer unless bc_gen is set, see as_spec. Else ''.
+sub spec_kind {
+  my $obj  = shift;
+  my $kind = $obj->num_kind;
+  return 'i' if $kind eq 'i';
+  return '' if $kind or ref $obj ne 'B::Stackobj::Padsv' or $obj->{type} != T_UNKNOWN;
+  return 'x' if $obj->{flags} & VALID_SPEC;
+  return $obj->{spec} && !( $obj->{flags} & VALID_UNSIGNED ) ? 'x' : '';
+}
+
+# The conversions of a speculated integer read the SV with bc_gen, as for
+# any other untyped value.
 sub as_int {
   my $obj = shift;
+  $obj->load_spec
+    if $obj->{spec} and !( $obj->{flags} & ( VALID_INT | VALID_SPEC ) );
+  return "(UNLIKELY(bc_gen) ? SvIV($obj->{sv}) : $obj->{iv})"
+    if $obj->{flags} & VALID_SPEC;
   if ( !( $obj->{flags} & VALID_INT ) ) {
     $obj->load_int;
     $obj->{flags} |= VALID_INT | SAVE_INT;
+    $obj->{flags} &= ~VALID_INT if $obj->{flags} & SHARED;
   }
   return $obj->{iv};
 }
 
 sub as_double {
   my $obj = shift;
+  return "(UNLIKELY(bc_gen) ? SvNV($obj->{sv}) : (NV)$obj->{iv})"
+    if $obj->{flags} & VALID_SPEC and !( $obj->{flags} & VALID_NUM );
   if ( !( $obj->{flags} & VALID_NUM ) ) {
     $obj->load_double;
     $obj->{flags} |= VALID_NUM | SAVE_NUM;
+    $obj->{flags} &= ~VALID_NUM if $obj->{flags} & SHARED;
   }
   return $obj->{nv};
 }
@@ -136,11 +178,27 @@ sub as_numeric {
   return $obj->{type} == T_INT ? $obj->as_int : $obj->as_double;
 }
 
+# 'i' or 'n' if the C value of the object is its value, an IV or an NV: a
+# typed lexical, a number constant, a bool, a native element, or the pending
+# result of an inlined op. '' for any SV: it may be a string, a UV, a
+# reference with overloading or magical, so its number needs a check.
+sub num_kind {
+  my $obj = shift;
+  my ( $type, $flags ) = ( $obj->{type}, $obj->{flags} );
+  return ''  if $flags & ( VALID_UNSIGNED | VALID_SPEC );
+  return 'i' if $type == T_INT;
+  return 'n' if $type == T_NUM;
+  return ''  if $flags & VALID_SV or ref $obj ne 'B::Stackobj::Padsv';
+  return $flags & VALID_INT ? 'i' : $flags & VALID_NUM ? 'n' : '';
+}
+
 sub as_bool {
   my $obj = shift;
   if ( $obj->{flags} & VALID_INT ) {
     return $obj->{iv};
   }
+  return "(UNLIKELY(bc_gen) ? SvTRUE($obj->{sv}) : $obj->{iv} != 0)"
+    if $obj->{flags} & VALID_SPEC;
   if ( $obj->{flags} & VALID_NUM ) {
     return $obj->{nv};
   }
@@ -171,6 +229,7 @@ sub peek {
     $type = "(illegal type $type)";
   }
   push( @flags, "VALID_INT" )    if $flags & VALID_INT;
+  push( @flags, "VALID_SPEC" )   if $flags & VALID_SPEC;
   push( @flags, "VALID_NUM" )    if $flags & VALID_NUM;
   push( @flags, "VALID_STR" )    if $flags & VALID_STR;
   push( @flags, "VALID_SV" )     if $flags & VALID_SV;
@@ -207,6 +266,7 @@ sub flush_store {
   $obj->write_back
     if ref $obj eq 'B::Stackobj::Padsv'
     and $obj->{type} == T_UNKNOWN
+    and !$obj->{spec}    # not tied
     and !( $obj->{flags} & ( TEMPORARY | VALID_SV ) );
 }
 
@@ -227,23 +287,63 @@ sub double_expr {
   return ( $sval eq '0' and $expr ) ? $expr : $sval;
 }
 
+# A number is stored into the C variable of an untyped lexical, and into its
+# SV later. If the SV holds a reference, the object is destroyed now as in
+# perl: my $o = bless []; $o = 1; called DESTROY at the next write-back.
+sub release_ref {
+  my $obj = shift;
+  return unless ref($obj) eq 'B::Stackobj::Padsv' and $obj->{type} == T_UNKNOWN;
+  return if $obj->{spec};    # only integers
+  return if $obj->{flags} & TEMPORARY or !( $obj->{flags} & VALID_SV );
+  runtime( "if (UNLIKELY(SvROK($obj->{sv}))) sv_unref_flags($obj->{sv}, SV_IMMEDIATE_UNREF);" );
+}
+
 sub set_int {
   my ( $obj, $expr, $unsigned ) = @_;
   $obj->flush_store;
   my $sval = int_expr($expr);
+  if ( $obj->{flags} & SHARED ) {
+    runtime( sprintf( "sv_set%sv_mg($obj->{sv}, $sval);", $unsigned ? "u" : "i" ) );
+    $obj->{flags} = ( $obj->{flags} & ~( VALID_INT | VALID_NUM | VALID_UNSIGNED ) ) | VALID_SV;
+    return;
+  }
   runtime("$obj->{iv} = $sval;");
-  $obj->{flags} &= ~( VALID_SV | VALID_NUM );
+  $obj->release_ref;    # after the expression, which may read the SV
+  $obj->{flags} &= ~( VALID_SV | VALID_NUM | VALID_SPEC );
   $obj->{flags} |= VALID_INT | SAVE_INT;
   $obj->{flags} |= VALID_UNSIGNED if $unsigned;
+  $obj->store_in_try if $in_try;
+}
+
+sub store_in_try {
+  my $obj = shift;
+  $obj->write_back
+    if ref $obj eq 'B::Stackobj::Padsv' and !( $obj->{flags} & ( TEMPORARY | REGISTER ) );
+}
+
+# The speculated integer of an op, in the branch without bc_gen. In the
+# other branch the op has stored its value into the SV.
+sub set_spec {
+  my ( $obj, $expr ) = @_;
+  runtime("$obj->{iv} = $expr;");
+  $obj->{flags} &= ~( VALID_SV | VALID_INT | VALID_UNSIGNED | VALID_NUM | VALID_STR );
+  $obj->{flags} |= VALID_SPEC | SAVE_INT;
 }
 
 sub set_double {
   my ( $obj, $expr ) = @_;
   $obj->flush_store;
   my $sval = double_expr($expr);
+  if ( $obj->{flags} & SHARED ) {
+    runtime("sv_setnv_mg($obj->{sv}, $sval);");
+    $obj->{flags} = ( $obj->{flags} & ~( VALID_INT | VALID_NUM | VALID_UNSIGNED ) ) | VALID_SV;
+    return;
+  }
   runtime("$obj->{nv} = $sval;");
-  $obj->{flags} &= ~( VALID_SV | VALID_INT );
+  $obj->release_ref;
+  $obj->{flags} &= ~( VALID_SV | VALID_INT | VALID_SPEC );
   $obj->{flags} |= VALID_NUM | SAVE_NUM;
+  $obj->store_in_try if $in_try;
 }
 
 sub set_numeric {
@@ -297,7 +397,14 @@ sub B::Stackobj::Padsv::as_obj {
 sub B::Stackobj::Padsv::load_int {
   my $obj = shift;
   if ( $obj->{flags} & VALID_NUM ) {
+    # A pending store of the double first: write_back prefers the int, and
+    # stored the truncated value. use integer; my $x = 4.5; $z = $x + 1;
+    # left $x as 4 (lib/integer.t).
+    $obj->write_back;
     runtime("$obj->{iv} = $obj->{nv};");
+  }
+  elsif ($no_uninit) {
+    runtime("$obj->{iv} = bc_iv_use_left(aTHX_ $obj->{sv});");
   }
   elsif ( $obj->{type} == T_INT or $obj->{type} == T_NUM ) {
     runtime("$obj->{iv} = SvOK($obj->{sv}) ? SvIV($obj->{sv}) : 0;");
@@ -306,6 +413,35 @@ sub B::Stackobj::Padsv::load_int {
     runtime("$obj->{iv} = SvIV($obj->{sv});");
   }
   $obj->{flags} |= VALID_INT | SAVE_INT;
+}
+
+# The C integer of a speculated lexical, {spec}: all its values are
+# integers, or the results of +, - and * of such, see flow_analysis in
+# B::CC. An exact integer is also stored into the SV with bc_gen. The SV
+# is checked: with anything else than an IV the function leaves its
+# speculated integers, bc_gen. Not yet assigned it is 0.
+sub B::Stackobj::Padsv::load_spec {
+  my $obj   = shift;
+  my $flags = $obj->{flags};
+  my $sv    = $obj->{sv};
+  if ( $flags & VALID_INT and !( $flags & ( VALID_UNSIGNED | VALID_SV ) ) ) {
+    # the exact integer of a store, not the one of any value in the SV
+    runtime("if (UNLIKELY(bc_gen)) sv_setiv_mg($sv, $obj->{iv});");
+  }
+  else {
+    $obj->write_back;
+    runtime( sprintf( "BC_SPEC_LOAD(%s, %s, %s);", $sv, $obj->{iv}, &$spec_deopt() ) );
+  }
+  $obj->{flags} &= ~( VALID_INT | VALID_UNSIGNED | VALID_NUM | VALID_STR );
+  $obj->{flags} |= VALID_SPEC | SAVE_INT;
+}
+
+# The C variable of a speculated integer, which is only valid without
+# bc_gen
+sub B::Stackobj::Padsv::as_spec {
+  my $obj = shift;
+  $obj->load_spec unless $obj->{flags} & VALID_SPEC;
+  return $obj->{iv};
 }
 
 sub B::Stackobj::Padsv::load_double {
@@ -319,6 +455,10 @@ sub B::Stackobj::Padsv::load_double {
   elsif ( $obj->{type} == T_INT or $obj->{type} == T_NUM ) {
     $obj->write_back;
     runtime("$obj->{nv} = SvOK($obj->{sv}) ? SvNV($obj->{sv}) : 0;");
+  }
+  elsif ($no_uninit) {
+    $obj->write_back;
+    runtime("$obj->{nv} = bc_nv_use_left(aTHX_ $obj->{sv});");
   }
   else {
     $obj->write_back;
@@ -354,7 +494,10 @@ sub B::Stackobj::Padsv::write_back {
   return if $flags & VALID_SV;
   # An untyped user lexical may be tied. Typed lexicals and op targets not.
   my $mg = ( $obj->{type} == T_UNKNOWN and !( $flags & TEMPORARY ) ) ? "_mg" : "";
-  if ( $flags & VALID_INT ) {
+  if ( $flags & VALID_SPEC ) {
+    runtime("if (!bc_gen) sv_setiv$mg($obj->{sv}, $obj->{iv});");
+  }
+  elsif ( $flags & VALID_INT ) {
     if ( $flags & VALID_UNSIGNED ) {
       runtime("sv_setuv$mg($obj->{sv}, $obj->{iv});");
     }
@@ -406,7 +549,10 @@ sub B::Stackobj::Const::new {
     elsif ( $svflags & SVf_NOK ) {
       $obj->{flags} = VALID_INT | VALID_NUM;
       $obj->{type}  = T_NUM;
-      $obj->{iv}    = $obj->{nv} = $sv->NV;
+      $obj->{iv}    = $sv->NV;
+      # the C literal with all its digits: as string it has only 15, and
+      # $x == 0.30000000000000004 was false
+      $obj->{nv}    = nvx( $sv->NV );
     }
     elsif ( $svflags & SVf_POK ) {
       $obj->{flags} = VALID_STR;
@@ -426,13 +572,32 @@ sub B::Stackobj::Const::write_back {
 
   # Save the SV object and replace $obj->{sv} by its C source code name
   $obj->{sv} = $obj->{obj}->save;
-  $obj->{flags} |= VALID_SV | VALID_INT | VALID_NUM;
+  # Not VALID_INT nor VALID_NUM: the iv and nv of a string are not loaded.
+  # A string constant as condition after it was pushed gave "if (!)"
+  $obj->{flags} |= VALID_SV;
+}
+
+# The truth of a string is not the one of its number: "0.0", "abc"
+sub B::Stackobj::Const::as_bool {
+  my $obj = shift;
+  my $type = $obj->{type};
+  if ( $type == T_INT or $type == T_NUM ) {
+    return $obj->{iv} if $obj->{flags} & VALID_INT and length $obj->{iv};
+    return $obj->{nv} if $obj->{flags} & VALID_NUM and length $obj->{nv};
+  }
+  return sprintf( "(SvTRUE(%s))", $obj->as_sv );
 }
 
 sub B::Stackobj::Const::load_int {
   my $obj = shift;
-  if ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
-    $obj->{iv} = int( $obj->{obj}->RV->PV );
+  # &PL_sv_undef, &PL_sv_yes or &PL_sv_no as number: !1 + 1
+  if ( ref( $obj->{obj} ) eq "B::SPECIAL" ) {
+    $obj->{iv} = sprintf( "SvIV(%s)", $obj->{obj}->save );
+  }
+  elsif ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
+    # A reference as number at run-time: the 1 of use bigint is an object
+    # with overloading, $r->[1] took the element 0.
+    $obj->{iv} = sprintf( "SvIV(%s)", $obj->{obj}->save );
   }
   else {
     $obj->{iv} = int( $obj->{obj}->PV );
@@ -442,11 +607,14 @@ sub B::Stackobj::Const::load_int {
 
 sub B::Stackobj::Const::load_double {
   my $obj = shift;
-  if ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
-    $obj->{nv} = $obj->{obj}->RV->PV + 0.0;
+  if ( ref( $obj->{obj} ) eq "B::SPECIAL" ) {
+    $obj->{nv} = sprintf( "SvNV(%s)", $obj->{obj}->save );
+  }
+  elsif ( ref( $obj->{obj} ) eq "B::RV" or ($] >= 5.011 and $obj->{obj}->FLAGS & SVf_ROK)) {
+    $obj->{nv} = sprintf( "SvNV(%s)", $obj->{obj}->save );
   }
   else {
-    $obj->{nv} = $obj->{obj}->PV + 0.0;
+    $obj->{nv} = nvx( $obj->{obj}->PV + 0.0 );
   }
   $obj->{flags} |= VALID_NUM;
 }

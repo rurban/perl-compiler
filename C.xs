@@ -1,7 +1,13 @@
 #define PERL_NO_GET_CONTEXT
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* dladdr */
+#endif
 #include <EXTERN.h>
 #include <perl.h>
 #include <XSUB.h>
+#if defined(HAS_DLADDR) && defined(I_DLFCN)
+#include <dlfcn.h>
+#endif
 
 #ifdef __cplusplus
 /* Static OP* initialization 2x */
@@ -46,9 +52,12 @@
 #if PERL_VERSION == 19 && (PERL_SUBVERSION > 2 && PERL_SUBVERSION <= 4)
 #define need_op_folded
 #endif
-#if !defined(USE_ITHREADS) || (PERL_VERSION >= 10 && PERL_VERSION < 20)
-#define need_make_sv_object
+/* the perl5 class feature, since 5.37.9 */
+#ifdef HvSTASH_IS_CLASS
+#define PERL_CLASS_FEATURE
 #endif
+/* for B::AV::ARRAYp */
+#define need_make_sv_object
 #if PERL_VERSION >= 10 && PERL_VERSION < 20
 #define need_HvARRAY_utf8
 #endif
@@ -70,6 +79,9 @@ typedef struct p5rx  *B__REGEXP;
 typedef COP  *B__COP;
 typedef OP   *B__OP;
 typedef HV   *B__HV;
+typedef AV   *B__AV;
+typedef SV   *B__OBJ;
+typedef SV   *B__INVLIST;
 
 STATIC U32 a_hash = 0;
 
@@ -108,6 +120,9 @@ static const char* const svclassnames[] = {
     "B::CV",
     "B::FM",
     "B::IO",
+#ifdef PERL_CLASS_FEATURE
+    "B::OBJ",
+#endif
 };
 #endif
 
@@ -291,6 +306,36 @@ PPCODE:
       XSRETURN_UNDEF;
     }
   }
+
+#endif
+
+MODULE = B	PACKAGE = B::AV		PREFIX = Av
+
+# The elements of the array itself, not of its tie. AvFILL of B::AV::FILL
+# asks the FETCHSIZE of a tied array, and B::AV::ARRAY reads that many
+# from AvARRAY.
+
+IV
+AvFILLp(av)
+	B::AV	av
+    CODE:
+	RETVAL = AvFILLp(av);
+    OUTPUT:
+	RETVAL
+
+#if PERL_VERSION >= 10
+
+void
+AvARRAYp(av)
+	B::AV	av
+    PPCODE:
+	if (AvFILLp(av) >= 0) {
+	    SV **svp = AvARRAY(av);
+	    SSize_t i;
+	    EXTEND(sp, AvFILLp(av) + 1);
+	    for (i = 0; i <= AvFILLp(av); i++)
+		PUSHs(make_sv_object(aTHX_ svp[i]));
+	}
 
 #endif
 
@@ -761,6 +806,20 @@ aux_items(o)
             mPUSHi(PTR2IV(aux));
             XSRETURN(2);
 #endif
+#ifdef PERL_CLASS_FEATURE
+        /* the number of (padix, fieldix) pairs, the max fieldix and the
+           pairs. mode 4: no op_aux, a method without fields. */
+        case OP_METHSTART:
+            if (!aux) {
+                mPUSHi(4);
+                XSRETURN(1);
+            }
+            count = 2 + 2 * (SSize_t)aux[0].uv;
+            break;
+        case OP_INITFIELD: /* the fieldix */
+            count = 1;
+            break;
+#endif
 #if PERL_VERSION >= 44
         /* 5.44 signatures: a struct op_multiparam_aux. mode 3: min_args,
            n_positional, n_named, slurpy, slurpy_padix, the param_padix
@@ -869,6 +928,20 @@ MODULE = B	PACKAGE = B::REGEXP	PREFIX = RX_
 U32
 RX_EXTFLAGS(rx)
 	  B::REGEXP rx
+
+#endif
+
+#if PERL_VERSION >= 20
+
+# PREGf_USE_RE_EVAL: compiled with use re 'eval', for the pattern of a (??{ })
+
+U32
+RX_INTFLAGS(rx)
+	  B::REGEXP rx
+    CODE:
+	RETVAL = ReANY(rx)->intflags;
+    OUTPUT:
+	RETVAL
 
 #endif
 
@@ -1020,6 +1093,122 @@ HvARRAY_utf8(hv)
 
 #endif
 
+#ifdef PERL_CLASS_FEATURE
+
+# The perl5 class feature, for both compilers: the class data of a
+# stash. The pointers as B objects, a B::SPECIAL if NULL.
+
+bool
+HvIS_CLASS(hv)
+	B::HV	hv
+    CODE:
+	RETVAL = cBOOL(HvSTASH_IS_CLASS(hv));
+    OUTPUT:
+	RETVAL
+
+void
+HvCLASS_superclass(hv)
+	B::HV	hv
+    ALIAS:
+	CLASS_initfields_cv = 1
+	CLASS_adjust_blocks = 2
+	CLASS_param_map = 3
+    PREINIT:
+	struct xpvhv_aux *aux;
+    PPCODE:
+	if (!HvSTASH_IS_CLASS(hv))
+	    croak("not a class");
+	aux = HvAUX(hv);
+	PUSHs(make_sv_object(aTHX_
+	    ix == 0 ? (SV*)aux->xhv_class_superclass
+	  : ix == 1 ? (SV*)aux->xhv_class_initfields_cv
+	  : ix == 2 ? (SV*)aux->xhv_class_adjust_blocks
+	  :           (SV*)aux->xhv_class_param_map));
+
+# The padnames of the fields, empty without
+
+void
+HvCLASS_fields(hv)
+	B::HV	hv
+    PPCODE:
+	if (!HvSTASH_IS_CLASS(hv))
+	    croak("not a class");
+	if (HvAUX(hv)->xhv_class_fields) {
+	    SV *rv = sv_newmortal();
+	    sv_setiv(newSVrv(rv, "B::PADNAMELIST"),
+	             PTR2IV(HvAUX(hv)->xhv_class_fields));
+	    XPUSHs(rv);
+	}
+
+# next_fieldix is the number of fields of an object, with the inherited.
+# flags: HvCLASSf_SEALED, since 5.39.x
+
+UV
+HvCLASS_next_fieldix(hv)
+	B::HV	hv
+    ALIAS:
+	CLASS_flags = 1
+    CODE:
+	if (!HvSTASH_IS_CLASS(hv))
+	    croak("not a class");
+	if (ix == 0)
+	    RETVAL = HvAUX(hv)->xhv_class_next_fieldix;
+	else
+#ifdef HvCLASSf_SEALED
+	    RETVAL = HvAUX(hv)->xhv_class_flags;
+#else
+	    RETVAL = 0;
+#endif
+    OUTPUT:
+	RETVAL
+
+MODULE = B	PACKAGE = B::PADNAME	PREFIX = Padname
+
+# The struct padname_fieldinfo of a field: fieldix, fieldstash, paramname
+# (B objects), def_if_undef | def_if_false << 1, the refcount and the
+# address of the struct, which is shared with the outer padnames of the
+# methods.
+# The defop is owned by the initfields CV. Empty if not a field.
+
+void
+PadnameFIELDINFO(padn)
+	B::PADNAME	padn
+    PREINIT:
+	struct padname_fieldinfo *info;
+    PPCODE:
+	if (PadnameIsFIELD(padn) && (info = PadnameFIELDINFO(padn))) {
+	    EXTEND(SP, 6);
+	    mPUSHu(info->fieldix);
+	    PUSHs(make_sv_object(aTHX_ (SV*)info->fieldstash));
+	    PUSHs(make_sv_object(aTHX_ info->paramname));
+	    mPUSHi((info->def_if_undef ? 1 : 0) | (info->def_if_false ? 2 : 0));
+	    mPUSHu(info->refcount);
+	    mPUSHu(PTR2UV(info));
+	}
+
+MODULE = B	PACKAGE = B::OBJ	PREFIX = Object
+
+# The fields of an object, a B::SPECIAL for a NULL field of an aborted
+# constructor.
+
+IV
+ObjectMAXFIELD(sv)
+	B::OBJ	sv
+
+void
+ObjectFIELDS(sv)
+	B::OBJ	sv
+    PREINIT:
+	SSize_t i;
+    PPCODE:
+	EXTEND(SP, ObjectMAXFIELD(sv) + 1);
+	for (i = 0; i <= ObjectMAXFIELD(sv); i++)
+	    PUSHs(make_sv_object(aTHX_ ObjectFIELDS(sv)[i]));
+
+MODULE = B	PACKAGE = B::HV		PREFIX = Hv
+
+#endif
+
 #ifdef HvFIELDS_get
 
 # cperl classes, for the Bytecode compiler: the field buffer, the
@@ -1063,9 +1252,114 @@ HvFIELDINFO_list(hv)
 
 #endif
 
+#ifdef HvAUXf_NATIVE
+
+# The C layout of a cperl native class: repr, size, align, then per field
+# offset, size, type and the name of its repr(CPointer) class or undef.
+# Computed at compile-time from the pad of the class block, it is saved.
+
+void
+HvNATIVE_LAYOUT_list(hv)
+	B::HV	hv
+    PREINIT:
+	const NATIVE_LAYOUT *l;
+	U16 i;
+    PPCODE:
+	if (HvNATIVE(hv) && (l = HvNATIVE_LAYOUT(hv))) {
+	    mXPUSHu(HvNATIVE(hv));
+	    mXPUSHu(l->size);
+	    mXPUSHu(l->align);
+	    for (i = 0; i < l->nfields; i++) {
+		const struct native_field *f = &l->fields[i];
+		mXPUSHu(f->offset);
+		mXPUSHu(f->size);
+		mXPUSHu(f->type);
+		if (f->klass && HvNAME_HEK(f->klass))
+		    mXPUSHs(newSVhek(HvNAME_HEK(f->klass)));
+		else
+		    XPUSHs(&PL_sv_undef);
+	    }
+	}
+
+#endif
+
+#endif
+
+MODULE = B	PACKAGE = B::INVLIST
+
+#if PERL_VERSION >= 20
+
+# Which element starts the list: the U+0000 entry or the one after it.
+# B::C cannot rebuild an inversion list from its PV alone.
+
+bool
+is_offset(sv)
+	B::INVLIST	sv
+    CODE:
+	RETVAL = SvTYPE(sv) == SVt_INVLIST ? ((XINVLIST*)SvANY(sv))->is_offset : FALSE;
+    OUTPUT:
+	RETVAL
+
 #endif
 
 MODULE = B__C		PACKAGE = B::C
+
+#ifdef CVf_INLINABLE
+
+# cperl: the pristine optree of an inlinable sub, CvINLINE. B has no
+# accessor for it: swap it with CvROOT, read it as $cv->ROOT and swap back.
+# True if the new root is not NULL.
+
+bool
+cv_inline_swap(cv)
+    B::OBJ cv;
+  CODE:
+    RETVAL = FALSE;
+    if (SvTYPE(cv) == SVt_PVCV && !CvISXSUB((CV*)cv)) {
+        OP * const root = CvROOT((CV*)cv);
+        CvROOT((CV*)cv) = CvINLINE((CV*)cv);
+        CvINLINE((CV*)cv) = root;
+        RETVAL = CvROOT((CV*)cv) != NULL;
+    }
+  OUTPUT:
+    RETVAL
+
+#endif
+
+#ifdef CVf_EXTERN
+
+# The signature op of a cperl extern sub is no body: it is not run, and its
+# op_next points into the freed ops of the declaration. Unlink it before
+# it is saved.
+
+void
+ffi_sigop_unlink(cv)
+    B::OBJ cv;
+  CODE:
+    if (SvTYPE(cv) == SVt_PVCV && CvEXTERN((CV*)cv) && CvSIGOP((CV*)cv))
+        CvSIGOP((CV*)cv)->op_next = NULL;
+
+#endif
+
+#if defined(HAS_DLADDR) && defined(I_DLFCN)
+
+# The symbol name and the shared object of the C function of a cperl
+# extern sub, CvXFFI, to resolve it again in the compiled program.
+
+void
+ffi_dladdr(addr)
+    UV addr;
+  PPCODE:
+  {
+    Dl_info info;
+    if (addr && dladdr(INT2PTR(void*, addr), &info) && info.dli_sname
+        && info.dli_saddr == INT2PTR(void*, addr)) {
+        mXPUSHs(newSVpv(info.dli_sname, 0));
+        mXPUSHs(info.dli_fname ? newSVpv(info.dli_fname, 0) : newSV(0));
+    }
+  }
+
+#endif
 
 #if PERL_VERSION >= 10
 
