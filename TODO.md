@@ -285,7 +285,9 @@ machine: it did not see the assertions.
 
 First run of the 546 tests with `dev/corebc.pl`, cperl fe455e15: 335 pass.
 With the fixes 528, with `v5.32c/BC-COMPILED/known_errors_cperl.txt`: 16
-COMPAT and 2 known errors, each with its failing tests or message.
+COMPAT, each with its failing tests or message, and no known error.
+The 536 of `/var/tmp/bcc/bczc.list` with `dev/corebc.pl`: 520 pass, the
+530 of 5.44: 515.
 The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 `test.t` to `test_bc.plc` and runs it with `t/CORE/lib/run_bytecode.pl`.
 
@@ -363,12 +365,21 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       `op/sub_lval` 136); a glob copy in a scalar or constant (`gv_copyx`,
       `gv_newx`: `op/gv` 267 and crashes); `%^H` for a BEGIN block
       without a pragma before it (`uni/write`).
-- [ ] The 2 known errors of `BC-COMPILED`, with both perls:
+- [x] The 2 known errors of `BC-COMPILED`, with both perls. They still
+      fail with C and CC, which need the same in `C.xs`.
   - `re/overload` 86: a `(??{ })` pattern rewritten by `overload::constant
-    qr` and a concat overload. Its code block is compiled again at
-    load-time, outside of the scope of its lexicals. As with C and CC.
-  - `re/pat_advanced` 800: a charnames handler with a state is called
-    again at load-time for `m'\N{EVIL}'`. As with C and CC (800, 801).
+    qr` and a concat overload. Its code block was compiled again at
+    load-time, outside of the scope of its lexicals. The regex compiler
+    had parsed it again in an eval, into a qr object with a closure:
+    this object is saved with the ops of its blocks and the closure
+    (`pregcomp_arg`, `pregcomp_expr`), the pattern is compiled from it.
+    Also for `BEGIN { $re = qr/(?{ })/ }`.
+  - `re/pat_advanced` 800: a charnames handler with a state was called
+    again at load-time for `m'\N{EVIL}'`. `ByteLoader.xs` has a
+    compile-time side now, which records the results of the handler
+    for each regexp (hooks for the check of the pattern ops, the free
+    of an op and `pp_entersub`): the pattern is compiled with them, and
+    shows its source (`pregcomp_src`).
 - [ ] `bless {}, "class"` with a unicode name crashes cperl itself
       (perl11/cperl#491): `uni/bless`, `op/pos`, `op/lc`, `mro/*_utf8`.
 - [x] A known_errors list and a `BC-COMPILED` directory with the template.
@@ -483,18 +494,27 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       pass, 138 fail; 39 of the TODO blocks pass now with each. 252
       crashed, a tied element reference of type T, 275 and 280 failed an
       assertion of cperl, a qr object without mother_re: fixed, with 244.
-- [ ] Bytecode: 83 TODO blocks fail with 5.44, 78 with
-      cperl at `b12ea035` (before 144 and 133).
+- [ ] Bytecode: 67 TODO blocks fail with 5.44, 59 with
+      cperl (83 and 78 at `b12ea035`, before 144 and 133).
+      Fixed since: the state of the process which a BEGIN block left,
+      `%ENV`, umask and the selected handle (245, 292, 329, 369), tied
+      handles (351, 355, 360), the placeholders of a restricted hash
+      (367), uvar magic (190), an XSUB as stash entry (251), the sub of
+      a stash entry for a glob of a BEGIN block (381), a qr object with
+      a code block (161, 189), charnames of a `qr''` (395).
+      Left: the attributes, whose BEGIN block is run again (289, 330);
+      the std handles opened in a BEGIN block, perl has no file name
+      of a handle (373, 378-380, 383, 387-390, 393, 394); UNITCHECK
+      (370); the buckets of `keys(%h) = 512` (363) and the iterator of
+      `%ENV` (385) need instructions; the data below a tie (357, 358).
       Fixed: glob copies as stash entries (322, 328-336,
       347), tied element references (244, 246, 250, 252), the utf8 cache
       (258, 259), `use vars` (264), `:method` of an XSUB (204), aliases of
       core subs (208, 218), booleans (89), the alias of a lexical sub
       (141). The rest are single cases: `BEGIN { delete $main::{"Foo::"}
       }` with subs and globs of the deleted stash, XSUBs installed by
-      hand, `%ENV` of a BEGIN block (304, 365), `$~` and `$=` of STDOUT
-      (366), a qr object with a code block of a BEGIN block (179), weak
-      references to XSUBs (281). 364 is the `-qq` of the test, see O.pm
-      below.
+      hand, `$~` and `$=` of STDOUT (366), weak references to XSUBs
+      (281). 364 is the `-qq` of the test, see O.pm below.
 - [ ] To clear with Yichun: the cperl breakage in his fork, the license
       lines, the ByteLoader format version, the git history.
 
@@ -502,6 +522,13 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
 
 - [x] ByteLoader 0.14: the format version is bumped for the new
       instructions since 1.58_03.
+- [ ] An instruction is a byte: perl 5.44 has 0 to 254, one is left,
+      cperl 0 to 246.
+      The next ones need an escape instruction with a second byte, in
+      `bytecode.pl`, Assembler and Disassembler. The new ones,
+      `pregcomp_src`, `pregcomp_arg`, `pregcomp_expr`, and the
+      placeholder as special SV after the ones of B are in 0.14 too:
+      an older 0.14 loader does not know them.
 
 ## B::CC
 

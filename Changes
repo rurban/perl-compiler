@@ -173,6 +173,38 @@
           sv_bool.
         * Bytecode: the glob alias of a lexical sub, my sub f { } BEGIN {
           *alias = \&f }, has the sub of the pad: Undefined subroutine.
+        * Bytecode, ByteLoader: a \N{name} left in a pattern, m'\N{name}' or
+          qr'\N{name}' of a BEGIN block, is compiled with the result of the
+          charnames handler at compile-time, which the compile-time side
+          of ByteLoader.xs records. The handler is not called again at
+          load-time: one with a state gave another character, an alias was
+          an unknown charname. The regexp shows its source. New
+          instruction pregcomp_src.
+        * Bytecode, ByteLoader: a qr object with code blocks made at
+          compile-time, BEGIN { $re = qr/(?{ ... })/ }, keeps its closure:
+          it was compiled again from its string, Eval-group not allowed
+          at runtime when interpolated. Also a pattern which the regex
+          compiler parsed again, in the scope of its lexicals, since a
+          concat overload of its overload::constant qr pieces changed
+          its text. New instructions pregcomp_arg and pregcomp_expr.
+          perl 5.44 has one instruction number left.
+        * Bytecode: the environment, the umask and the selected handle
+          which the BEGIN blocks left are set again when the program is
+          loaded: BEGIN { $ENV{X} = 1 }, BEGIN { umask 027 }. With BEGIN {
+          select STDERR } the bytecode was printed to STDERR.
+        * Bytecode, ByteLoader: a restricted hash of a BEGIN block keeps
+          the keys which are allowed, but not there, lock_keys(%h, @keys):
+          keys %h was -1, a list of it Out of memory.
+        * Bytecode: uvar magic is not saved, its data are C functions:
+          the hash of BEGIN { fieldhash our %h } crashed the program. It
+          is a plain hash there.
+        * Bytecode: a tied handle of a BEGIN block: the compiler died
+          without a FILENO method, the tie of STDIN was lost.
+        * Bytecode, ByteLoader: BEGIN { $main::{u} = \&List::Util::max },
+          the XSUB of another glob as stash entry, was not saved. And the
+          sub of a stash entry is given to the glob which a BEGIN block
+          made when it was run again, BEGIN { eval 'sub f { g() }' }:
+          Undefined subroutine &main::g.
         * C, CC: the reference to an element of a tied hash or array of a
           BEGIN block is saved as LV of type t, without its HE: SEGV when
           it was freed.
