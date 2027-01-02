@@ -71,7 +71,7 @@ push @todo, (9,10,12,42,43) if $] >= 5.018 and $] < 5.022; # fixed with cperl #4
 # The blocks of agentzh's fork, 109-395, which still fail. With perl 5.44
 # and cperl 5.32. Mostly single cases: deleted stashes, XSUBs installed by
 # hand, the std handles opened by a BEGIN block, $~ and $= of STDOUT.
-push @todo, (157,161,189,275,276,279,280,285,289,291,293,
+push @todo, (157,275,276,279,280,285,289,291,293,
              297,298,300,302,303,305,308,310..313,321,324,330,
              333..336,345..347,350,352,356..358,361,363,370,
              373..380,383,385,387..390,393,394);

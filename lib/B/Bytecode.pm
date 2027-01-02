@@ -1093,7 +1093,7 @@ sub begin_state_sub {
 }
 
 # The compile-time side of ByteLoader.xs sees what the regex compiler did:
-# the results of a charnames handler.
+# the results of a charnames handler and the origin of the code blocks.
 my $bl_hooks = eval { require ByteLoader; ByteLoader->can('compile_hooks') } ? 1 : 0;
 ByteLoader::compile_hooks(1) if $bl_hooks;
 
@@ -1117,18 +1117,77 @@ sub charnames_resolved {
   return $ok ? $pv : undef;
 }
 
+# A qr object with code blocks, (?{ }) and (??{ }), made at compile-time:
+# their ops are in the list of the QR op in its anon sub, the closure with
+# the lexicals of the blocks. Returns the sub, the list and the text for
+# each op of the list: the constants there can be objects of
+# overload::constant, not to be concatenated again.
+sub regexp_code_info {
+  my $rx = shift;
+  return unless $bl_hooks and $rx->can('qr_anoncv');
+  my $cv = $rx->qr_anoncv;
+  return unless $cv and $$cv and ref($cv) eq 'B::CV' and ${ $cv->ROOT };
+  my $inner = $cv->ROOT->first;
+  $inner = $inner->sibling
+    while $$inner and $inner->name ne 'qr' and ${ $inner->sibling };
+  return unless $$inner and $inner->name eq 'qr';
+  my $list = $inner->code_list;
+  return unless $list and $$list and $list->can('first');
+  my @cb = ByteLoader::re_code_blocks( $$rx, 0 ) or return;
+  my $pv = $rx->precomp;
+  return unless defined $pv;
+  my $utf8 = utf8::is_utf8($pv);
+  utf8::encode($pv) if $utf8;
+  # A block is a null op and the constant with its text, which starts where
+  # the text so far ends. The first constant before it has the text between.
+  my ( @text, $block );
+  my $pos = 0;
+  for ( my $kid = $list->first->sibling; $$kid; $kid = $kid->sibling ) {
+    my $name = $kid->name;
+    if ( $name eq 'null' and $kid->flags & B::OPf_SPECIAL() ) {
+      return if $block or !@cb;
+      $block = [ splice @cb, 0, 3 ];
+      return if defined $block->[2] or $block->[0] != $pos;    # of another qr
+    }
+    elsif ( $name eq 'const' ) {
+      my $end = $block ? $block->[1] + 1 : @cb ? $cb[0] : length $pv;
+      return if $end < $pos or $end > length $pv;
+      push @text, substr( $pv, $pos, $end - $pos );
+      $pos = $end;
+      undef $block;
+    }
+    else {
+      return;
+    }
+  }
+  return if $block or @cb or !@text or $pos != length $pv;
+  if ($utf8) { utf8::decode($_) for @text }
+  return ( $cv, $list, \@text );
+}
+
 # A qr object made at compile-time, BEGIN { $re = qr/x/i }. It is compiled
 # again by the loader, the body of a REGEXP is nothing to store.
+my ( %regexp_flags, @regexp_keep );
 sub B::REGEXP::bsave($$) {
   my ( $sv, $ix ) = @_;
   return $sv->B::PVMG::bsave($ix) unless $PERL522 and $sv->can('compflags');
   my $stashix = $sv->SvSTASH->ix;
   # bit 31, not used by the RXf_PMf flags: an utf8 pattern
-  my $flags = $sv->compflags & 0x7fffffff;
+  my $compflags = exists $regexp_flags{$$sv} ? $regexp_flags{$$sv} : $sv->compflags;
+  my $flags = $compflags & 0x3fffffff;
   $flags |= 0x80000000 if $sv->FLAGS & B::SVf_UTF8();
   my $pv = $sv->precomp;
-  my $src;
-  if ( defined $pv and $pv =~ /\\N\{(?!U\+)/ ) {
+  my ( $cv, $list, $text ) = regexp_code_info($sv);
+  my ( $listix, $textix, $src );
+  if ($cv) {
+    # the closure and the texts. Kept: its address is its index
+    unshift @$text, $cv->object_2svref;
+    push @regexp_keep, $text;
+    ( $listix, $textix ) = ( $list->ix, B::svref_2object($text)->ix );
+    # bit 30: use re 'eval', PREGf_USE_RE_EVAL
+    $flags |= 0x40000000 if $sv->can('INTFLAGS') and $sv->INTFLAGS & 0x20;
+  }
+  elsif ( defined $pv and $pv =~ /\\N\{(?!U\+)/ ) {
     my $resolved = charnames_resolved( $pv, $$sv, 0 );
     ( $src, $pv ) = ( $pv, $resolved ) if defined $resolved;
   }
@@ -1136,6 +1195,10 @@ sub B::REGEXP::bsave($$) {
   asm "ldsv", $varix = $ix unless $ix == $varix;
   # the stash before the compile, which may die
   asm "xmg_stash", $stashix if $stashix;
+  if ($cv) {
+    asm "pregcomp_arg", $textix;
+    asm "pregcomp_expr", $listix;
+  }
   if ( defined $src ) {
     asm "newpv", pvstring $src;
     asm "pregcomp_src";
@@ -2070,11 +2133,35 @@ sub B::PMOP::bsave {
         if defined $pkg and length $pkg and $pkg ne 'main';
     }
   }
+  my $qrix;
   if ( $] >= 5.018 and $op->can('code_list') and defined $op->precomp
        and defined &B::RXf_EVAL_SEEN and $op->reflags & B::RXf_EVAL_SEEN() )
   {
     my $code_list = $op->code_list;
-    if ( $code_list and $$code_list ) {
+    # The blocks of a qr object: the regex compiler parsed the pattern
+    # again, in an eval in the scope of the pattern, since a concat overload
+    # of its constants changed the text. The object is compiled with the
+    # flags of the op, and the pattern from it.
+    my @cb = $bl_hooks ? ByteLoader::re_code_blocks( $$op, 1 ) : ();
+    if ( @cb and defined $cb[2] ) {
+      my $qr = B::svref_2object( $cb[2] );
+      my $same = 1;
+      for ( my $i = 2; $i < @cb; $i += 3 ) {
+        $same = 0 unless defined $cb[$i] and ${ B::svref_2object( $cb[$i] ) } == $$qr;
+      }
+      my $rx = $op->can('pmregexp') ? $op->pmregexp : undef;
+      if (  $same and $rx and $$rx and $rx->can('compflags')
+        and $qr->isa('B::REGEXP') and $qr->precomp eq $op->precomp
+        and regexp_code_info($qr) )
+      {
+        $regexp_flags{$$qr} = $rx->compflags;
+        $qrix = $qr->ix;
+        $codeix = 0;
+      }
+    }
+    if ( defined $qrix ) {
+    }
+    elsif ( $code_list and $$code_list ) {
       $codeix = $code_list->ix;
     }
     elsif ( $op->name eq 'qr' and $op->can('pmregexp') ) {
@@ -2174,6 +2261,12 @@ sub B::PMOP::bsave {
       # without a pattern: only the slot of the regexp
       asm "newpv", pvstring undef;
       asm "pregcomp";
+      if ( defined $qrix ) {
+        asm "pregcomp_arg", $qrix;
+        # not 0: the assembler skips it
+        asm $re_eval ? "pregcomp_code_eval" : "pregcomp_code", $ix;
+        return;
+      }
       asm "op_code_list", $codeix unless defined $anoncvix;
       asm $re_eval ? "pregcomp_code_eval" : "pregcomp_code", $codeix;
       asm "re_qr_anoncv", $anoncvix if defined $anoncvix;

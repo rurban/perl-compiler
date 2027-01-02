@@ -18,7 +18,8 @@
      regex compiler with the charnames handler of %^H. A handler may have a
      state, and the module with it may not be there at load-time: its
      results are recorded here, for the regexp of the PMOP which is
-     compiled. */
+     compiled.
+   - The code blocks of a regexp, with the qr object they came from. */
 #if PERL_VERSION >= 28 && !defined(PERL_RC_STACK)
 # define BL_COMPILE_HOOKS
 # ifndef PERL_EXT_RE_BUILD
@@ -366,6 +367,51 @@ re_charnames(addr, is_op)
         EXTEND(SP, AvFILLp(av) + 1);
         for (i = 0; i <= AvFILLp(av); i++)
             PUSHs(sv_2mortal(newSVsv(AvARRAY(av)[i])));
+    }
+
+# The code blocks of such a regexp: the offsets of the start and the end in
+# the pattern, and a reference to the qr object with the block or undef.
+# Without the offsets if it is not the regexp of a qr.
+
+void
+re_code_blocks(addr, is_op)
+    UV addr
+    int is_op
+  PREINIT:
+    REGEXP *rx;
+  PPCODE:
+    rx = bl_addr_rx(aTHX_ addr, is_op);
+    if (rx && RX_ENGINE(rx) == &PL_core_reg_engine) {
+        RXi_GET_DECL(ReANY(rx), ri);
+        if (ri && !ri->code_blocks && ri->data) {
+            /* only a qr has the list: the blocks in the data of the program */
+            U32 i;
+            for (i = 0; i < ri->data->count; i++) {
+                const U8 what = ri->data->what[i];
+                if (what != 'r' && what != 'l' && what != 'L')
+                    continue;
+                EXTEND(SP, 3);
+                mPUSHu(0);
+                mPUSHu(0);
+                PUSHs(what == 'r'
+                      ? sv_2mortal(newRV_inc((SV*)ri->data->data[i]))
+                      : &PL_sv_undef);
+                if (what == 'r')
+                    i++;	/* its op */
+            }
+        }
+        else if (ri && ri->code_blocks) {
+            int i;
+            EXTEND(SP, 3 * ri->code_blocks->count);
+            for (i = 0; i < ri->code_blocks->count; i++) {
+                const struct reg_code_block * const cb = &ri->code_blocks->cb[i];
+                mPUSHu(cb->start);
+                mPUSHu(cb->end);
+                PUSHs(cb->src_regex
+                      ? sv_2mortal(newRV_inc((SV*)cb->src_regex))
+                      : &PL_sv_undef);
+            }
+        }
     }
 
 #endif

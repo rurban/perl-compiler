@@ -778,13 +778,41 @@ bl_rx_source(pTHX_ REGEXP *rx, STRLEN plen)
    of a compiled regexp survives the process, so compile its pattern again
    into the SV, which may be blessed and referenced already. */
 #if PERL_VERSION >= 22
+/* With code blocks, (?{ }) and (??{ }), it is compiled with their ops, as
+   the qr op did it: pregcomp_expr gives the list of the QR op in the anon
+   sub of the qr. pregcomp_arg gives an array with a reference to this sub,
+   the closure of the qr, and the text for each op of the list, objects of
+   overload::constant. Bit 30 of the flags: use re 'eval'. */
+EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
+static SV *bl_pat_arg = NULL;
+static OP *bl_pat_expr = NULL;
+#define BSET_pregcomp_arg(o, arg)	bl_pat_arg = (SV*)(arg)
+#define BSET_pregcomp_expr(o, arg)	bl_pat_expr = (OP*)(arg)
 #define BSET_pregcomp_sv(sv, arg)					\
     STMT_START {							\
-	if (bstate->bs_pv.pv) {						\
+	if (bl_pat_expr && bl_pat_arg && SvTYPE(bl_pat_arg) == SVt_PVAV	\
+	    && AvFILLp((AV*)bl_pat_arg) > 0				\
+	    && SvROK(AvARRAY((AV*)bl_pat_arg)[0])) {			\
+	    AV * const bl_av = (AV*)bl_pat_arg;				\
+	    const U32 bl_fl = (U32)(arg) & RXf_PMf_COMPILETIME;		\
+	    REGEXP * const bl_rx = PL_core_reg_engine.op_comp(aTHX_	\
+		AvARRAY(bl_av) + 1, (int)AvFILLp(bl_av), bl_pat_expr,	\
+		&PL_core_reg_engine, NULL,				\
+		NULL, bl_fl, bl_fl | PMf_HAS_CV | PMf_IS_QR		\
+		| ((arg) & 0x40000000 ? PMf_USE_RE_EVAL : 0));		\
+	    bl_pat_expr = NULL;						\
+	    bl_pat_arg = NULL;						\
+	    SvFLAGS(sv) &= ~((U32)(SVf_THINKFIRST|SVf_OOK));		\
+	    sv_setsv(sv, (SV*)bl_rx);					\
+	    ReREFCNT_dec(bl_rx);					\
+	    ReANY((REGEXP*)(sv))->qr_anoncv				\
+		= (CV*)SvREFCNT_inc(SvRV(AvARRAY(bl_av)[0]));		\
+	}								\
+	else if (bstate->bs_pv.pv) {					\
 	    SV * const bl_pat = newSVpvn_flags(bstate->bs_pv.pv,	\
 		bstate->bs_pv.cur, SVs_TEMP | ((arg) & 0x80000000 ? SVf_UTF8 : 0)); \
 	    REGEXP * bl_rx;						\
-	    BL_REGCOMP(bl_pat, (U32)(arg) & 0x7fffffff, bl_rx);		\
+	    BL_REGCOMP(bl_pat, (U32)(arg) & 0x3fffffff, bl_rx);		\
 	    SvFLAGS(sv) &= ~((U32)(SVf_THINKFIRST|SVf_OOK));		\
 	    sv_setsv(sv, (SV*)bl_rx);					\
 	    ReREFCNT_dec(bl_rx);					\
@@ -792,6 +820,8 @@ bl_rx_source(pTHX_ REGEXP *rx, STRLEN plen)
     } STMT_END
 #else
 #define BSET_pregcomp_sv(sv, arg) NOOP
+#define BSET_pregcomp_arg(o, arg) NOOP
+#define BSET_pregcomp_expr(o, arg) NOOP
 #endif
 
 #define BSET_gv_sv_assign(sv, arg)	sv_setsv_mg(GvSVn((GV*)sv), arg)
@@ -808,8 +838,35 @@ EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
 	    cPMOPx(o)->op_pmflags | (extra));				\
 	PM_SETRE(cPMOPx(o), bl_rx);					\
     } STMT_END
-# define BSET_pregcomp_code(o, arg)	 BL_PREGCOMP_CODE(o, arg, 0)
-# define BSET_pregcomp_code_eval(o, arg) BL_PREGCOMP_CODE(o, arg, PMf_USE_RE_EVAL)
+/* A pattern whose code blocks are those of a qr object: the regex compiler
+   parsed the pattern again, in an eval, since its text is not the one
+   of the source, changed by a concat overload of its constants. It is
+   compiled as the object interpolated, which has the flags of the op:
+   pregcomp_arg gives the object, and the list is the op itself: the
+   assembler skips an instruction with the argument 0. */
+# if PERL_VERSION >= 22
+#  define BL_PREGCOMP_QR(o, expr, extra)				\
+    STMT_START {							\
+	if (bl_pat_arg && SvTYPE(bl_pat_arg) == SVt_REGEXP) {		\
+	    SV *bl_pats[2];						\
+	    REGEXP *bl_rx;						\
+	    bl_pats[0] = sv_2mortal(newSVpvs(""));			\
+	    bl_pats[1] = sv_2mortal(newRV_inc(bl_pat_arg));		\
+	    bl_pat_arg = NULL;						\
+	    bl_rx = PL_core_reg_engine.op_comp(aTHX_ bl_pats, 2, NULL,	\
+		&PL_core_reg_engine, NULL, NULL,			\
+		cPMOPx(o)->op_pmflags & RXf_PMf_COMPILETIME,		\
+		cPMOPx(o)->op_pmflags | (extra));			\
+	    PM_SETRE(cPMOPx(o), bl_rx);					\
+	}								\
+	else								\
+	    BL_PREGCOMP_CODE(o, expr, extra);				\
+    } STMT_END
+# else
+#  define BL_PREGCOMP_QR(o, expr, extra) BL_PREGCOMP_CODE(o, expr, extra)
+# endif
+# define BSET_pregcomp_code(o, arg)	 BL_PREGCOMP_QR(o, arg, 0)
+# define BSET_pregcomp_code_eval(o, arg) BL_PREGCOMP_QR(o, arg, PMf_USE_RE_EVAL)
 # ifndef ReANY
 #  define ReANY(re) ((struct regexp *)SvANY(re))
 # endif

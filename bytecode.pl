@@ -1265,3 +1265,10 @@ __END__
 # The source of the next pattern, the preceding newpv: the pattern is
 # compiled with each \N{name} as resolved at compile-time.
 0   18	pregcomp_src	PL_op				pvcontents	x
+# A qr object with code blocks made at compile-time: pregcomp_sv compiles it
+# with the list of pregcomp_expr and the array of pregcomp_arg, its closure
+# and the texts. pregcomp_code with the op itself as list compiles its
+# pattern from such an object, the pregcomp_arg.
+# Note: an instruction is a byte, 0 to 255: perl 5.44 has one left.
+0   22	pregcomp_arg	PL_op					svindex		x
+0   22	pregcomp_expr	PL_op					opindex		x
