@@ -1433,10 +1433,24 @@ PERL_CALLCONV char *Perl_new_warnings_bitfield(pTHX_ char *buffer, const char * 
 
 /* An in-memory handle to read from, opened in a BEGIN block: opened again
    on the reference to the rest of its text. */
+#ifdef WIN32
+/* The perl dll does not export PerlIO_openn: as PerlIOScalar_open does it */
+#include "perliol.h"
+#define BSET_xio_scalar(sv, arg) STMT_START {				\
+	PerlIO_funcs *bl_tab = PerlIO_find_layer(aTHX_ "scalar", 6, 1);	\
+	PerlIO *bl_f = bl_tab						\
+	    ? PerlIO_push(aTHX_ PerlIO_allocate(aTHX), bl_tab, "r", (SV*)(arg)) \
+	    : NULL;							\
+	if (bl_f)							\
+	    PerlIOBase(bl_f)->flags |= PERLIO_F_OPEN;			\
+	IoIFP(sv) = bl_f;						\
+    } STMT_END
+#else
 #define BSET_xio_scalar(sv, arg) STMT_START {				\
 	SV *bl_text = (SV*)(arg);					\
 	IoIFP(sv) = PerlIO_openn(aTHX_ NULL, "r", -1, 0, 0, NULL, 1, &bl_text); \
     } STMT_END
+#endif
 /* restore dups for stdin, stdout and stderr */
 #define BSET_xio_ifp(sv,fd) STMT_START {            \
     if (fd == 0) {				    \
@@ -1684,7 +1698,24 @@ static U32 bc_no_cop_features;
 
 /* The perl5 class feature, since 5.37.9 */
 #ifdef HvSTASH_IS_CLASS
+#ifdef WIN32
+/* The perl dll does not export injected_constructor of class.c: it is the
+   XSUB of the constructor of any class. */
+PERL_STATIC_INLINE XSUBADDR_t
+bl_injected_constructor(pTHX)
+{
+    CV *cv = get_cv("ByteLoader::_class::new", 0);
+    if (!cv) {
+        eval_pv("use feature 'class'; no warnings; class ByteLoader::_class { }", TRUE);
+        cv = get_cv("ByteLoader::_class::new", 0);
+    }
+    return CvXSUB(cv);
+}
+#define BL_injected_constructor bl_injected_constructor(aTHX)
+#else
 XS_EXTERNAL(injected_constructor); /* class.c */
+#define BL_injected_constructor injected_constructor
+#endif
 /* As class_setup_stash, without the compiler state. The pointers of the
    class and the fields are not counted, their refcounts are stored with
    these. */
@@ -1694,7 +1725,7 @@ XS_EXTERNAL(injected_constructor); /* class.c */
         struct xpvhv_aux * const aux = HvAUX(stash);                    \
         SV * const name = Perl_newSVpvf(aTHX_ "%" HEKf "::new",         \
                                         HEKfARG(HvNAME_HEK(stash)));    \
-        CV * const cv = newXS_flags(SvPV_nolen(name), injected_constructor, \
+        CV * const cv = newXS_flags(SvPV_nolen(name), BL_injected_constructor, \
                                     "class.c", NULL, SvUTF8(name));     \
         SvREFCNT_dec_NN(name);                                          \
         BSET_class_new_stash(cv, stash);                                \
