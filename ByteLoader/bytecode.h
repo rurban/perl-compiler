@@ -968,7 +968,17 @@ EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
 	return 0;				\
     } STMT_END
 
+/* With ithreads a cop and a match-once pattern have the name of their
+   stash. CopSTASHPV_set and PmopSTASHPV_set fetch it as bytes, so for a
+   package with a unicode name the other stash of these bytes: caller
+   returned that one, and use overload in such a package filled its table. */
+#if defined(USE_ITHREADS) && PERL_VERSION >= 18
+#define BL_STASHPV(pv) \
+    ((pv) ? gv_stashpvn(pv, strlen(pv), GV_ADD|bl_name_utf8(pv)) : NULL)
+#define BSET_op_pmstashpv(op, arg)	PmopSTASH_set(op, BL_STASHPV(arg))
+#else
 #define BSET_op_pmstashpv(op, arg)	PmopSTASHPV_set(op, arg)
+#endif
 
 /* 
  * stolen from toke.c: better if that was a function.
@@ -1052,6 +1062,8 @@ EXTCONST regexp_engine PL_core_reg_engine;	/* regcomp.h */
 #if PERL_VERSION == 16
 /* 3arg: 6379d4a9 Father Chrysostomos    2012-04-08 20:25:52 */
 #define BSET_cop_stashpv(cop, arg)	CopSTASHPV_set(cop,arg,strlen(arg))
+#elif PERL_VERSION >= 18
+#define BSET_cop_stashpv(cop, arg)	CopSTASH_set(cop, BL_STASHPV(arg))
 #else
 #define BSET_cop_stashpv(cop, arg)	CopSTASHPV_set(cop,arg)
 #endif
