@@ -708,5 +708,15 @@ The links of `BC-COMPILED` go to `C-COMPILED/template.pl`, which compiles
       spectral-norm 0.46 with both. 3000000 calls of `add` and `dist`
       with `my ($x, $y) = @_;` 0.23 with cperl (perl 1.38), 0.25 with
       5.44 (`/var/tmp/bcc/sp/sig.pl`).
+- [x] Full runs with cperl at `679b387e`, before the merge into master:
+      all 546 core tests with CC `-O2` (`/var/tmp/bcc/coreCCg/sum.txt`)
+      and with C `-O3` (`coreCg`), 544 clean each, `re/overload` 86 and
+      `re/pat_advanced` 800, 801 are the TODO of both. Bytecode 518 of
+      536 as before (`bczc/sum.txt`). All 143 `t/*.t`: 3854 pass,
+      `t/manifest.t` fails in the build dir only
+      (`txrel-c532.sum`). The Bytecode commits up to `b392be74` with
+      the 15 dist tests which use Bytecode or the ByteLoader and both
+      perls: no failure (`bcv-c532.sum`, `bcv-544.sum`). Not run again
+      with perl 5.44: the full dist and core tests.
 - [ ] Blog post, with the credit to Stalin for the flow analysis. A
       draft is in `/var/tmp/bcc/blog-1.58_04.md`, not in the repo.
