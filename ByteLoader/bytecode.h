@@ -709,6 +709,40 @@ bl_pregcomp_hh(pTHX_ PMOP *pm, HV *hh)
     }
 }
 #define BSET_pregcomp_hh(o, arg)	bl_pregcomp_hh(aTHX_ cPMOPx(o), (HV*)(arg))
+/* The pattern is compiled from another text than its source, with each
+   \N{name} as the regex compiler got it from the charnames handler at
+   compile-time: pregcomp_src gives the source for the next pattern, which
+   the regexp shows, as string and as part of another pattern. */
+static SV *bl_pat_src = NULL;
+#define BSET_pregcomp_src(o, arg) STMT_START {				\
+	SvREFCNT_dec(bl_pat_src);					\
+	bl_pat_src = newSVpvn(arg, bstate->bs_pv.cur);			\
+    } STMT_END
+static void
+bl_rx_source(pTHX_ REGEXP *rx, STRLEN plen)
+{
+    SV * const src = bl_pat_src;
+    bl_pat_src = NULL;
+#if PERL_VERSION >= 28
+    if (rx && SvTYPE(rx) == SVt_REGEXP && SvPOK(rx)) {
+        const STRLEN pre = ReANY(rx)->pre_prefix;
+        const STRLEN wlen = SvCUR(rx);
+        if (wlen > pre + plen) {
+            const STRLEN tail = wlen - pre - plen;	/* ")" or "\n)" */
+            STRLEN slen;
+            const char * const s = SvPV_const(src, slen);
+            char * const p = sv_grow(MUTABLE_SV(rx), pre + slen + tail + 1);
+            Move(p + pre + plen, p + pre + slen, tail + 1, char);
+            Copy(s, p + pre, slen, char);
+            SvCUR_set(rx, pre + slen + tail);
+        }
+    }
+#else
+    PERL_UNUSED_ARG(rx);
+    PERL_UNUSED_ARG(plen);
+#endif
+    SvREFCNT_dec(src);
+}
 #ifdef HINT_RE_EVAL
 # define BL_REGCOMP(pat, flags, rx) STMT_START {		\
 	const U32 bl_hints = PL_hints;				\
@@ -727,6 +761,8 @@ bl_pregcomp_hh(pTHX_ PMOP *pm, HV *hh)
 	    bl_pat_stash = NULL;				\
 	}							\
 	rx = CALLREGCOMP(pat, flags);				\
+	if (bl_pat_src)						\
+	    bl_rx_source(aTHX_ rx, bstate->bs_pv.cur);		\
 	if (PL_curstash != bl_curstash) {			\
 	    PL_curstash = bl_curstash;				\
 	    CopSTASH_set(&PL_compiling, bl_copstash);		\

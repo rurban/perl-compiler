@@ -1262,3 +1262,6 @@ __END__
 # the statement: for a \N{name} left in the pattern, as with m'\N{name}'.
 # At the end, it replaces the first pattern of the op.
 0   14	pregcomp_hh	PL_op					svindex		x
+# The source of the next pattern, the preceding newpv: the pattern is
+# compiled with each \N{name} as resolved at compile-time.
+0   18	pregcomp_src	PL_op				pvcontents	x

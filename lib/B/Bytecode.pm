@@ -1092,6 +1092,31 @@ sub begin_state_sub {
   };
 }
 
+# The compile-time side of ByteLoader.xs sees what the regex compiler did:
+# the results of a charnames handler.
+my $bl_hooks = eval { require ByteLoader; ByteLoader->can('compile_hooks') } ? 1 : 0;
+ByteLoader::compile_hooks(1) if $bl_hooks;
+
+# A \N{name} left in a pattern, as with m'\N{name}', was resolved by the
+# regex compiler with the charnames handler of %^H. Returns the pattern
+# with the results as the lexer writes them, \N{U+41.42}, for a PMOP or a
+# REGEXP of B. The handler is not called again at load-time: it may have a
+# state, and its module may not be loaded there.
+sub charnames_resolved {
+  my ( $pv, $addr, $is_op ) = @_;
+  return unless $bl_hooks;
+  my %res = ByteLoader::re_charnames( $addr, $is_op ) or return;
+  my $ok = 1;
+  $pv =~ s{\\(?:N\{([^\}]*)\}|.)}{
+    my ( $all, $name ) = ( $&, $1 );
+    if ( !defined $name or $name =~ /^U\+/ ) { $all }
+    elsif ( !exists $res{$name} ) { $ok = 0; $all }
+    elsif ( !length $res{$name} ) { '\\N{_}' }
+    else { '\\N{U+' . join( '.', map { sprintf "%X", ord } split //, $res{$name} ) . '}' }
+  }gse;
+  return $ok ? $pv : undef;
+}
+
 # A qr object made at compile-time, BEGIN { $re = qr/x/i }. It is compiled
 # again by the loader, the body of a REGEXP is nothing to store.
 sub B::REGEXP::bsave($$) {
@@ -1101,11 +1126,21 @@ sub B::REGEXP::bsave($$) {
   # bit 31, not used by the RXf_PMf flags: an utf8 pattern
   my $flags = $sv->compflags & 0x7fffffff;
   $flags |= 0x80000000 if $sv->FLAGS & B::SVf_UTF8();
+  my $pv = $sv->precomp;
+  my $src;
+  if ( defined $pv and $pv =~ /\\N\{(?!U\+)/ ) {
+    my $resolved = charnames_resolved( $pv, $$sv, 0 );
+    ( $src, $pv ) = ( $pv, $resolved ) if defined $resolved;
+  }
   $sv->B::NULL::bsave($ix);
   asm "ldsv", $varix = $ix unless $ix == $varix;
   # the stash before the compile, which may die
   asm "xmg_stash", $stashix if $stashix;
-  asm "newpv", pvstring $sv->precomp;
+  if ( defined $src ) {
+    asm "newpv", pvstring $src;
+    asm "pregcomp_src";
+  }
+  asm "newpv", pvstring $pv;
   asm "pregcomp_sv", $flags;
   $sv->domagic($ix) if $sv->MAGICAL;
 }
@@ -2016,10 +2051,14 @@ sub B::PMOP::bsave {
     $rtcodeix = $code_list->ix if $code_list and $$code_list;
   }
   # the cop with the charnames handler for a \N{name} left in the pattern
-  my ( $late_cop, $pkgix );
+  my ( $late_cop, $pkgix, $cn_pv );
   if ( $PERL510 ) {
     my $pv = $op->precomp;
-    $late_cop = charnames_cop($op) if defined $pv and $pv =~ /\\N\{(?!U\+)/;
+    if ( defined $pv and $pv =~ /\\N\{(?!U\+)/ ) {
+      # as the regex compiler resolved them, else with the handler at load-time
+      $cn_pv = charnames_resolved( $pv, $$op, 1 );
+      $late_cop = charnames_cop($op) unless defined $cn_pv;
+    }
     # A user-defined property \p{IsMine} is a sub of the package of the
     # pattern, taken from PL_curstash when it is compiled: main at load-time.
     if ( $] >= 5.014 and defined $pv and $pv =~ /\\[pP]\{/ ) {
@@ -2149,6 +2188,11 @@ sub B::PMOP::bsave {
       return;
     }
     asm "pregcomp_stash", $pkgix if $pkgix;
+    if ( defined $cn_pv ) {
+      asm "newpv", pvstring $pv;
+      asm "pregcomp_src";
+      $pv = $cn_pv;
+    }
     asm "newpv", pvstring $pv;
     asm( ( defined $pv and utf8::is_utf8($pv) ) ? "pregcomp_utf8" : "pregcomp" );
     # pregcomp does not set the extflags correctly, just the pmflags
@@ -2839,6 +2883,7 @@ use ByteLoader '$ByteLoader::VERSION';
     my $defsv = $_;
     # BEGIN { select STDERR }: the bytecode is printed to STDOUT
     my $selected = select STDOUT;
+    ByteLoader::compile_hooks(0) if $bl_hooks;
     if ($debug{-S}) {
       my $header = B::Assembler::gen_header_hash;
       asm sprintf("#%-10s\t","magic").sprintf("0x%x",$header->{magic});
