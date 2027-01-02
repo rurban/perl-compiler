@@ -3100,6 +3100,11 @@ use ByteLoader '$ByteLoader::VERSION';
     my $defsv = $_;
     # BEGIN { select STDERR }: the bytecode is printed to STDOUT
     my $selected = select STDOUT;
+    # The handlers of the program are saved, but not called by the compiler:
+    # BEGIN { $SIG{__DIE__} = sub { print "D\n" } } printed into the bytecode
+    # with every die in an eval of the compiler.
+    my ( $warnhook, $diehook ) = $PERL56 ? () : ( B::warnhook(), B::diehook() );
+    local @SIG{qw(__WARN__ __DIE__)};
     ByteLoader::compile_hooks(0) if $bl_hooks;
     if ($debug{-S}) {
       my $header = B::Assembler::gen_header_hash;
@@ -3158,10 +3163,10 @@ use ByteLoader '$ByteLoader::VERSION';
       }
     }
     asm "signal", cstring "__WARN__"    # XXX
-      if !$PERL56 and warnhook->ix;
+      if !$PERL56 and $warnhook->ix;
     # The other handlers set at compile-time, BEGIN { $SIG{INT} = sub ... }
     if ( !$PERL56 ) {
-      my $die = B::diehook();
+      my $die = $diehook;
       if ( $$die and my $ix = $die->ix ) {
         asm "ldsv", $varix = $ix unless $ix == $varix;
         asm "signal", cstring "__DIE__";
