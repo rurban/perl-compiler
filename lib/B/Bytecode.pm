@@ -1634,8 +1634,12 @@ sub B::PAD::bsave($$) {
   if ( ITHREADS and $PERL522 ) {
     my $late = $begin_main_pad && $$av == $begin_main_pad;
     for my $sv (@array) {
+      # The sub of a gv op, not of the compiled files: its glob by name,
+      # which the file of the sub fills, as the op has it without threads.
+      # The sub was saved with its body, the one of the compile-time: with
+      # the "(eval 4)" of the BEGIN block which is run again as (eval 1).
       if ( my $cv = pad_stash_entry_cv($sv) ) {
-        $sv = $late ? rv_late_ix($sv) : $sv->ix;
+        $sv = !$files{ $cv->FILE } ? extern_cv_gvix($sv) : $late ? rv_late_ix($sv) : $sv->ix;
       } else {
         $sv = ( $late and ref($sv) eq 'B::GV' ) ? gv_late_ix($sv) : $sv->ix;
       }
