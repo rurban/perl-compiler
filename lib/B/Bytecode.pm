@@ -1379,6 +1379,8 @@ sub begin_stubs_fill {
   push @begin_stubs, @later;
 }
 
+my @op_roots;    # the roots of the subs, for op_parent
+
 sub B::CV::bsave($$) {
   my ( $cv, $ix ) = @_;
   $B::Bytecode::curcv = $cv;
@@ -1415,6 +1417,7 @@ sub B::CV::bsave($$) {
     # there's no main_cv->START optree since 5.18
     # Without a root START is not an op: the slab of a sub being compiled,
     # or of the freed CV of a required file, the outside of its subs.
+    push @op_roots, $cv->ROOT unless $B::OP::does_parent;    # for op_parent
     $startix = $cv->START->opwalk
       if $$cv == ${main_cv()} ? $] < 5.018 : ${$cv->ROOT};
     $rootix  = $cv->ROOT->ix;
@@ -2301,13 +2304,33 @@ sub B::PMOP::bsave {
   }
 }
 
+# The parent of an op. Perl 5.22 and 5.24 have it only if built with
+# PERL_OP_PARENT, else B::OP::parent returns a B::NULL: there the ops of the
+# trees saved so far know it, of the main program and of the subs.
+my ( %op_parent, %op_mapped );
+sub op_parent {
+  my $op = shift;
+  return $op->parent if $B::OP::does_parent;
+  for my $root ( main_root, splice @op_roots ) {
+    next if !$$root or $op_mapped{$$root}++;
+    my @todo = ($root);
+    while ( my $p = pop @todo ) {
+      next unless $p->can('first') and $p->flags & OPf_KIDS;
+      for ( my $kid = $p->first; $$kid; $kid = $kid->sibling ) {
+        $op_parent{$$kid} = $p;
+        push @todo, $kid;
+      }
+    }
+  }
+  return $op_parent{$$op};
+}
+
 # The cop of the statement of an op: the last one before it among its
 # siblings, or among the ones of its parents.
 sub op_cop {
   my $op = shift;
-  return unless $op->can('parent');
   while ($$op) {
-    my $parent = $op->parent;
+    my $parent = op_parent($op);
     return unless $parent and $$parent and $parent->can('first');
     my $cop;
     for ( my $kid = $parent->first; $$kid and $$kid != $$op; $kid = $kid->sibling ) {
